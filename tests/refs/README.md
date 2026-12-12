@@ -36,17 +36,18 @@ cp shot.png tests/refs/cpc/<model>/<NAME>.png
 
 **ZX** (640×512 JNEXT headless dump at frame 300; the tests that animate a
 fixed number of steps and then stop are captured later, at their
-`ZX_SHOT_FRAMES_<test>` frame in the Makefile; for those use that frame and an
-exit of frame/50 + 10 seconds below). `make zx-tests` leaves each shot in
+`ZX_SHOT_FRAMES_<test>` frame in the Makefile; set `f` below to that frame,
+and the exit follows it 100 frames later). `make zx-tests` leaves each shot in
 `build/<test>.png`:
 
 ```sh
-make build/<test>.tap
+t=<test>; f=300    # f = ZX_SHOT_FRAMES_<test> if the Makefile sets one (e.g. 1200)
+make build/$t.tap
 ~/src/spectrum/jnext/build/gui-release/jnext --headless --machine 48k \
   --sd-card ~/src/spectrum/jnext/roms/nextzxos-1gb-fat32fix.img \
-  --load build/<test>.tap \
-  --delayed-screenshot tests/refs/zx/<test>.png --delayed-screenshot-frames 300 \
-  --delayed-automatic-exit 10
+  --load build/$t.tap \
+  --delayed-screenshot tests/refs/zx/$t.png --delayed-screenshot-frames $f \
+  --delayed-automatic-exit-frames $((f + 100))
 ```
 
 ## Bottom-line artifact regression (`yrot==0`)
