@@ -204,10 +204,10 @@ ZX_SHOT_FRAMES_test_sprite_move      = 1200
 ZX_SHOT_FRAMES_test_pool_and_colour  = 1200
 ZX_SHOT_FRAMES_test_foreground_tiles = 1200
 
-## NOTE: --delayed-screenshot-frames is EMULATED frames; --delayed-automatic-exit is
-## SECONDS (headless jnext 1.5.1 counts them in emulated time, 50 frames each) and
-## must outlast the capture frame, else no PNG is written: the old shot is removed
-## first so a missing capture fails instead of comparing a stale PNG.
+## NOTE: --delayed-screenshot-frames and --delayed-automatic-exit-frames are both
+## EMULATED frames; the exit must outlast the capture frame, else no PNG is written:
+## the old shot is removed first so a missing capture fails instead of comparing a
+## stale PNG.
 # Build every ZX test + run each headless in JNEXT, diff vs reference screenshots (AE; 0 = pass)
 zx-tests: $(ZX_REGRESSION_TAPS)
 	@echo "== ZX regression — frame $(ZX_SHOT_FRAMES) screenshot (or per-test), AE vs $(ZXTEST_REFS) (0 = pass) =="
@@ -218,7 +218,7 @@ zx-tests: $(ZX_REGRESSION_TAPS)
 			--load $(BUILD_DIR)/$$t.tap \
 			--delayed-screenshot $(BUILD_DIR)/$$t.png \
 			--delayed-screenshot-frames $$f \
-			--delayed-automatic-exit $$((f / 50 + 10)) >/dev/null 2>&1; \
+			--delayed-automatic-exit-frames $$((f + 100)) >/dev/null 2>&1; \
 		ref="$(ZXTEST_REFS)/$$t.png"; \
 		if [ -f $(BUILD_DIR)/$$t.png ] && [ -f "$$ref" ]; then \
 			ae=$$(magick compare -metric AE "$$ref" $(BUILD_DIR)/$$t.png null: 2>&1); \
