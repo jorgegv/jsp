@@ -292,7 +292,8 @@ mf_empty:
 ;; uint8_t jsp_move_sprite(...) __smallc __z88dk_callee;  (jsp_draw_sprite too)
 ;; __smallc stack top->down: ret, ypos, xpos, sp.
 ;; Returns L = sp->flags.registered (bit 2 of flags): nonzero if the sprite
-;; is in the registry, 0 if it is not (registry full, or not initialized).
+;; is in the registry, 0 if the registry was full.  For a sprite that is not
+;; initialized nothing is done and the value is undefined (whatever bit 2 holds).
 
 _jsp_move_sprite:
 	pop hl

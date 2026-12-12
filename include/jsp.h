@@ -109,10 +109,11 @@ void jsp_init_sprite( struct jsp_sprite_s *sp ) __z88dk_fastcall;
 //
 // A sprite enters the registry (JSP_SPRITE_REGISTRY_SIZE entries) on its first
 // draw/move.  Every draw/move function returns nonzero if the sprite is in the
-// registry, and 0 if it is not: the registry was full (the sprite will not be
-// composited; a later draw/move retries once a slot is free, e.g. after
-// jsp_sprite_free) or the sprite is not initialized.  Like jsp_sprite_alloc()
-// returning NULL, checking it is up to the caller.
+// registry, and 0 if the registry was full (the sprite will not be composited;
+// a later draw/move retries once a slot is free, e.g. after jsp_sprite_free).
+// For a sprite that is not initialized the call does nothing and the value is
+// undefined (it is whatever the sprite's flags.registered bit holds).  Like
+// jsp_sprite_alloc() returning NULL, checking it is up to the caller.
 uint8_t jsp_move_sprite( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos )
     __smallc __z88dk_callee;
 uint8_t jsp_draw_sprite( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos )
@@ -253,7 +254,7 @@ struct jsp_sprite_frame {
     uint8_t  color;             // ofs +8
     uint8_t  color_mask;        // ofs +9
     uint8_t *base;              // ofs +10    pixel base (pixels - yrot*cs/8)
-    uint16_t rowstride;         // ofs +12    (rows+1)*cs - (cs>>3)  (7-line col gap)
+    uint16_t rowstride;         // ofs +12    (rows+1)*cs  (8-line col pad)
     struct jsp_rect *clip;      // ofs +14    sp->clip, NULL if footprint wholly inside it
 };
 
