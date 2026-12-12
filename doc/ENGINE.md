@@ -142,8 +142,8 @@ when a key is pressed. JSP does not preserve IY:
 
 - assembly: `jsp_redraw()`, through `jsp_redraw_covered_cell`
   (`lib/zx/jsp_covered.asm`) whenever a sprite covers a dirty cell; and
-  `jsp_draw_sprite()` / `jsp_move_sprite()` / `jsp_sprite_park()` for a sprite
-  with a clip rectangle, through `mark_footprint` (`lib/zx/jsp_sprite_defer.asm`).
+  `jsp_draw_sprite()` / `jsp_move_sprite()` for a sprite with a clip
+  rectangle, through `mark_footprint` (`lib/zx/jsp_sprite_defer.asm`).
 - C: zsdcc uses IY as a scratch register in the library's C code too. In the
   current build: `jsp_sprite_set_color`, `jsp_sprite_set_clip`,
   `jsp_move_sprite_frame`, `jsp_delete_background_tile`, `jsp_print_set_pos`,
