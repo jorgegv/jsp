@@ -185,7 +185,8 @@ BALL_M0_ASM         = $(TESTS_DIR)/test_ball_m0.asm
 
 TESTS		= test_dtt test_btt_contents test_btt_redraw test_sprite_draw \
 		  test_sprite_move test_pool_and_colour test_tiles_and_print \
-		  test_foreground_tiles test_redraw_bench test_clear_rect_tiles
+		  test_foreground_tiles test_redraw_bench test_clear_rect_tiles \
+		  test_registry_limit
 TEST_TAPS	= $(TESTS:%=$(BUILD_DIR)/%.tap)
 
 ## ZX regression set: every test that has a committed reference screenshot in
@@ -230,6 +231,9 @@ $(BUILD_DIR)/test_pool_and_colour.tap: $(SPRITE_MASK2_ASM)
 $(BUILD_DIR)/test_foreground_tiles.tap: $(SPRITE_MASK2_ASM)
 $(BUILD_DIR)/test_redraw_bench.tap: $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM)
 $(BUILD_DIR)/test_artifact.tap: $(SPRITE_LOAD1_ASM)		# bottom-line artifact regression
+$(BUILD_DIR)/test_registry_limit.tap: $(SPRITE_MASK2_ASM)
+## test_registry_limit runs with a registry larger than the default 16
+$(BUILD_DIR)/test_registry_limit.tap: CFLAGS += -DJSP_SPRITE_REGISTRY_SIZE=20
 
 # Build + launch one ZX test in FUSE (usage: make zx-run-test TEST=test_dtt)
 zx-run-test: $(BUILD_DIR)/$(TEST).tap

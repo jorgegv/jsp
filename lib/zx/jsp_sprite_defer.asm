@@ -265,19 +265,20 @@ mf_empty:
 ;; jsp_move_sprite / jsp_draw_sprite — deferred reposition
 ;; ====================================================================
 ;;
-;; void jsp_draw_sprite( struct jsp_sprite_s *sp, uint8_t xpos, uint8_t ypos ) {
+;; uint8_t jsp_draw_sprite( struct jsp_sprite_s *sp, uint8_t xpos, uint8_t ypos ) {
 ;;     if ( !sp->flags.initialized )
-;;         return;
+;;         return sp->flags.registered;
 ;;     jsp_register_sprite( sp );
 ;;     sp->xpos = xpos;
 ;;     sp->ypos = ypos;
 ;;     sp->flags.active = 1;
 ;;     mark_footprint_dirty( sp, sp->clip );
+;;     return sp->flags.registered;     // 0: registry full, sprite not composited
 ;; }
 ;;
-;; void jsp_move_sprite( struct jsp_sprite_s *sp, uint8_t xpos, uint8_t ypos ) {
+;; uint8_t jsp_move_sprite( struct jsp_sprite_s *sp, uint8_t xpos, uint8_t ypos ) {
 ;;     if ( !sp->flags.initialized )
-;;         return;
+;;         return sp->flags.registered;
 ;;     jsp_register_sprite( sp );
 ;;     if ( sp->flags.active )
 ;;         mark_footprint_dirty( sp, 0 );      // old position, unclipped
@@ -285,10 +286,13 @@ mf_empty:
 ;;     sp->ypos = ypos;
 ;;     sp->flags.active = 1;
 ;;     mark_footprint_dirty( sp, sp->clip );   // new position, clipped
+;;     return sp->flags.registered;     // 0: registry full, sprite not composited
 ;; }
 ;;
-;; void jsp_move_sprite(...) __smallc __z88dk_callee;  (jsp_draw_sprite too)
+;; uint8_t jsp_move_sprite(...) __smallc __z88dk_callee;  (jsp_draw_sprite too)
 ;; __smallc stack top->down: ret, ypos, xpos, sp.
+;; Returns L = sp->flags.registered (bit 2 of flags): nonzero if the sprite
+;; is in the registry, 0 if it is not (registry full, or not initialized).
 
 _jsp_move_sprite:
 	pop hl
@@ -344,9 +348,13 @@ defer_reposition:
 	ld d,(ix+12)
 	call mark_footprint		; mark NEW footprint (clipped)
 defer_done:
+	ld a,(ix+4)			; return sp->flags.registered (bit 2)
+	and 4
 	pop ix				; restore caller's frame pointer
 	ld hl,(defer_ret)
-	jp (hl)
+	push hl
+	ld l,a				; L = 0: sprite not in the registry
+	ret
 
 ;; ====================================================================
 ;; jsp_sprite_park — deactivate a sprite, mark its footprint dirty
