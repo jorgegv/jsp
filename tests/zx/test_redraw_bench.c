@@ -16,6 +16,10 @@
 // Sprite frame cost        ~= B / BENCH_SPRITE_FRAMES (deferred move +
 //                             covered-cell compositing).
 //
+// make zx-tests takes its screenshot after END (ZX_SHOT_FRAMES_test_redraw_bench):
+// the five sprites at their final positions, the same on every run.  Earlier
+// screens are blank (phase A) or depend on the redraw speed (phase B).
+//
 // Run (or just `make bench`):
 //   make tests/test_redraw_bench.tap
 //   jnext --headless --machine 48k --sd-card <img> \
