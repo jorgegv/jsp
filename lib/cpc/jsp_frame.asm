@@ -319,20 +319,20 @@ rb_rowstride:
 	or c
 	jr z,rb_clip			; no clip: store NULL
 	push hl				; save frame-entry pointer
+	;; BC is left alone below: every crossing exit stores sp->clip from it
 	ld h,b
 	ld l,c				; HL = rect (+0 row +1 col +2 width +3 height)
 	ld a,(rb_r0)
 	cp (hl)				; r0 < row -> crosses the top edge
-	jr c,rb_clip_keep
+	jr c,rb_clip_pop
 	ld a,(hl)			; row
 	inc hl
 	inc hl
 	inc hl				; HL -> height
-	add a,(hl)
-	ld c,a				; C = row + height
-	ld a,d				; r1
-	cp c				; r1 >= row + height -> crosses the bottom edge
-	jr nc,rb_clip_keep
+	add a,(hl)			; A = row + height
+	scf
+	sbc a,d				; CF if row + height <= r1: crosses the bottom edge
+	jr c,rb_clip_pop
 	dec hl
 	dec hl				; HL -> col
 	ld a,(rb_c0)
@@ -340,22 +340,17 @@ rb_rowstride:
 	srl a
 	ENDR
 	cp (hl)				; c0 cell < col -> crosses the left edge
-	jr c,rb_clip_keep
+	jr c,rb_clip_pop
+	REPT JSP_GEOM_CELLSHIFT		; c1 byte column -> cell column (E is dead after the test)
+	srl e
+	ENDR
 	ld a,(hl)			; col
 	inc hl				; HL -> width
-	add a,(hl)
-	ld c,a				; C = col + width
-	ld a,e				; c1
-	REPT JSP_GEOM_CELLSHIFT		; byte column -> cell column
-	srl a
-	ENDR
-	cp c				; c1 cell >= col + width -> crosses the right edge
-	jr nc,rb_clip_keep
+	add a,(hl)			; A = col + width
+	scf
+	sbc a,e				; CF if col + width <= c1 cell: crosses the right edge
+	jr c,rb_clip_pop
 	ld bc,0				; wholly inside: no per-cell clip test
-	jr rb_clip_pop
-rb_clip_keep:
-	ld c,(ix+12)
-	ld b,(ix+13)			; BC = sp->clip
 rb_clip_pop:
 	pop hl				; restore frame-entry pointer
 rb_clip:
