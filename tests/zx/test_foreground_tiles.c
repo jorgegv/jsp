@@ -15,7 +15,7 @@ static struct jsp_sprite_s test_pool[ TEST_POOL_SIZE ];
 static uint8_t tile_box[] = { 0xFF, 0xFF, 0xC3, 0xC3, 0xC3, 0xC3, 0xFF, 0xFF };
 
 void test_foreground_tiles( void ) {
-    uint8_t i, j;
+    uint8_t i, j, n;
     struct jsp_sprite_s *sp[TEST_POOL_SIZE];
     uint8_t x[TEST_POOL_SIZE], y[TEST_POOL_SIZE];
     int8_t  dx[TEST_POOL_SIZE], dy[TEST_POOL_SIZE];
@@ -57,8 +57,9 @@ void test_foreground_tiles( void ) {
             jsp_sprite_set_color( sp[i], (uint8_t)(INK_RED + i), 0xF8 );
     }
 
-    // animate ~300 frames: sprites bounce around, crossing the foreground band
-    while ( 1 ) {
+    // animate 64 steps, then stop: both sprites end behind the foreground band
+    // (sprite 0 also behind a vertical bar), and the screenshot sees a still screen
+    for ( n = 0; n < 64; n++ ) {
         for ( i = 0; i < TEST_POOL_SIZE; i++ ) {
             if ( !sp[i] ) continue;
             jsp_move_sprite_mask2_frame( sp[i], test_sprite_mask2_pixels, x[i], y[i] );

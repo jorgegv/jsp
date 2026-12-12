@@ -34,7 +34,11 @@ CAP32_SHOT_OPTS='-O system.limit_speed=0' CAP32_SHOT_WAIT=10 \
 cp shot.png tests/refs/cpc/<model>/<NAME>.png
 ```
 
-**ZX** (640×512 JNEXT headless dump at frame 300):
+**ZX** (640×512 JNEXT headless dump at frame 300; the tests that animate a
+fixed number of steps and then stop are captured later, at their
+`ZX_SHOT_FRAMES_<test>` frame in the Makefile; for those use that frame and an
+exit of frame/50 + 10 seconds below). `make zx-tests` leaves each shot in
+`build/<test>.png`:
 
 ```sh
 make build/<test>.tap
