@@ -44,7 +44,7 @@ static void cpc_setup_mode2( void ) {
 }
 
 void main( void ) {
-    uint8_t r, c, i;
+    uint8_t r, c;
     struct jsp_sprite_s *sp;
 
     cpc_setup_mode2();
@@ -70,7 +70,6 @@ void main( void ) {
     // NOTE: jsp_sprite_alloc() resets sp->pixels = 0, so the graphic MUST be set
     // AFTER alloc (before the draw) — not on the pool slots beforehand.
     jsp_sprite_pool_init( pool, POOL_SIZE );
-    (void)i;
 
     // ball 0 straddles the horizontal band (row 11 -> y ~88)
     sp = jsp_sprite_alloc( 2, 2 );
