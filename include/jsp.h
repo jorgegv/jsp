@@ -176,7 +176,8 @@ void jsp_clear_rect( struct jsp_rect *rect, uint8_t attr,
 // Mark all cells in rect as dirty (redrawn on next jsp_redraw)
 void jsp_invalidate_rect( struct jsp_rect *rect ) __z88dk_fastcall;
 
-// Tile table (256 entries; 33-127 pre-filled with ROM font, 0 and ' ' with a blank cell, by jsp_init)
+// Tile table (256 entries; jsp_init pre-fills 0 and ' ' with a blank cell, and
+// 33-127 with the ZX ROM font on ZX or the blank cell on CPC)
 extern uint8_t *jsp_tile_table[256];
 // Register 8-byte tile graphic at 1-byte index (equivalent to sp1_TileEntry)
 void jsp_tile_register( uint8_t idx, uint8_t *gfx_ptr );

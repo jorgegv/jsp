@@ -226,6 +226,13 @@ if you want to loop generically). A tile is therefore one 8×8-px cell —
 bytes carry the per-pixel colour; see CPC-ASSETS-FORMAT.md for the exact
 encoding). Build tiles with the asset tool (§7), or by hand for simple shapes.
 
+`jsp_tile_put()`, `jsp_clear_rect()` and `jsp_print_string()` take a character
+code and look its tile up in `jsp_tile_table`. On CPC the default table is
+**blank**: `jsp_init()` points entries 0 and 32-127 at the blank cell, since there
+is no font in CPC cell format to point them at (on ZX, 33-127 default to the ROM
+font). A program that prints text or puts tiles by code registers its own
+font/tiles first, with `jsp_tile_register( ch, pix )` (`JSP_CELL_BYTES` bytes each).
+
 ---
 
 ## 6. Colour and coordinates — CPC specifics
@@ -345,8 +352,9 @@ stack modest (the forced `REGISTER_SP=0x9800` grows down from there).
 | `jsp_sprite_set_clip(sp,rect)`                                    | clip a sprite to a cell rectangle                            |
 | `jsp_move_sprite_frame(sp,frame,x,y)`                             | move + swap the pixel frame (animation)                      |
 
-`jsp_*_color` / `jsp_apply_sprite_color` and the text/print API are ZX-oriented
-(attribute colour / ROM font) and have no effect on the current CPC build.
+`jsp_*_color` / `jsp_apply_sprite_color` are ZX-oriented (attribute colour) and
+have no effect on the current CPC build. The text/print API draws only the tiles
+you register: the default tile table is blank on CPC (§5).
 
 A complete, runnable example is `tests/cpc/test_cpc_sprite.c` (Mode 2) — copy it
 as a starting skeleton; it sets the mode + palette, inits, paints a background and

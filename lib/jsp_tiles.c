@@ -9,17 +9,23 @@ extern uint8_t jsp_blank_tile[];
 // Tile table (256-entry pointer table)
 ///////////////////////////////////////////////////////////
 
-// 256-entry tile table; entries 33-127 pre-filled with ROM font by jsp_init,
-// entries 0 and ' ' with a blank cell.
+// 256-entry tile table; jsp_init pre-fills entries 0 and ' ' with a blank
+// cell, and 33-127 with the ZX ROM font on ZX or the blank cell on CPC.
 uint8_t *jsp_tile_table[256];
 
-// Initialise tile table: entries 32-127 point to ZX Spectrum ROM font; 0 and
-// ' ' point to the blank cell (a whole JSP_CELL_BYTES wide on every platform),
-// so jsp_clear_rect() with either of them clears to blank by default.
+// Initialise tile table: on ZX, entries 32-127 point to the ZX Spectrum ROM
+// font; on CPC there is no font in a CPC cell format (0x3D00 is plain RAM), so
+// they point to the blank cell and a program registers its own font/tiles.
+// 0 and ' ' point to the blank cell (a whole JSP_CELL_BYTES wide on every
+// platform), so jsp_clear_rect() with either of them clears to blank by default.
 void jsp_init_tile_table( void ) {
     uint8_t ch;
     for ( ch = 32; ch < 128; ch++ )
+#ifdef JSP_TARGET_ZX
         jsp_tile_table[ch] = (uint8_t *)( 0x3D00 + (uint16_t)(ch - 32) * 8 );
+#else
+        jsp_tile_table[ch] = jsp_blank_tile;
+#endif
     jsp_tile_table[0] = jsp_tile_table[' '] = jsp_blank_tile;
 }
 
