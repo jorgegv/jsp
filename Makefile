@@ -193,7 +193,7 @@ TEST_TAPS	= $(TESTS:%=$(BUILD_DIR)/%.tap)
 ## tests/refs/zx/.  test_artifact (the bottom-line over-render guard) is built
 ## by its own prereq rule below and is not part of the FUSE-runnable TESTS list.
 ZXTEST_REFS	= tests/refs/zx
-ZX_REGRESSION	= $(TESTS) test_artifact
+ZX_REGRESSION	= $(TESTS) test_artifact test_aligned_attr test_sprite_clip
 ZX_REGRESSION_TAPS = $(ZX_REGRESSION:%=$(BUILD_DIR)/%.tap)
 # deterministic capture frame (matches how the refs were generated)
 ZX_SHOT_FRAMES	?= 300
@@ -244,6 +244,8 @@ $(BUILD_DIR)/test_artifact.tap: $(SPRITE_LOAD1_ASM)		# bottom-line artifact regr
 $(BUILD_DIR)/test_registry_limit.tap: $(SPRITE_MASK2_ASM)
 ## test_registry_limit runs with a registry larger than the default 16
 $(BUILD_DIR)/test_registry_limit.tap: CFLAGS += -DJSP_SPRITE_REGISTRY_SIZE=20
+$(BUILD_DIR)/test_aligned_attr.tap: $(SPRITE_MASK2_ASM)	# aligned sprite: row below keeps its attribute
+$(BUILD_DIR)/test_sprite_clip.tap: $(SPRITE_MASK2_ASM)	# sprites inside / crossing / outside a clip rect
 
 # Build + launch one ZX test in FUSE (usage: make zx-run-test TEST=test_dtt)
 zx-run-test: $(BUILD_DIR)/$(TEST).tap

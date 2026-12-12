@@ -89,7 +89,17 @@
 ;;
 ;;         fs->color      = sp->color;
 ;;         fs->color_mask = sp->color_mask;
+;;         // a footprint wholly inside its clip rect needs no per-cell clip
+;;         // test: every cell it covers passes it, so store NULL (exact).
+;;         // c0/c1 are byte columns: the rect is in cells, so compare their
+;;         // cells (>> JSP_GEOM_CELLSHIFT, 0 in the byte-cell model)
 ;;         fs->clip       = sp->clip;
+;;         if ( fs->clip &&
+;;              fs->r0 >= fs->clip->row &&
+;;              fs->r1 < (uint8_t)( fs->clip->row + fs->clip->height ) &&
+;;              ( fs->c0 >> CELLSHIFT ) >= fs->clip->col &&
+;;              ( fs->c1 >> CELLSHIFT ) < (uint8_t)( fs->clip->col + fs->clip->width ) )
+;;             fs->clip = NULL;
 ;;     }
 ;;     jsp_frame_count = n;
 ;;
@@ -198,6 +208,7 @@ rb_r1:
 	ld a,(rb_r0)
 	add a,c
 	ld (hl),a
+	ld d,a				; D = r1 (for the clip test below)
 	inc hl
 	;; +3 c1 = c0 + (xrot ? W : W-1).  W = cols normally; in MONO each 1bpp
 	;; source column spans 2 Mode-1 screen cells, so W = 2*cols.  The doubling
@@ -218,6 +229,7 @@ rb_c1:
 	ld a,(rb_c0)
 	add a,c
 	ld (hl),a
+	ld e,a				; E = c1 (for the clip test below)
 	inc hl
 	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
 	ld a,8				; +4 cs = 8 always (_IMASK is graph-only)
@@ -295,11 +307,61 @@ rb_rowstride:
 	inc hl
 	ld (hl),b
 	inc hl
-	ld a,(ix+12)			; +14/15 clip   (CPC clip @ +12..+13)
-	ld (hl),a
+	;; +14/15 clip = sp->clip, or NULL when the footprint lies wholly inside
+	;; the rect: cc_clip_check would pass every covered cell, so 4 compares per
+	;; sprite replace one check per covered cell.  The rect is in cells and
+	;; c0/c1 are byte columns: the covered cells are c0>>CELLSHIFT ..
+	;; c1>>CELLSHIFT (the covered-cell overlap test).  Same 8-bit compares as
+	;; cc_clip_check, so the result is exact.
+	ld c,(ix+12)
+	ld b,(ix+13)			; BC = sp->clip (CPC clip @ +12..+13)
+	ld a,b
+	or c
+	jr z,rb_clip			; no clip: store NULL
+	push hl				; save frame-entry pointer
+	ld h,b
+	ld l,c				; HL = rect (+0 row +1 col +2 width +3 height)
+	ld a,(rb_r0)
+	cp (hl)				; r0 < row -> crosses the top edge
+	jr c,rb_clip_keep
+	ld a,(hl)			; row
 	inc hl
-	ld a,(ix+13)
-	ld (hl),a
+	inc hl
+	inc hl				; HL -> height
+	add a,(hl)
+	ld c,a				; C = row + height
+	ld a,d				; r1
+	cp c				; r1 >= row + height -> crosses the bottom edge
+	jr nc,rb_clip_keep
+	dec hl
+	dec hl				; HL -> col
+	ld a,(rb_c0)
+	REPT JSP_GEOM_CELLSHIFT		; byte column -> cell column
+	srl a
+	ENDR
+	cp (hl)				; c0 cell < col -> crosses the left edge
+	jr c,rb_clip_keep
+	ld a,(hl)			; col
+	inc hl				; HL -> width
+	add a,(hl)
+	ld c,a				; C = col + width
+	ld a,e				; c1
+	REPT JSP_GEOM_CELLSHIFT		; byte column -> cell column
+	srl a
+	ENDR
+	cp c				; c1 cell >= col + width -> crosses the right edge
+	jr nc,rb_clip_keep
+	ld bc,0				; wholly inside: no per-cell clip test
+	jr rb_clip_pop
+rb_clip_keep:
+	ld c,(ix+12)
+	ld b,(ix+13)			; BC = sp->clip
+rb_clip_pop:
+	pop hl				; restore frame-entry pointer
+rb_clip:
+	ld (hl),c
+	inc hl
+	ld (hl),b
 	inc hl				; HL now -> next frame entry
 
 	ld a,(rb_n)			; n++

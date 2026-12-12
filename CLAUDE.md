@@ -48,7 +48,7 @@ make build/test_NAME.tap          # Build a single ZX test
 make zx-run-test TEST=test_NAME   # Build and launch a single ZX test in FUSE
 ```
 
-Available ZX tests: `test_dtt`, `test_btt_contents`, `test_btt_redraw`, `test_sprite_draw`, `test_sprite_move`, `test_pool_and_colour`, `test_tiles_and_print`, `test_foreground_tiles`, `test_redraw_bench`, `test_clear_rect_tiles`, `test_artifact`, `test_registry_limit`.
+Available ZX tests: `test_dtt`, `test_btt_contents`, `test_btt_redraw`, `test_sprite_draw`, `test_sprite_move`, `test_pool_and_colour`, `test_tiles_and_print`, `test_foreground_tiles`, `test_redraw_bench`, `test_clear_rect_tiles`, `test_artifact`, `test_registry_limit`, `test_aligned_attr`, `test_sprite_clip`.
 
 CPC tests (`zcc +cpc`, headless cap32 screenshot via the `caprice-testing` skill)
 are driven by one parametrized target, `cpc-run-test TEST=<name> [MODE=<token>]`,
