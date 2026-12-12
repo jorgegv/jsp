@@ -36,6 +36,7 @@
 
 	extern _jsp_frame_count
 	extern _jsp_frame_sprites
+	extern _jsp_cc_row_active	; row-sweep set, sized in C (lib/jsp_composite.c)
 	extern _jsp_btt
 	extern _jsp_current_rottbl_msb
 	extern _jsp_draw_load1
@@ -70,7 +71,7 @@ _jsp_redraw_covered_cell:
 	jp z,cc_row_ready
 	ld b,a
 	ld hl,_jsp_frame_sprites
-	ld iy,cc_row_active
+	ld iy,_jsp_cc_row_active
 cc_sweep:
 	ld a,(cc_row)
 	cp (hl)				; CF if row < r0
@@ -101,7 +102,7 @@ cc_row_ready:
 	or a
 	jp z,cc_draw
 	ld (cc_loop_n),a
-	ld hl,cc_row_active
+	ld hl,_jsp_cc_row_active
 	ld (cc_slot),hl
 
 cc_comp_loop:
@@ -586,7 +587,6 @@ mono_left:		ds 16		; expanded Mode-1 "left" cell (carry source)
 
 ;; Reset to 0xFF by jsp_redraw_begin() so the first covered cell rebuilds the set.
 _jsp_cc_row_active_row:	db 0xFF
-cc_row_active:		ds 32
 
 	ENDIF			; CPC_MODE1_MONO
 	ENDIF			; JSP_TARGET_CPC
