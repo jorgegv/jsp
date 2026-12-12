@@ -145,7 +145,7 @@ when a key is pressed. JSP does not preserve IY:
   `jsp_draw_sprite()` / `jsp_move_sprite()` for a sprite with a clip
   rectangle, through `mark_footprint` (`lib/zx/jsp_sprite_defer.asm`).
 - C: zsdcc uses IY as a scratch register in the library's C code too. In the
-  current build: `jsp_sprite_set_color`, `jsp_sprite_set_clip`,
+  current build: `jsp_sprite_set_color`, `jsp_apply_sprite_color`, `jsp_sprite_set_clip`,
   `jsp_move_sprite_frame`, `jsp_delete_background_tile`, `jsp_print_set_pos`,
   `jsp_print_string`, `jsp_sprite_alloc` and the sprite registry functions, so
   also `jsp_init()`, `jsp_sprite_free()` and the first `jsp_draw_sprite()` /
