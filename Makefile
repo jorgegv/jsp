@@ -185,7 +185,8 @@ BALL_M0_ASM         = $(TESTS_DIR)/test_ball_m0.asm
 
 TESTS		= test_dtt test_btt_contents test_btt_redraw test_sprite_draw \
 		  test_sprite_move test_pool_and_colour test_tiles_and_print \
-		  test_foreground_tiles test_redraw_bench test_registry_limit
+		  test_foreground_tiles test_redraw_bench test_clear_rect_tiles \
+		  test_registry_limit
 TEST_TAPS	= $(TESTS:%=$(BUILD_DIR)/%.tap)
 
 ## ZX regression set: every test that has a committed reference screenshot in
