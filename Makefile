@@ -192,7 +192,7 @@ TEST_TAPS	= $(TESTS:%=$(BUILD_DIR)/%.tap)
 ## tests/refs/zx/.  test_artifact (the bottom-line over-render guard) is built
 ## by its own prereq rule below and is not part of the FUSE-runnable TESTS list.
 ZXTEST_REFS	= tests/refs/zx
-ZX_REGRESSION	= $(TESTS) test_artifact
+ZX_REGRESSION	= $(TESTS) test_artifact test_aligned_attr
 ZX_REGRESSION_TAPS = $(ZX_REGRESSION:%=$(BUILD_DIR)/%.tap)
 # deterministic capture frame (matches how the refs were generated)
 ZX_SHOT_FRAMES	?= 300
@@ -230,6 +230,7 @@ $(BUILD_DIR)/test_pool_and_colour.tap: $(SPRITE_MASK2_ASM)
 $(BUILD_DIR)/test_foreground_tiles.tap: $(SPRITE_MASK2_ASM)
 $(BUILD_DIR)/test_redraw_bench.tap: $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM)
 $(BUILD_DIR)/test_artifact.tap: $(SPRITE_LOAD1_ASM)		# bottom-line artifact regression
+$(BUILD_DIR)/test_aligned_attr.tap: $(SPRITE_MASK2_ASM)	# aligned sprite: row below keeps its attribute
 
 # Build + launch one ZX test in FUSE (usage: make zx-run-test TEST=test_dtt)
 zx-run-test: $(BUILD_DIR)/$(TEST).tap

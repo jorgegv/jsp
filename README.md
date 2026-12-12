@@ -94,7 +94,7 @@ make zx-run-test TEST=test_NAME   # build + launch a single ZX test in FUSE
 Available ZX tests: `test_dtt`, `test_btt_contents`, `test_btt_redraw`,
 `test_sprite_draw`, `test_sprite_move`, `test_pool_and_colour`,
 `test_tiles_and_print`, `test_foreground_tiles`, `test_redraw_bench`,
-`test_artifact`.
+`test_artifact`, `test_aligned_attr`.
 
 A headless T-state profiler and a JSP-vs-SP1 redraw benchmark are available
 (ZX only): `make zx-profile`, `make zx-bench`, `make zx-bench-sp1`.
