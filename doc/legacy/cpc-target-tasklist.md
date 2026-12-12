@@ -60,7 +60,7 @@ This is the last checkbox of each phase; do not tick the phase until it passes.
   - [~] `& 0x1F` mask widening lives in the CPC `jsp_frame` precompute — deferred to Phase 3 (Phase-2 `jsp_frame` is a stub: frame_count=0, background only) (§2,§3)
   - [x] Confirm one-store-per-cell (single blit) → no-flicker, no double buffer (§5.1)
   - [x] Add CPC data-block `__at` placement below `0xC000` (`jsp_data.c` `JSP_TARGET_CPC` branch, 2000-cell sizes) (§9)
-  - [x] Shared `lib/` files compile for CPC as-is (BAT kept allocated so `jsp_bat[]` writes are harmless; `0x3D00` font ptrs set-but-unused). The `#if JSP_HAS_ATTR`/font guards become relevant only when dropping BAT / adding CPC text (later) (§6,§9)
+  - [x] Shared `lib/` files compile for CPC as-is (BAT kept allocated so `jsp_bat[]` writes are harmless; `0x3D00` font ptrs set-but-unused). The `#if JSP_HAS_ATTR`/font guards become relevant only when dropping BAT / adding CPC text (later) (§6,§9). *(Note: since #7 the CPC default tile table points 32-127 at the blank tile, not at `0x3D00`.)*
   - [x] CPC test-harness (`tests/test_cpc_bg.c`) sets Mode 2 + palette before the first redraw (§11,§6)
   - [x] Background-tile-only CPC Mode 2 image rendered pixel-perfect in cap32 (`make run-cpc-bg`) (§12)
   - [x] Regression gate: ZX byte-for-byte identical (`959048ee…`) + 9 taps green; CPC Mode 2 background render green (§12)

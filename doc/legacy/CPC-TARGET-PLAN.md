@@ -92,7 +92,7 @@ address, a no-op colour body). Classification of the current files:
 |------|-----|-----------|
 | jsp_init.c, jsp_data.c, jsp_pool.c, jsp_sprite_c.c, jsp_composite.c, jsp_print.c, jsp_tile.c | `lib/` | shared engine/API; geometry via `jsp_config.h` |
 | jsp_sprite_init.asm | `lib/` | descriptor zero-init; platform-agnostic (8-bit coord offsets widen in Phase 3) |
-| jsp_tiles.c | `lib/` | tile table + clear_rect. **Has ZX-specifics to guard in Phase 2** (not 1.1): the `0x3D00` ROM-font addresses *and* the unconditional `jsp_bat[idx]=attr` writes (BAT is dropped on CPC, §6/§9). Harmless on ZX now. |
+| jsp_tiles.c | `lib/` | tile table + clear_rect. **Has ZX-specifics to guard in Phase 2** (not 1.1): the `0x3D00` ROM-font addresses *and* the unconditional `jsp_bat[idx]=attr` writes (BAT is dropped on CPC, §6/§9). Harmless on ZX now. *(Note: since #7 the CPC default tile table points 32-127 at the blank tile, not at `0x3D00`.)* |
 | jsp_init.c (`jsp_init_bat`) | `lib/` | same BAT landmine: `jsp_init_bat()` writes `jsp_bat[]` — guard under `JSP_HAS_ATTR` in Phase 2 |
 | jsp_color.c | `lib/` | API shared; ZX attribute body already guarded (no-op on CPC) |
 | jsp_dtt.asm, jsp_ftt.asm | `lib/` | DTT/FTT bit ops; delegate the grid index to the platform `rowcolindex` (`jsp_rowcolindex` itself is a dead extern — only `…_dtt` is called) |
@@ -584,6 +584,7 @@ rowstride + i*cs` math assumes this **columns-major, 8-bytes/cell** layout.
   ZX-only (their 80-col DTT/BTT bookkeeping is exercised indirectly by the visual
   tests). `test_tiles_and_print` needs a CPC font (the `0x3D00` ROM-font pointers
   are unused on CPC, §6) — revisit when CPC text lands.
+  *(Note: since #7 the CPC default tile table points 32-127 at the blank tile, not at `0x3D00`.)*
 
 ---
 
@@ -643,7 +644,7 @@ data-block `__at` placement & init (§9), BAT dropped (§6). **Make the shared
 contain — the `jsp_bat[]` writes in `jsp_tiles.c`/`jsp_init.c` (`jsp_init_bat`,
 `jsp_tile_put`, `jsp_clear_rect`) under `#if JSP_HAS_ATTR`, and the `0x3D00`
 ROM-font addresses in `jsp_tiles.c` under `#ifdef JSP_TARGET_ZX` (the CPC build
-provides its own glyph source). Get a *background-tile-only* CPC Mode 2 image on
+provides its own glyph source; since #7 the CPC default tile table points 32-127 at the blank tile, not at `0x3D00`). Get a *background-tile-only* CPC Mode 2 image on
 screen end-to-end (no sprites yet) — the smallest provable CPC milestone.
 
 **Phase 3 — CPC Mode 2 shift + kernels.**
