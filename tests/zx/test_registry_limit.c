@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <spectrum.h>
+#include <intrinsic.h>
 
 #include "jsp.h"
 
@@ -29,6 +30,7 @@ void main( void ) {
     struct jsp_sprite_s *sp;
     uint8_t all_in = 1;
 
+    intrinsic_di();     // the ROM IM 1 ISR needs IY = 0x5C3A, JSP changes IY (doc/ENGINE.md)
     zx_cls();
     jsp_init( NULL, 0x38 );
 

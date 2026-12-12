@@ -25,6 +25,7 @@ void test_tiles_and_print( void ) {
 }
 
 void main( void ) {
+    intrinsic_di();     // the ROM IM 1 ISR needs IY = 0x5C3A, JSP changes IY (doc/ENGINE.md)
     zx_cls();
     jsp_init( NULL, 0x38 );
     test_tiles_and_print();

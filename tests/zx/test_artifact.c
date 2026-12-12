@@ -14,6 +14,7 @@
 
 #include <stdint.h>
 #include <spectrum.h>
+#include <intrinsic.h>
 
 #include "jsp.h"
 
@@ -32,6 +33,7 @@ static uint8_t lit_tile[ 8 ] = { 0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF };
 void main( void ) {
     uint8_t r, c;
 
+    intrinsic_di();     // the ROM IM 1 ISR needs IY = 0x5C3A, JSP changes IY (doc/ENGINE.md)
     zx_cls();
     jsp_init( lit_tile, 0x38 );
 

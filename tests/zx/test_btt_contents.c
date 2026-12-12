@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <spectrum.h>
+#include <intrinsic.h>
 #include <arch/z80.h>
 
 #include "jsp.h"
@@ -31,6 +32,7 @@ void test_btt_contents( void ) {
 }
 
 void main( void ) {
+    intrinsic_di();     // the ROM IM 1 ISR needs IY = 0x5C3A, JSP changes IY (doc/ENGINE.md)
     zx_cls();
     jsp_init( NULL, 0x38 );
     test_btt_contents();
