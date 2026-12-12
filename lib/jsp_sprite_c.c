@@ -25,7 +25,7 @@ void jsp_register_sprite( struct jsp_sprite_s *sp ) __z88dk_fastcall {
     if ( sp->flags.registered )
         return;
     if ( jsp_sprite_registry_count >= JSP_SPRITE_REGISTRY_SIZE )
-        return;     // registry full — sprite will not be composited
+        return;     // registry full — not composited; draw/move return 0
     sp->flags.registered = 1;
     jsp_sprite_registry[ jsp_sprite_registry_count++ ] = sp;
 }
@@ -62,38 +62,39 @@ uint8_t jsp_cell_in_rect( uint8_t row, uint8_t col, struct jsp_rect *rect ) {
 // Task 4.1 — see lib/jsp_sprite_defer.asm.
 
 ///////////////////////////////////////////////////////////
-// C-level wrappers — set sprite type, then defer
+// C-level wrappers — set sprite type, then defer.  They return what
+// jsp_draw_sprite / jsp_move_sprite return (0 = not in the registry).
 ///////////////////////////////////////////////////////////
 
-void jsp_move_sprite_mask2( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos ) {
+uint8_t jsp_move_sprite_mask2( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos ) {
     sp->type_ptr = JSP_TYPE_MASK2;
-    jsp_move_sprite( sp, xpos, ypos );
+    return jsp_move_sprite( sp, xpos, ypos );
 }
 
-void jsp_draw_sprite_mask2( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos ) {
+uint8_t jsp_draw_sprite_mask2( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos ) {
     sp->type_ptr = JSP_TYPE_MASK2;
-    jsp_draw_sprite( sp, xpos, ypos );
+    return jsp_draw_sprite( sp, xpos, ypos );
 }
 
-void jsp_move_sprite_load1( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos ) {
+uint8_t jsp_move_sprite_load1( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos ) {
     sp->type_ptr = JSP_TYPE_LOAD1;
-    jsp_move_sprite( sp, xpos, ypos );
+    return jsp_move_sprite( sp, xpos, ypos );
 }
 
-void jsp_draw_sprite_load1( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos ) {
+uint8_t jsp_draw_sprite_load1( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos ) {
     sp->type_ptr = JSP_TYPE_LOAD1;
-    jsp_draw_sprite( sp, xpos, ypos );
+    return jsp_draw_sprite( sp, xpos, ypos );
 }
 
 #if defined( CPC_MODE0_IMASK ) || defined( CPC_MODE1_IMASK )
-void jsp_move_sprite_imask( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos ) {
+uint8_t jsp_move_sprite_imask( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos ) {
     sp->type_ptr = JSP_TYPE_IMASK;
-    jsp_move_sprite( sp, xpos, ypos );
+    return jsp_move_sprite( sp, xpos, ypos );
 }
 
-void jsp_draw_sprite_imask( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos ) {
+uint8_t jsp_draw_sprite_imask( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos ) {
     sp->type_ptr = JSP_TYPE_IMASK;
-    jsp_draw_sprite( sp, xpos, ypos );
+    return jsp_draw_sprite( sp, xpos, ypos );
 }
 #endif
 
@@ -101,34 +102,34 @@ void jsp_draw_sprite_imask( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t 
 // Frame-based movement
 ///////////////////////////////////////////////////////////
 
-void jsp_move_sprite_mask2_frame( struct jsp_sprite_s *sp, uint8_t *frame,
-                                  jsp_xcoord_t xpos, uint8_t ypos ) {
+uint8_t jsp_move_sprite_mask2_frame( struct jsp_sprite_s *sp, uint8_t *frame,
+                                     jsp_xcoord_t xpos, uint8_t ypos ) {
     sp->pixels   = frame;
     sp->type_ptr = JSP_TYPE_MASK2;
-    jsp_move_sprite( sp, xpos, ypos );
+    return jsp_move_sprite( sp, xpos, ypos );
 }
 
-void jsp_move_sprite_load1_frame( struct jsp_sprite_s *sp, uint8_t *frame,
-                                  jsp_xcoord_t xpos, uint8_t ypos ) {
+uint8_t jsp_move_sprite_load1_frame( struct jsp_sprite_s *sp, uint8_t *frame,
+                                     jsp_xcoord_t xpos, uint8_t ypos ) {
     sp->pixels   = frame;
     sp->type_ptr = JSP_TYPE_LOAD1;
-    jsp_move_sprite( sp, xpos, ypos );
+    return jsp_move_sprite( sp, xpos, ypos );
 }
 
 #if defined( CPC_MODE0_IMASK ) || defined( CPC_MODE1_IMASK )
-void jsp_move_sprite_imask_frame( struct jsp_sprite_s *sp, uint8_t *frame,
-                                  jsp_xcoord_t xpos, uint8_t ypos ) {
+uint8_t jsp_move_sprite_imask_frame( struct jsp_sprite_s *sp, uint8_t *frame,
+                                     jsp_xcoord_t xpos, uint8_t ypos ) {
     sp->pixels   = frame;
     sp->type_ptr = JSP_TYPE_IMASK;
-    jsp_move_sprite( sp, xpos, ypos );
+    return jsp_move_sprite( sp, xpos, ypos );
 }
 #endif
 
 // Generic frame-based move: uses whatever type_ptr is already set in the sprite.
-void jsp_move_sprite_frame( struct jsp_sprite_s *sp, uint8_t *frame,
-                            jsp_xcoord_t xpos, uint8_t ypos ) {
+uint8_t jsp_move_sprite_frame( struct jsp_sprite_s *sp, uint8_t *frame,
+                               jsp_xcoord_t xpos, uint8_t ypos ) {
     sp->pixels = frame;
-    jsp_move_sprite( sp, xpos, ypos );
+    return jsp_move_sprite( sp, xpos, ypos );
 }
 
 ///////////////////////////////////////////////////////////
