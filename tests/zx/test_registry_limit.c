@@ -8,6 +8,13 @@
 // Then draws one sprite more than the registry holds: that draw must return
 // 0 (and every earlier one nonzero).  The verdict is printed on row 22:
 // "FULL REPORTED" passes, anything else fails the screenshot comparison.
+//
+// The row sweep must have used the registry-sized jsp_cc_row_active[] (#9):
+// after the redraw it holds the sweep set of the last covered row, which all
+// NSPRITES span, so entry i must point at jsp_frame_sprites[i].  If not (e.g.
+// the asm fills a fixed table of its own again), row 23 says "ROW SWEEP
+// TABLE SHORT" and the screenshot comparison fails.  A declared size smaller
+// than the registry fails the build.
 
 #include <stdio.h>
 #include <stdint.h>
@@ -18,6 +25,9 @@
 extern uint8_t test_sprite_mask2_pixels[];
 
 #define NSPRITES JSP_SPRITE_REGISTRY_SIZE
+
+typedef char row_sweep_table_size_check[
+    ( sizeof( jsp_cc_row_active ) / sizeof( jsp_cc_row_active[0] ) >= NSPRITES ) ? 1 : -1 ];
 
 static struct jsp_sprite_s test_pool[ NSPRITES + 1 ];
 static struct jsp_rect      text_area = { 22, 0, 32, 2 };
@@ -59,6 +69,14 @@ void main( void ) {
     else
         jsp_print_string( &ctx, "FULL NOT REPORTED" );
     jsp_redraw();
+
+    for ( i = 0; i < NSPRITES; i++ )
+        if ( jsp_cc_row_active[ i ] != &jsp_frame_sprites[ i ] ) {
+            jsp_print_set_pos( &ctx, 23, 0 );
+            jsp_print_string( &ctx, "ROW SWEEP TABLE SHORT" );
+            jsp_redraw();
+            break;
+        }
 
     while ( 1 );
 }
