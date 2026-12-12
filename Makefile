@@ -203,6 +203,9 @@ ZX_SHOT_FRAMES	?= 300
 ZX_SHOT_FRAMES_test_sprite_move      = 1200
 ZX_SHOT_FRAMES_test_pool_and_colour  = 1200
 ZX_SHOT_FRAMES_test_foreground_tiles = 1200
+# the bench's sprites stop after phase B (about frame 4500); before that the
+# screen is phase A's blank full redraws
+ZX_SHOT_FRAMES_test_redraw_bench     = 9000
 
 ## NOTE: --delayed-screenshot-frames and --delayed-automatic-exit-frames are both
 ## EMULATED frames; the exit must outlast the capture frame, else no PNG is written:

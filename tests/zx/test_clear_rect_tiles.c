@@ -27,6 +27,7 @@ struct jsp_rect r_space   = { 15, 2, 28, 4 };
 struct jsp_rect r_custsp  = { 20, 2, 28, 2 };
 
 void main( void ) {
+    intrinsic_di();     // the ROM IM 1 ISR needs IY = 0x5C3A, JSP changes IY (doc/ENGINE.md)
     zx_cls();
     jsp_init( NULL, PAPER_BLACK | INK_WHITE );
 

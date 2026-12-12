@@ -16,6 +16,10 @@
 // Sprite frame cost        ~= B / BENCH_SPRITE_FRAMES (deferred move +
 //                             covered-cell compositing).
 //
+// make zx-tests takes its screenshot after END (ZX_SHOT_FRAMES_test_redraw_bench):
+// the five sprites at their final positions, the same on every run.  Earlier
+// screens are blank (phase A) or depend on the redraw speed (phase B).
+//
 // Run (or just `make bench`):
 //   make tests/test_redraw_bench.tap
 //   jnext --headless --machine 48k --sd-card <img> \
@@ -24,6 +28,7 @@
 //         --delayed-automatic-exit 300
 
 #include <stdint.h>
+#include <string.h>
 #include <spectrum.h>
 #include <arch/z80.h>
 #include <intrinsic.h>
@@ -77,6 +82,38 @@ uint8_t  bench_j;
 uint16_t bench_t0;
 uint8_t  bench_digits[ 5 ];
 
+// IM 2 (#8): JSP changes IY, and the ROM IM 1 ISR needs IY = 0x5C3A
+// (doc/ENGINE.md).  The IM 2 ISR saves IY, loads 0x5C3A and calls the ROM ISR
+// at 0x0038, so FRAMES still counts and each frame's ISR costs about the same
+// as under IM 1.  Vector table: 257 bytes of 0xE7 at 0xE600 (I = 0xE6) and a
+// JP to the ISR at 0xE7E7, in free RAM between the program and the JSP tables
+// (0xE840).
+#define IM2_TABLE           0xE600
+#define IM2_VECTOR          0xE7
+#define IM2_JP              0xE7E7
+
+static void bench_isr( void ) __naked {
+    __asm
+    push iy
+    ld iy, 0x5C3A
+    call 0x0038         ; ROM IM 1 ISR: FRAMES++, keyboard scan; ends EI, RET
+    pop iy
+    ret
+    __endasm;
+}
+
+// Install bench_isr in IM 2; call with interrupts disabled.
+static void bench_im2_init( void ) {
+    memset( (void *)IM2_TABLE, IM2_VECTOR, 257 );
+    *( uint8_t * )IM2_JP = 0xC3;                        // JP bench_isr
+    *( uint16_t * )( IM2_JP + 1 ) = (uint16_t)bench_isr;
+    __asm
+    ld a, 0xE6          ; I = IM2_TABLE >> 8
+    ld i, a
+    im 2
+    __endasm;
+}
+
 // Read the low 16 bits of the ROM FRAMES counter atomically.
 static uint16_t bench_frames( void ) {
     uint16_t f;
@@ -122,6 +159,9 @@ static void bench_step_sprite( struct bench_sprite_s *s ) {
 }
 
 void main( void ) {
+    intrinsic_di();
+    bench_im2_init();
+    intrinsic_ei();
     zx_cls();
     jsp_init( NULL, 0x38 );
 
