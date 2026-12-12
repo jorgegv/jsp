@@ -31,7 +31,7 @@ struct {
 };
 
 void test_sprite_move( void ) {
-    uint8_t i, j;
+    uint8_t i, j, n;
 
     uint16_t character = 0x3d80;	// '0' at ROM
 
@@ -54,7 +54,8 @@ void test_sprite_move( void ) {
         test_sprites[ i ].dy = ( rand() % 8 ) - 4;
     }
 
-    while ( 1 ) {
+    // a fixed number of steps, then stop: the screenshot sees a still screen
+    for ( n = 0; n < 100; n++ ) {
         for ( i = 0; i < NUM_SPRITES; i++ ) {
             jsp_move_sprite( test_sprites[ i ].sp, test_sprites[ i ].x, test_sprites[ i ].y );
 
@@ -76,4 +77,5 @@ void main( void ) {
     zx_cls();
     jsp_init( NULL, 0x38 );
     test_sprite_move();
+    while ( 1 );
 }
