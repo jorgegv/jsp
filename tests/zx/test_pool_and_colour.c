@@ -49,6 +49,7 @@ void test_pool_and_colour( void ) {
     for ( frame = 0; frame < 200; frame++ ) {
         for ( i = 0; i < TEST_POOL_SIZE; i++ ) {
             if ( !sp[i] ) continue;
+            if ( i == 1 && frame > 100 ) continue;   // parked at frame 100: leave it parked
             jsp_move_sprite_mask2_frame( sp[i], test_sprite_mask2_pixels, x[i], y[i] );
 
             if ( (int16_t)x[i] + dx[i] > 230 || (int16_t)x[i] + dx[i] < 4 )
