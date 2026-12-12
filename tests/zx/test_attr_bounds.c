@@ -22,6 +22,7 @@
 
 #include <stdint.h>
 #include <spectrum.h>
+#include <intrinsic.h>
 
 #include "jsp.h"
 
@@ -42,6 +43,7 @@ void main( void ) {
     uint16_t character = 0x3d80;	// '0' at ROM
     uint8_t *p;
 
+    intrinsic_di();     // the ROM IM 1 ISR needs IY = 0x5C3A, JSP changes IY (doc/ENGINE.md)
     zx_cls();
     jsp_init( NULL, 0x38 );
 
