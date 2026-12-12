@@ -335,7 +335,7 @@ stack modest (the forced `REGISTER_SP=0x9800` grows down from there).
 | `jsp_init(default_tile, attr)`                                    | initialise the engine (attr unused on CPC)                   |
 | `jsp_redraw()`                                                    | repaint all dirty cells — call once per frame                |
 | `DEFINE_SPRITE(name,width_px,height_px,pixels,x,y,type)`          | declare a static sprite (size in pixels W×H, multiples of 8) |
-| `jsp_draw_sprite(sp,x,y)` / `jsp_move_sprite(sp,x,y)`             | place / move (deferred)                                      |
+| `jsp_draw_sprite(sp,x,y)` / `jsp_move_sprite(sp,x,y)`             | place / move (deferred); 0 = not drawn, sprite registry full |
 | `jsp_draw_sprite_imask(sp,x,y)` / `jsp_move_sprite_imask(sp,x,y)` | place / move an implicit-mask sprite (`_IMASK` builds)       |
 | `jsp_sprite_park(sp)`                                             | stop drawing a sprite                                        |
 | `jsp_draw_background_tile(row,col,pix)`                           | place an 8-byte background tile                              |

@@ -76,6 +76,12 @@ descriptor and mark cells dirty:
 
 - `jsp_sprite_park(sp)` — mark the footprint dirty, clear `active`.
 
+Draw and move (and their `_mask2`/`_load1`/`_imask`/`_frame` wrappers)
+return nonzero if the sprite is in the registry, and 0 if it is not: the
+registry was full when it tried to register (the sprite is not composited;
+a later draw/move retries), or the sprite is not initialized.  Checking it
+is up to the caller, as with `jsp_sprite_alloc()` returning NULL.
+
 The footprint of a sprite is `(rows+1) x (cols+1)` cells (the `+1` accounts
 for sub-cell pixel shifting).
 

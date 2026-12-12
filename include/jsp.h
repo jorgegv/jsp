@@ -106,36 +106,43 @@ void jsp_init_sprite( struct jsp_sprite_s *sp ) __z88dk_fastcall;
 
 // Deferred sprite operations: they update sprite state and mark cells dirty;
 // the actual compositing happens in the next jsp_redraw().
-void jsp_move_sprite( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos )
+//
+// A sprite enters the registry (JSP_SPRITE_REGISTRY_SIZE entries) on its first
+// draw/move.  Every draw/move function returns nonzero if the sprite is in the
+// registry, and 0 if it is not: the registry was full (the sprite will not be
+// composited; a later draw/move retries once a slot is free, e.g. after
+// jsp_sprite_free) or the sprite is not initialized.  Like jsp_sprite_alloc()
+// returning NULL, checking it is up to the caller.
+uint8_t jsp_move_sprite( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos )
     __smallc __z88dk_callee;
-void jsp_draw_sprite( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos )
+uint8_t jsp_draw_sprite( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos )
     __smallc __z88dk_callee;
 
-// C-level wrappers: set sprite type, then defer draw/move
-void jsp_draw_sprite_mask2( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos );
-void jsp_move_sprite_mask2( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos );
-void jsp_draw_sprite_load1( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos );
-void jsp_move_sprite_load1( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos );
+// C-level wrappers: set sprite type, then defer draw/move (same return value)
+uint8_t jsp_draw_sprite_mask2( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos );
+uint8_t jsp_move_sprite_mask2( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos );
+uint8_t jsp_draw_sprite_load1( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos );
+uint8_t jsp_move_sprite_load1( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos );
 #if defined( CPC_MODE0_IMASK ) || defined( CPC_MODE1_IMASK )
 // Implicit-mask sprites (pen 0 transparent, graph-only data); CPC _IMASK modes.
-void jsp_draw_sprite_imask( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos );
-void jsp_move_sprite_imask( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos );
+uint8_t jsp_draw_sprite_imask( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos );
+uint8_t jsp_move_sprite_imask( struct jsp_sprite_s *sp, jsp_xcoord_t xpos, uint8_t ypos );
 #endif
 
 // Safe off-screen parking: mark cells dirty and flag sprite as inactive
 void jsp_sprite_park( struct jsp_sprite_s *sp ) __z88dk_fastcall;
 
 // Frame-based movement (sets pixels, then defers move)
-void jsp_move_sprite_mask2_frame( struct jsp_sprite_s *sp, uint8_t *frame,
-                                  jsp_xcoord_t xpos, uint8_t ypos );
-void jsp_move_sprite_load1_frame( struct jsp_sprite_s *sp, uint8_t *frame,
-                                  jsp_xcoord_t xpos, uint8_t ypos );
+uint8_t jsp_move_sprite_mask2_frame( struct jsp_sprite_s *sp, uint8_t *frame,
+                                     jsp_xcoord_t xpos, uint8_t ypos );
+uint8_t jsp_move_sprite_load1_frame( struct jsp_sprite_s *sp, uint8_t *frame,
+                                     jsp_xcoord_t xpos, uint8_t ypos );
 #if defined( CPC_MODE0_IMASK ) || defined( CPC_MODE1_IMASK )
-void jsp_move_sprite_imask_frame( struct jsp_sprite_s *sp, uint8_t *frame,
-                                  jsp_xcoord_t xpos, uint8_t ypos );
+uint8_t jsp_move_sprite_imask_frame( struct jsp_sprite_s *sp, uint8_t *frame,
+                                     jsp_xcoord_t xpos, uint8_t ypos );
 #endif
-void jsp_move_sprite_frame( struct jsp_sprite_s *sp, uint8_t *frame,
-                            jsp_xcoord_t xpos, uint8_t ypos );
+uint8_t jsp_move_sprite_frame( struct jsp_sprite_s *sp, uint8_t *frame,
+                               jsp_xcoord_t xpos, uint8_t ypos );
 
 // Bounding-box check: 1 if sprite at (xpos,ypos) is fully inside rect, else 0
 uint8_t jsp_sprite_in_rect( struct jsp_sprite_s *sp,
