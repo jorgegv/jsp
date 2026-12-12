@@ -187,9 +187,9 @@ make cpc-run-test TEST=demo                # Mode 2 sprite demo (bounces continu
 make cpc-tests                             # build every CPC config + run the regressions
 ```
 
-`TEST` ∈ `sprite artifact shift bg foreground btt-redraw demo`; for
-`sprite`/`artifact`/`shift`, `MODE` selects the variant. `SHOT=0` skips the
-screenshot (build only). `cpc-tests` and `cpc-artifact-check` form an **automated
+`TEST` ∈ `sprite artifact clip shift bg foreground btt-redraw demo`; for
+`sprite`/`artifact`/`clip`/`shift`, `MODE` selects the variant. `SHOT=0` skips the
+screenshot (build only). `cpc-tests`, `cpc-artifact-check` and `cpc-clip-check` form an **automated
 regression suite**: they screenshot every mode headless and compare to committed
 refs in `tests/refs/cpc/` (`magick compare -metric AE`, 0 = pass). Further
 measurement targets: `cpc-perf-matrix` (wall-clock redraw timing) and

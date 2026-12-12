@@ -9,6 +9,7 @@ reproducible.
 - `cpc/byte/`     — CPC tests, byte-cell model (`JSP_CELL_MODEL=byte`)
 - `cpc/pixel/`    — CPC tests, pixel-cell model (the default), `JSP_CELL_MODEL=pixel`
 - `cpc/artifact/` — CPC bottom-line artifact regression (CPCART/1/0/M, see below)
+- `cpc/clip/`     — CPC frame clip regression (CPCCLIP0/M, see below)
 - `zx/`           — ZX Spectrum tests (48K), incl. `test_artifact.png`
 
 The CPC `byte/` and `pixel/` images are **pixel-identical per test** (the cell
@@ -76,3 +77,19 @@ make cpc-artifact-check                       # build all + screenshot + compare
 
 ZX: `make build/test_artifact.tap` then the JNEXT capture above into
 `zx/test_artifact.png`.
+
+## Frame clip regression (`#4`)
+
+`cpc/clip/` guards the CPC frame clip shortcut (`lib/cpc/jsp_frame.asm`: a
+sprite whose footprint lies wholly inside its clip rect gets a NULL frame clip;
+the inside test shifts the byte columns c0/c1 to cells by `JSP_GEOM_CELLSHIFT`).
+`tests/cpc/test_cpc_clip.c` draws LOAD1 sprites inside, crossing and outside one
+clip rect on a lit background; the screen is the one per-cell clipping gives.
+Mode 0 (CPCCLIP0) and Mode 1 MONO (CPCCLIPM), each checked in both cell models
+against one ref (the images are identical):
+
+```sh
+make cpc-run-test TEST=clip MODE=0        # CPCCLIP0.dsk -> cpc/clip/CPCCLIP0.png
+make cpc-run-test TEST=clip MODE=1_mono   # CPCCLIPM.dsk -> cpc/clip/CPCCLIPM.png
+make cpc-clip-check                       # build both models + screenshot + compare
+```

@@ -16,9 +16,9 @@
 #
 # The whole CPC mode matrix is collapsed into cpc-run-test (parametrised by
 # TEST + MODE) and cpc-tests; per-mode lookup tables drive it (see "CPC matrix"
-# below).  Three further CPC maintenance/measurement targets (cpc-artifact-check,
-# cpc-perf-matrix, cpc-cell-model-archive) round out the set.  All artifacts land
-# in build/ (see `clean`).
+# below).  Four further CPC maintenance/measurement targets (cpc-artifact-check,
+# cpc-clip-check, cpc-perf-matrix, cpc-cell-model-archive) round out the set.
+# All artifacts land in build/ (see `clean`).
 
 ZCC		= zcc +zx -compiler=sdcc
 CFLAGS		= -vn -SO3 --opt-code-size --max-allocs-per-node200000 --list -s --c-code-in-asm -I$(INCLUDE_DIR)
@@ -73,7 +73,7 @@ MAKEFLAGS 	+= --no-print-directory -j4
 
 .PHONY: help default build build-zx clean zx-run zx-run-jnext zx-profile \
 	zx-tests zx-run-test zx-bench zx-bench-mask2 zx-bench-sp1 zx-bench-sp1-mask2 \
-	cpc-tests cpc-run-test cpc-artifact-check cpc-perf-matrix cpc-cell-model-archive
+	cpc-tests cpc-run-test cpc-artifact-check cpc-clip-check cpc-perf-matrix cpc-cell-model-archive
 
 ## Self-documenting help — `make` with no target lists every target that has a
 ## `#` comment on the line immediately above it (names print in bold red).
@@ -326,6 +326,8 @@ HOSTCC		?= cc
 CYCLES		?= 1000
 # LOAD-sprite artifact regression test source
 ARTIFACT_SRC	= test_cpc_artifact.c
+# frame clip regression test source
+CLIP_SRC	= test_cpc_clip.c
 
 # Single-mode CPC test disk names
 CPC_BG_NAME	= CPCBG
@@ -341,6 +343,7 @@ CPC_SPRD_NAME	= CPCSPRD
 MODE			?= 2
 CPC_SPRITE_MODES	= 2 1 1_mono 0 2_fast 0_fast 1_fast 1_imask 0_imask
 CPC_ARTIFACT_MODES	= 2 1 0 1_mono
+CPC_CLIP_MODES		= 0 1_mono
 CPC_SHIFT_MODES		= 2 1 1_mono 0
 CPC_IMASK_MODES		= 1_imask 0_imask
 
@@ -394,6 +397,9 @@ m_artname_1 = CPCART1
 m_artname_0 = CPCART0
 m_artname_1_mono = CPCARTM
 
+m_clipname_0 = CPCCLIP0
+m_clipname_1_mono = CPCCLIPM
+
 m_shiftdef_2 =
 m_shiftdef_1 = -DCPC_MODE1
 m_shiftdef_1_mono = -DCPC_MODE1_MONO
@@ -411,7 +417,7 @@ ALL_CPC_ASSETS = $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM) \
 
 TEST	?= sprite
 SHOT	?= 1
-# Build + screenshot ONE CPC test: TEST=sprite|artifact|shift|bg|foreground|btt-redraw|demo, MODE=<token> (sprite/artifact/shift), SHOT=0 to skip screenshot
+# Build + screenshot ONE CPC test: TEST=sprite|artifact|clip|shift|bg|foreground|btt-redraw|demo, MODE=<token> (sprite/artifact/clip/shift), SHOT=0 to skip screenshot
 cpc-run-test: CPC_MODE := $(m_def_$(MODE))
 cpc-run-test: $(ALL_CPC_ASSETS) | $(BUILD_STAMP)
 	@set -e; \
@@ -437,11 +443,12 @@ cpc-run-test: $(ALL_CPC_ASSETS) | $(BUILD_STAMP)
 		exit 0 ;; \
 	sprite)     src=$(m_src_$(MODE));      asset="$(m_mask_$(MODE))"; name="$(m_name_$(MODE))" ;; \
 	artifact)   src=$(ARTIFACT_SRC);       asset="$(m_load_$(MODE))"; name="$(m_artname_$(MODE))" ;; \
+	clip)       src=$(CLIP_SRC);           asset="$(m_load_$(MODE))"; name="$(m_clipname_$(MODE))" ;; \
 	bg)         src=test_cpc_bg.c;         asset="";                  name="$(CPC_BG_NAME)" ;; \
 	foreground) src=test_cpc_foreground.c; asset="$(SPRITE_MASK2_ASM)"; name="$(CPC_FG_NAME)" ;; \
 	btt-redraw) src=test_cpc_btt_redraw.c; asset="";                  name="$(CPC_TILE_NAME)" ;; \
 	demo)       src=test_cpc_sprite_demo.c; asset="$(SPRITE_MASK2_ASM)"; name="$(CPC_SPRD_NAME)" ;; \
-	*) echo "unknown TEST='$(TEST)' — pick: sprite artifact shift bg foreground btt-redraw demo"; exit 1 ;; \
+	*) echo "unknown TEST='$(TEST)' — pick: sprite artifact clip shift bg foreground btt-redraw demo"; exit 1 ;; \
 	esac; \
 	[ -n "$$name" ] || { echo "no config for TEST=$(TEST) MODE=$(MODE)"; exit 1; }; \
 	[ -n "$(CPC_MODE)" ] || { echo "invalid MODE='$(MODE)' (no CPC_MODE guard); pick: $(CPC_SPRITE_MODES)"; exit 1; }; \
@@ -467,6 +474,8 @@ cpc-tests:
 	@$(MAKE) cpc-run-test TEST=tiles
 	@echo "== CPC: bottom-line artifact regression =="
 	@$(MAKE) cpc-artifact-check
+	@echo "== CPC: frame clip regression =="
+	@$(MAKE) cpc-clip-check
 	@echo "CPC tests complete."
 
 ## --- CPC maintenance / measurement targets -----------------------------------
@@ -489,6 +498,25 @@ cpc-artifact-check:
 	done; \
 	if [ $$fail -eq 0 ]; then echo "CPC artifact regression: all pass"; \
 	else echo "CPC artifact regression: FAILURES"; exit 1; fi
+
+CPC_CLIP_PAIRS = $(foreach m,$(CPC_CLIP_MODES),$(m):$(m_clipname_$(m)))
+# Build the clip test disks in both cell models, screenshot, compare to committed refs (AE; 0 = pass)
+cpc-clip-check:
+	@echo "CPC frame clip regression (AE vs tests/refs/cpc/clip; 0 = pass)"
+	@fail=0; for cm in pixel byte; do for pair in $(CPC_CLIP_PAIRS); do m=$${pair%%:*}; n=$${pair##*:}; \
+		$(MAKE) cpc-run-test TEST=clip MODE=$$m SHOT=0 JSP_CELL_MODEL=$$cm >/dev/null 2>&1 \
+			|| { echo "  $$n ($$cm) BUILD-FAIL"; fail=1; continue; }; \
+		CAP32_SHOT_OPTS='-O system.limit_speed=0' CAP32_SHOT_WAIT=6 \
+			./tools/cap32-shot.sh $(BUILD_DIR)/$$n.dsk $$n >/dev/null 2>&1; \
+		ref="tests/refs/cpc/clip/$$n.png"; \
+		if [ -f $(BUILD_DIR)/shot.png ] && [ -f "$$ref" ]; then \
+			ae=$$(magick compare -metric AE "$$ref" $(BUILD_DIR)/shot.png null: 2>&1); \
+			printf "  %-10s %-6s AE=%s\n" "$$n" "$$cm" "$$ae"; \
+			[ "$${ae%% *}" = "0" ] || fail=1; \
+		else echo "  $$n ($$cm) MISSING (shot or ref)"; fail=1; fi; \
+	done; done; \
+	if [ $$fail -eq 0 ]; then echo "CPC clip regression: all pass"; \
+	else echo "CPC clip regression: FAILURES"; exit 1; fi
 
 CPC_SPRITE_PAIRS = $(foreach m,$(CPC_SPRITE_MODES),$(m):$(m_name_$(m)))
 # Wall-clock redraw timing of every sprite config (override cycles with CYCLES=)
