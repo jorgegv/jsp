@@ -185,7 +185,8 @@ BALL_M0_ASM         = $(TESTS_DIR)/test_ball_m0.asm
 
 TESTS		= test_dtt test_btt_contents test_btt_redraw test_sprite_draw \
 		  test_sprite_move test_pool_and_colour test_tiles_and_print \
-		  test_foreground_tiles test_redraw_bench test_clear_rect_tiles
+		  test_foreground_tiles test_redraw_bench test_clear_rect_tiles \
+		  test_registry_limit
 TEST_TAPS	= $(TESTS:%=$(BUILD_DIR)/%.tap)
 
 ## ZX regression set: every test that has a committed reference screenshot in
@@ -196,18 +197,28 @@ ZX_REGRESSION	= $(TESTS) test_artifact test_aligned_attr test_sprite_clip
 ZX_REGRESSION_TAPS = $(ZX_REGRESSION:%=$(BUILD_DIR)/%.tap)
 # deterministic capture frame (matches how the refs were generated)
 ZX_SHOT_FRAMES	?= 300
+# tests that animate a fixed number of steps and then stop: captured well after
+# the stop (about twice the frames they need today), so the screen depends only
+# on what is drawn, not on redraw speed
+ZX_SHOT_FRAMES_test_sprite_move      = 1200
+ZX_SHOT_FRAMES_test_pool_and_colour  = 1200
+ZX_SHOT_FRAMES_test_foreground_tiles = 1200
 
 ## NOTE: --delayed-screenshot-frames is EMULATED frames; --delayed-automatic-exit is
-## wall-clock SECONDS and must outlast the capture frame, else no PNG is written.
+## SECONDS (headless jnext 1.5.1 counts them in emulated time, 50 frames each) and
+## must outlast the capture frame, else no PNG is written: the old shot is removed
+## first so a missing capture fails instead of comparing a stale PNG.
 # Build every ZX test + run each headless in JNEXT, diff vs reference screenshots (AE; 0 = pass)
 zx-tests: $(ZX_REGRESSION_TAPS)
-	@echo "== ZX regression — frame $(ZX_SHOT_FRAMES) screenshot, AE vs $(ZXTEST_REFS) (0 = pass) =="
-	@fail=0; for t in $(ZX_REGRESSION); do \
+	@echo "== ZX regression — frame $(ZX_SHOT_FRAMES) screenshot (or per-test), AE vs $(ZXTEST_REFS) (0 = pass) =="
+	@fail=0; for tf in $(foreach t,$(ZX_REGRESSION),$(t):$(or $(ZX_SHOT_FRAMES_$(t)),$(ZX_SHOT_FRAMES))); do \
+		t=$${tf%:*}; f=$${tf#*:}; \
+		rm -f $(BUILD_DIR)/$$t.png; \
 		$(JNEXT) --headless --machine $(JNEXT_MACHINE) --sd-card $(JNEXT_SD) \
 			--load $(BUILD_DIR)/$$t.tap \
 			--delayed-screenshot $(BUILD_DIR)/$$t.png \
-			--delayed-screenshot-frames $(ZX_SHOT_FRAMES) \
-			--delayed-automatic-exit 10 >/dev/null 2>&1; \
+			--delayed-screenshot-frames $$f \
+			--delayed-automatic-exit $$((f / 50 + 10)) >/dev/null 2>&1; \
 		ref="$(ZXTEST_REFS)/$$t.png"; \
 		if [ -f $(BUILD_DIR)/$$t.png ] && [ -f "$$ref" ]; then \
 			ae=$$(magick compare -metric AE "$$ref" $(BUILD_DIR)/$$t.png null: 2>&1); \
@@ -230,6 +241,9 @@ $(BUILD_DIR)/test_pool_and_colour.tap: $(SPRITE_MASK2_ASM)
 $(BUILD_DIR)/test_foreground_tiles.tap: $(SPRITE_MASK2_ASM)
 $(BUILD_DIR)/test_redraw_bench.tap: $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM)
 $(BUILD_DIR)/test_artifact.tap: $(SPRITE_LOAD1_ASM)		# bottom-line artifact regression
+$(BUILD_DIR)/test_registry_limit.tap: $(SPRITE_MASK2_ASM)
+## test_registry_limit runs with a registry larger than the default 16
+$(BUILD_DIR)/test_registry_limit.tap: CFLAGS += -DJSP_SPRITE_REGISTRY_SIZE=20
 $(BUILD_DIR)/test_aligned_attr.tap: $(SPRITE_MASK2_ASM)	# aligned sprite: row below keeps its attribute
 $(BUILD_DIR)/test_sprite_clip.tap: $(SPRITE_MASK2_ASM)	# sprites inside / crossing / outside a clip rect
 

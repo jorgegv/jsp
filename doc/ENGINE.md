@@ -45,7 +45,9 @@ map below), with the program area and free RAM contiguous below it.
 - All sprites that must appear on screen are kept in a small bounded
   **registry** (`JSP_SPRITE_REGISTRY_SIZE`).  A sprite registers itself the
   first time it is drawn or moved; `jsp_redraw()` walks the registry in
-  registration order, which is the back-to-front z-order.
+  registration order, which is the back-to-front z-order.  The size
+  defaults to 16; `-DJSP_SPRITE_REGISTRY_SIZE=N` (1..255) resizes every
+  table that depends on it, and other values fail the build.
 
 ## WORKFLOW FOR DRAWING TILES
 
@@ -73,6 +75,12 @@ descriptor and mark cells dirty:
   reposition, mark the **new** footprint dirty (clipped).
 
 - `jsp_sprite_park(sp)` — mark the footprint dirty, clear `active`.
+
+Draw and move (and their `_mask2`/`_load1`/`_imask`/`_frame` wrappers)
+return nonzero if the sprite is in the registry, and 0 if it is not: the
+registry was full when it tried to register (the sprite is not composited;
+a later draw/move retries), or the sprite is not initialized.  Checking it
+is up to the caller, as with `jsp_sprite_alloc()` returning NULL.
 
 The footprint of a sprite is `(rows+1) x (cols+1)` cells (the `+1` accounts
 for sub-cell pixel shifting).

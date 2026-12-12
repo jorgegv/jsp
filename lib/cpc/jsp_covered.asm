@@ -32,6 +32,7 @@
 
 	extern _jsp_frame_count
 	extern _jsp_frame_sprites
+	extern _jsp_cc_row_active	; row-sweep set, sized in C (lib/jsp_composite.c)
 	extern _jsp_btt
 	extern _jsp_current_rottbl_msb
 	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST
@@ -112,7 +113,7 @@ _jsp_redraw_covered_cell:
 	jp z,cc_row_ready
 	ld b,a				; B = frame sprite count
 	ld hl,_jsp_frame_sprites
-	ld iy,cc_row_active		; IY = write pointer
+	ld iy,_jsp_cc_row_active	; IY = write pointer
 cc_sweep:
 	ld a,(cc_row)
 	cp (hl)				; CF if row < r0
@@ -143,7 +144,7 @@ cc_row_ready:
 	or a
 	jp z,cc_draw			; nothing -> draw background
 	ld (cc_loop_n),a
-	ld hl,cc_row_active
+	ld hl,_jsp_cc_row_active
 	ld (cc_slot),hl
 
 cc_comp_loop:
@@ -623,9 +624,6 @@ cc_scratch:		ds JSP_GEOM_COLBYTES*8
 ;; Reset to 0xFF by jsp_redraw_begin() so the first covered cell of each
 ;; frame rebuilds the row-sweep set.
 _jsp_cc_row_active_row:	db 0xFF
-
-;; Frame-sprite pointers whose [r0,r1] span includes the current row.
-cc_row_active:		ds 32
 
 	ENDIF			; IFNDEF CPC_MODE1_MONO
 	ENDIF			; JSP_TARGET_CPC
