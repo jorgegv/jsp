@@ -13,6 +13,8 @@
 // clipping shows in the attributes as well as in the pixels.  Two sprites sweep
 // across the right and bottom edges one pixel per frame first, switching
 // between inside (clip dropped) and crossing (clip kept), and stop crossing.
+// Then jsp_apply_sprite_color runs on every sprite and must not ink a cell
+// outside the rect (jsp #20).
 //
 // Captured headless via JNEXT at frame 300; ref: tests/refs/zx/test_sprite_clip.png
 // (taken with the per-cell clip test on for every clipped sprite).
@@ -93,6 +95,13 @@ void main( void ) {
         jsp_move_sprite( &cs10, 176, (uint8_t)( 123 + frame ) );
         jsp_redraw();
     }
+
+    // jsp #20: jsp_apply_sprite_color colours only the cells inside the clip
+    // rect, as the redraw does: it rewrites the inside cells with the colour
+    // the redraw gave them and leaves the outside cells alone, so the screen
+    // must not change.
+    for ( i = 0; i < NUM_SPRITES; i++ )
+        jsp_apply_sprite_color( spr[ i ] );
 
     for ( ;; ) ;
 }
