@@ -135,7 +135,27 @@ assembler kernels.
 
 ## MEMORY MAPS
 
-Be careful when using JSP with the standard ROM interrupt routine, some of its routines use the IY register!
+**IY and the ZX ROM interrupt routine.** The Spectrum ROM's IM 1 interrupt
+routine expects IY = `0x5C3A` (the system variables): it does `inc (iy+0x40)`
+when FRAMES wraps, and its keyboard scan writes system variables through IY
+when a key is pressed. JSP does not preserve IY:
+
+- assembly: `jsp_redraw()`, through `jsp_redraw_covered_cell`
+  (`lib/zx/jsp_covered.asm`) whenever a sprite covers a dirty cell; and
+  `jsp_draw_sprite()` / `jsp_move_sprite()` for a sprite with a clip
+  rectangle, through `mark_footprint` (`lib/zx/jsp_sprite_defer.asm`).
+- C: zsdcc uses IY as a scratch register in the library's C code too. In the
+  current build: `jsp_sprite_set_color`, `jsp_sprite_set_clip`,
+  `jsp_move_sprite_frame`, `jsp_delete_background_tile`, `jsp_print_set_pos`,
+  `jsp_print_string`, `jsp_sprite_alloc` and the sprite registry functions, so
+  also `jsp_init()`, `jsp_sprite_free()` and the first `jsp_draw_sprite()` /
+  `jsp_move_sprite()` of a sprite. That list depends on the compiler: treat any
+  JSP call as changing IY.
+
+So if the ROM IM 1 routine is active, run JSP calls with interrupts disabled:
+DI before them, then reload IY with `0x5C3A` and EI after them (an EI alone
+leaves the wrong IY for the next interrupt). Or use IM 2 with your own ISR that
+does not use IY.
 
 The five JSP tables form one contiguous block (ROTTBL + BTT + DTT + FTT +
 BAT); the program area and free RAM sit contiguously below the block.

@@ -7,7 +7,7 @@
 //
 // Character codes 32-127 are pre-populated in jsp_tile_table by
 // jsp_init, so calling jsp_tile_put(row, col, attr, ch) directly
-// renders the ROM font character.  Custom font entries can be
+// renders the ROM font character (ZX; blank on CPC).  Custom font entries can be
 // installed via jsp_tile_register(ch, ptr) at any time.
 ///////////////////////////////////////////////////////////
 

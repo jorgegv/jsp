@@ -426,6 +426,13 @@ cpc-run-test: $(ALL_CPC_ASSETS) | $(BUILD_STAMP)
 			-o $(BUILD_DIR)/imask_test_$(MODE) $(CPCTEST_DIR)/imask_test.c; \
 		$(BUILD_DIR)/imask_test_$(MODE); \
 		exit 0 ;; \
+	tiles) \
+		echo "CPC default tile table unit test [MODE=$(MODE)]..."; \
+		$(HOSTCC) -O2 -Wall -Wno-int-to-pointer-cast -DJSP_TARGET_CPC -DCPC_MODE$(CPC_MODE) \
+			-D__z88dk_fastcall= -D__smallc= -D__z88dk_callee= -I$(INCLUDE_DIR) \
+			-o $(BUILD_DIR)/tile_defaults_test $(CPCTEST_DIR)/tile_defaults_test.c lib/jsp_tiles.c; \
+		$(BUILD_DIR)/tile_defaults_test; \
+		exit 0 ;; \
 	sprite)     src=$(m_src_$(MODE));      asset="$(m_mask_$(MODE))"; name="$(m_name_$(MODE))" ;; \
 	artifact)   src=$(ARTIFACT_SRC);       asset="$(m_load_$(MODE))"; name="$(m_artname_$(MODE))" ;; \
 	bg)         src=test_cpc_bg.c;         asset="";                  name="$(CPC_BG_NAME)" ;; \
@@ -454,6 +461,8 @@ cpc-tests:
 	@for m in $(CPC_SHIFT_MODES); do $(MAKE) cpc-run-test TEST=shift MODE=$$m || exit 1; done
 	@echo "== CPC: _IMASK LUT host unit tests =="
 	@for m in $(CPC_IMASK_MODES); do $(MAKE) cpc-run-test TEST=imask MODE=$$m || exit 1; done
+	@echo "== CPC: default tile table host unit test =="
+	@$(MAKE) cpc-run-test TEST=tiles
 	@echo "== CPC: bottom-line artifact regression =="
 	@$(MAKE) cpc-artifact-check
 	@echo "CPC tests complete."
