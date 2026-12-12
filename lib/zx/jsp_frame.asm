@@ -267,6 +267,7 @@ rb_rowstride:
 	or c
 	jr z,rb_clip			; no clip: store NULL
 	push hl				; save frame-entry pointer
+	push bc				; save sp->clip for rb_clip_keep
 	ld h,b
 	ld l,c				; HL = rect (+0 row +1 col +2 width +3 height)
 	ld a,(rb_r0)
@@ -293,11 +294,11 @@ rb_rowstride:
 	ld a,e				; c1
 	cp c				; c1 >= col + width -> crosses the right edge
 	jr nc,rb_clip_keep
+	pop bc				; drop the saved clip
 	ld bc,0				; wholly inside: no per-cell clip test
 	jr rb_clip_pop
 rb_clip_keep:
-	ld c,(ix+11)
-	ld b,(ix+12)			; BC = sp->clip
+	pop bc				; BC = sp->clip
 rb_clip_pop:
 	pop hl				; restore frame-entry pointer
 rb_clip:
