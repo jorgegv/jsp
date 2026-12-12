@@ -24,8 +24,12 @@
 // Maximum number of sprites the redraw loop will composite.  All sprites
 // drawn/moved are registered here so jsp_redraw() can recomposite them.
 // Override with -DJSP_SPRITE_REGISTRY_SIZE=N at build time if needed.
+// Every table sized by it (C and asm) takes its size from this definition.
 #ifndef JSP_SPRITE_REGISTRY_SIZE
 #define JSP_SPRITE_REGISTRY_SIZE 16
+#endif
+#if JSP_SPRITE_REGISTRY_SIZE < 1 || JSP_SPRITE_REGISTRY_SIZE > 255
+#error "JSP_SPRITE_REGISTRY_SIZE must be 1..255 (the registry count is 8-bit)"
 #endif
 
 /////////////////////////////////////////
@@ -247,6 +251,9 @@ struct jsp_sprite_frame {
 
 extern struct jsp_sprite_frame jsp_frame_sprites[ JSP_SPRITE_REGISTRY_SIZE ];
 extern uint8_t                 jsp_frame_count;
+// Covered-cell row-sweep set (pointers into jsp_frame_sprites[]), used only
+// by the asm jsp_redraw_covered_cell.
+extern struct jsp_sprite_frame *jsp_cc_row_active[ JSP_SPRITE_REGISTRY_SIZE ];
 
 // Precompute jsp_frame_sprites[] / jsp_frame_count for every active
 // registered sprite. Called once per frame at the start of jsp_redraw.

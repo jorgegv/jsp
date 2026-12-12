@@ -45,7 +45,9 @@ map below), with the program area and free RAM contiguous below it.
 - All sprites that must appear on screen are kept in a small bounded
   **registry** (`JSP_SPRITE_REGISTRY_SIZE`).  A sprite registers itself the
   first time it is drawn or moved; `jsp_redraw()` walks the registry in
-  registration order, which is the back-to-front z-order.
+  registration order, which is the back-to-front z-order.  The size
+  defaults to 16; `-DJSP_SPRITE_REGISTRY_SIZE=N` (1..255) resizes every
+  table that depends on it, and other values fail the build.
 
 ## WORKFLOW FOR DRAWING TILES
 
