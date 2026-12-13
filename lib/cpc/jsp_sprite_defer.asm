@@ -45,6 +45,19 @@
 	public _jsp_draw_sprite
 	public _jsp_sprite_park
 
+;; xpos bits that make the first byte column (low byte of xpos >> PPB_SHIFT)
+	defc XB_MASK = ( 0xFF << JSP_PPB_SHIFT )
+;; xpos bits that make the first cell column: in the pixel model the byte
+;; column's low CELLSHIFT bits (xpos bits PPB_SHIFT..2) are not part of it
+;; (XSUB_MASK: those low bits, xpos bits PPB_SHIFT..2; 0 where a cell is a byte)
+	IFDEF JSP_CELL_MODEL_PIXEL
+	defc XC_MASK = XB_MASK & 0xFFF8
+	defc XSUB_MASK = XB_MASK & 0x07
+	ELSE
+	defc XC_MASK = XB_MASK
+	defc XSUB_MASK = 0
+	ENDIF
+
 ;; ====================================================================
 ;; jsp_dtt_mark_rect — mark an inclusive cell rectangle dirty
 ;; ====================================================================
@@ -388,12 +401,16 @@ mark_mask_tbl:
 ;; uint8_t jsp_move_sprite( struct jsp_sprite_s *sp, uint16_t xpos, uint8_t ypos ) {
 ;;     if ( !sp->flags.initialized )
 ;;         return sp->flags.registered;
-;;     if ( sp->flags.active )
+;;     same = 0;
+;;     if ( sp->flags.active ) {
 ;;         mark_footprint_dirty( sp, 0 );      // old position, unclipped
+;;         same = footprint( xpos, ypos ) == footprint( sp->xpos, sp->ypos );
+;;     }
 ;;     sp->xpos = xpos;
 ;;     sp->ypos = ypos;
 ;;     sp->flags.active = 1;
-;;     mark_footprint_dirty( sp, sp->clip );   // new position, clipped
+;;     if ( !same )
+;;         mark_footprint_dirty( sp, sp->clip );   // new position, clipped
 ;;     if ( !sp->flags.registered )
 ;;         jsp_register_sprite( sp );
 ;;     return sp->flags.registered;     // 0: registry full, sprite not composited
@@ -401,6 +418,22 @@ mark_mask_tbl:
 ;;
 ;; The registration comes last: it only sets the 'registered' flag and fills a
 ;; registry slot, which the marking neither reads nor changes.
+;;
+;; 'same': the unclipped footprint depends on the position only through
+;; ypos >> 3, ( ypos & 7 ) != 0, the first cell column and the last one, so if
+;; they do not change, the old mark, which is unclipped, already holds every
+;; cell that the clipped new mark would set.  The test used is
+;;
+;;     ( ypos >> 3 ) == ( sp->ypos >> 3 ) &&
+;;     ( ( ypos & 7 ) != 0 ) == ( ( sp->ypos & 7 ) != 0 ) &&
+;;     ( xpos & XC_MASK ) == ( sp->xpos & XC_MASK ) &&   // same first cell column
+;;     (    ( xpos & XSUB_MASK ) == ( sp->xpos & XSUB_MASK )  // same first byte column
+;;       || ( ( sp->cols << MONO_DBL ) & ( COLBYTES - 1 ) ) == 0 )
+;;
+;; The last line is the pixel model's (Mode 1 and 0; elsewhere a cell is a
+;; byte, XSUB_MASK is 0 and the line is true): with the first cell column the
+;; same, the last one, ( ( c0 + W ) & 0xFF ) >> CELLSHIFT, is the same too
+;; if the first byte column is, or if W is a whole number of cells.
 ;;
 ;; The assembly stores the new position before it marks the old footprint,
 ;; which it computes from the old position, kept in registers.
@@ -449,14 +482,73 @@ mv_flags:				; HL = &sp->flags
 	ld a,(hl)
 	ld (hl),c			; sp->ypos = ypos
 	ld b,a				; B = old ypos
-	dec hl
+	xor c
+	and 0xF8
+	jr nz,mv_ydiff			; ypos >> 3 changes
+	dec b				; with the same ypos >> 3, ( ypos & 7 ) != 0
+	ld a,c				; changes if and only if ( ypos - 1 ) >> 3 does
+	dec a
+	xor b
+	inc b
+	and 0xF8
+	jr nz,mv_ydiff
+	dec hl				; HL = &sp->xpos + 1
 	ld a,(hl)
 	ld (hl),d			; sp->xpos = xpos (high byte)
+	ld d,a
+	xor (hl)
+	and XC_MASK / 256
+	ld c,a				; C = changed bits of the first cell column (high)
+	dec hl				; HL = &sp->xpos
+	ld a,(hl)
+	ld (hl),e			; (low byte)
+	ld e,a				; DE = old xpos
+	xor (hl)
+	and XC_MASK % 256
+	or c
+	jr nz,mv_two			; the first cell column changes
+	IF XSUB_MASK
+	ld a,(hl)
+	xor e
+	and XSUB_MASK
+	jr z,mv_same			; the first byte column is the same too
+	dec hl
+	ld a,(hl)			; A = cols
+	inc hl
+	REPT JSP_MONO_DBL
+	add a,a
+	ENDR
+	and JSP_GEOM_COLBYTES-1
+	jr nz,mv_two			; W is not a whole number of cells
+	ENDIF
+mv_same:				; same footprint: mark it once, unclipped
+	REPT JSP_PPB_SHIFT
+	srl d
+	rr e
+	ENDR				; E = old first byte column
+	ld d,b				; D = old ypos
+	dec hl
+	ld c,(hl)			; C = cols
+	dec hl
+	ld b,(hl)			; B = rows; HL = sp
+	push hl
+	ld hl,0				; clip = NULL
+	call mark_fp
+	pop hl
+	ld de,5
+	add hl,de			; HL = &sp->flags
+	jr defer_tail
+
+mv_ydiff:				; HL = &sp->ypos: store xpos, old one to DE
+	dec hl
+	ld a,(hl)
+	ld (hl),d
 	ld d,a
 	dec hl
 	ld a,(hl)
 	ld (hl),e
 	ld e,a				; DE = old xpos, HL = &sp->xpos
+mv_two:					; B = old ypos, DE = old xpos, HL = &sp->xpos
 	REPT JSP_PPB_SHIFT
 	srl d
 	rr e
