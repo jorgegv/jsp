@@ -136,7 +136,8 @@ rd_spr1_bits:
 ;; In: A = col - cmin (dc_single) or IXL = col - cmin (dc_single_ixl),
 ;; DE -> the cell part of the sprite's frame entry, B = L0 of the cell,
 ;; C = the dirty bits not yet looked at (the state of the sprite loop).
-;; Ends in dc_done, which goes back to the row's sprite loop.
+;; Ends in DC_DONE, the tail of the kernels, which goes back to the row's
+;; sprite loop.
 dc_single:
 	ld ixl,a			; col - cmin
 dc_single_ixl:
@@ -166,6 +167,20 @@ dc_smc_scr_hi:
 	jp dc_load1_nr
 
 	section code_compiler
+
+;; ---- the cell is done: back to the row's sprite loop ----
+;; The tail of every kernel (9 bytes, in line: a shared copy would cost a
+;; jump per cell).
+MACRO DC_DONE
+	pop bc				; the loop's B and C
+	inc b				; next cell
+	ld a,c
+	or a
+	jp nz,rd_bg_tail		; dirty cells left in this byte: that jump is
+					; patched with the row's sprite loop, and taken
+	pop hl				; HL -> the DTT byte
+	ret
+ENDM
 
 ;; ==== handlers ====
 ;; In: HL -> rowgraph in the cell part, IXL = col - cmin, BC = pixel address
@@ -201,7 +216,7 @@ dk_load1_b:
 	ld e,(hl)
 	ld a,(de)
 	ld (bc),a
-	jp dc_done
+	DC_DONE
 
 dc_load1_rb:				; j == cols: right border.  A = cols,
 	dec a				; DE = rowgraph, HL -> page
@@ -295,7 +310,7 @@ dk_load1_m:
 	ld l,(ix+7)
 	or (hl)
 	ld (bc),a
-	jp dc_done
+	DC_DONE
 
 ;; ---- LOAD1, x-aligned: graphic = rowgraph + j * rowstride ----
 dc_load1_nr:
@@ -319,7 +334,7 @@ dk_load1_n:
 	ENDR
 	ld a,(hl)
 	ld (bc),a
-	jp dc_done
+	DC_DONE
 
 dc_load1_nrn:				; A = j >= 1, DE = rowgraph, HL -> dj
 	ld ixl,a
@@ -401,7 +416,7 @@ dk_mask2_b:
 	ex de,hl
 	or (hl)
 	ld (bc),a
-	jp dc_done
+	DC_DONE
 
 dc_mask2_rb:				; j == cols: right border.  A = cols,
 	dec a				; DE = rowgraph, HL -> page
@@ -513,7 +528,7 @@ dk_mask2_m:
 	ex de,hl
 	or (hl)
 	ld (bc),a
-	jp dc_done
+	DC_DONE
 
 ;; ---- MASK2, x-aligned: graphic = rowgraph + j * rowstride ----
 dc_mask2_nr:
@@ -554,7 +569,7 @@ dk_mask2_n:
 	inc hl
 	or (hl)
 	ld (bc),a
-	jp dc_done
+	DC_DONE
 
 dc_mask2_nrn:				; A = j >= 1, DE = rowgraph, HL -> dj
 	ld ixl,a
@@ -572,16 +587,5 @@ dc_mask2_nrn_mul:
 	jr nz,dc_mask2_nrn_mul		; HL = rowgraph + j * rowstride
 	ex de,hl			; DE = graphic
 	jp dc_mask2_nr_tile
-
-;; ---- the cell is done: back to the row's sprite loop ----
-dc_done:
-	pop bc				; the loop's B and C
-	inc b				; next cell
-	ld a,c
-	or a
-	jp nz,rd_bg_tail		; dirty cells left in this byte: that jump is
-					; patched with the row's sprite loop, and taken
-	pop hl				; HL -> the DTT byte
-	ret
 
 	ENDIF			; JSP_TARGET_CPC
