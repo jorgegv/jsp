@@ -13,13 +13,12 @@ host-CPU-independent and scriptable.
 
 ## Binary and SD card
 
-- **Binary** (prefer the release build):
-  `~/src/spectrum/jnext/build/gui-release/jnext`
-  Fallbacks if absent: `build/gui-debug/jnext`, then `build/jnext`.
-- **SD card image — REQUIRED for every invocation.** JNEXT silicon-bakes
-  only the FPGA boot ROM; DivMMC, NextZXOS and the 48K/128K/+3 BASIC ROMs
-  are read from the SD-card image, exactly like real Next hardware:
-  `~/src/spectrum/jnext/roms/nextzxos-1gb-fat32fix.img`
+- **Binary:** the installed `jnext` (on PATH).
+- **SD card image.** JNEXT silicon-bakes only the FPGA boot ROM; DivMMC,
+  NextZXOS and the 48K/128K/+3 BASIC ROMs are read from the SD-card image,
+  exactly like real Next hardware. Without `--sdcard`, jnext uses its own
+  card in `~/.jnext/sdcard/` (offering to download it the first time);
+  `--sdcard FILE` mounts another one (parallel runs need one card each).
 
 Override either with a leading variable assignment or by editing the
 command. `jnext --version` / `jnext --help` print version and option help.
@@ -29,16 +28,13 @@ command. `jnext --version` / `jnext --help` print version and option help.
 GUI run of a tape (this is what `make run-jnext` does):
 
 ```bash
-~/src/spectrum/jnext/build/gui-release/jnext \
-  --sd-card ~/src/spectrum/jnext/roms/nextzxos-1gb-fat32fix.img \
-  --machine 48k --load main.tap
+jnext --machine 48k main.tap
 ```
 
 Headless screenshot at a chosen frame (the standard verification workflow):
 
 ```bash
-~/src/spectrum/jnext/build/gui-release/jnext --headless --machine 48k \
-  --sd-card ~/src/spectrum/jnext/roms/nextzxos-1gb-fat32fix.img \
+jnext --headless --machine 48k \
   --load tests/test_pool_and_colour.tap \
   --delayed-screenshot /tmp/shot.png --delayed-screenshot-frames 250 \
   --delayed-automatic-exit 8
@@ -169,8 +165,7 @@ their map alongside the tap. Full JSP workflow:
 
 ```bash
 make build          # produces main.tap + main.map
-~/src/spectrum/jnext/build/gui-release/jnext --headless --machine 48k \
-  --sd-card ~/src/spectrum/jnext/roms/nextzxos-1gb-fat32fix.img \
+jnext --headless --machine 48k \
   --load main.tap \
   --profile --profile-output /tmp/jsp_profile.dat \
   --delayed-automatic-exit 8
@@ -207,8 +202,7 @@ Screenshot a JSP test tap mid-run and inspect it:
 
 ```bash
 make tests/test_sprite_move.tap
-~/src/spectrum/jnext/build/gui-release/jnext --headless --machine 48k \
-  --sd-card ~/src/spectrum/jnext/roms/nextzxos-1gb-fat32fix.img \
+jnext --headless --machine 48k \
   --load tests/test_sprite_move.tap \
   --delayed-screenshot /tmp/move.png --delayed-screenshot-frames 400 \
   --delayed-automatic-exit 10
@@ -219,8 +213,7 @@ Sweep several frames to study an animation or a slow redraw:
 
 ```bash
 for f in 165 200 300 400; do
-  ~/src/spectrum/jnext/build/gui-release/jnext --headless --machine 48k \
-    --sd-card ~/src/spectrum/jnext/roms/nextzxos-1gb-fat32fix.img \
+  jnext --headless --machine 48k \
     --load tests/test_pool_and_colour.tap \
     --delayed-screenshot /tmp/f$f.png --delayed-screenshot-frames $f \
     --delayed-automatic-exit 12 >/dev/null 2>&1
@@ -231,7 +224,8 @@ GUI run of the main harness: `make run-jnext` (see the Makefile).
 
 ## Pitfalls
 
-- **`--sd-card` is mandatory** — JNEXT will not boot without it.
+- **JNEXT will not boot without an SD card**: the default one in
+  `~/.jnext/sdcard/`, or the one given with `--sdcard`.
 - **Set `--delayed-automatic-exit` generously** in headless runs. If it
   fires before the emulator reaches `--delayed-screenshot-frames`, no PNG
   is written. A missing output file usually means the exit was too short.
