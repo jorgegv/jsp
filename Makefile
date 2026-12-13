@@ -315,28 +315,45 @@ STRESS_TRAIL	= $(BUILD_DIR)/test_stress.trail
 STRESS_MAX_FRAMES = 40000
 STRESS_UPDATE	?=
 
+## $(call STRESS_RUN,<tap>,<map>,<out>): shell commands that run a trail build of
+## the scenario; the trail goes to <out>.trail, the exit status of jnext to $$rc
+define STRESS_RUN
+$(JNEXT) --headless --silent --machine $(JNEXT_MACHINE) $(JNEXT_SDARG) \
+	--load $(1) --map $(2) --script tools/zx-stress.jds \
+	--magic-port 0x00FF --magic-port-mode ascii \
+	--log-file $(3).log \
+	--delayed-automatic-exit-frames $(STRESS_MAX_FRAMES) </dev/null >/dev/null 2>$(3).err; \
+rc=$$?; \
+grep -a -x -E 'T [0-9]+ [0-9A-F]{8}|STRESS steps=[0-9]+ hash=[0-9A-F]{8}|END' $(3).err > $(3).trail
+endef
+
+## $(call STRESS_WHY,<out>): shell commands that set $$why to what is wrong with
+## <out>.trail, which is not the baseline.  No step at all and an exit status
+## that is neither the script's (0) nor the frame bound's (3): jnext did not run.
+define STRESS_WHY
+if ! grep -q '^T ' $(1).trail && [ $$rc -ne 0 ] && [ $$rc -ne 3 ]; then \
+	why="the emulator produced no trail (jnext exit status $$rc)"; \
+else \
+	k=$$(diff $(STRESS_REF) $(1).trail | awk '/^[<>] T /{ print $$3; exit }'); \
+	why="first differing step $${k:-none}"; \
+	grep -q -x END $(1).trail || why="$$why (the run did not reach END; jnext exit status $$rc)"; \
+fi
+endef
+
 # Build + run the stress scenario headless, compare its per-step display hashes with the baseline trail (STRESS_UPDATE=1: rewrite the baseline)
 zx-stress: $(BUILD_DIR)/test_stress_trail.tap
-	$(JNEXT) --headless --silent --machine $(JNEXT_MACHINE) $(JNEXT_SDARG) \
-		--load $< --map $(BUILD_DIR)/test_stress_trail.map --script tools/zx-stress.jds \
-		--magic-port 0x00FF --magic-port-mode ascii \
-		--log-file $(BUILD_DIR)/test_stress.log \
-		--delayed-automatic-exit-frames $(STRESS_MAX_FRAMES) >/dev/null 2>$(BUILD_DIR)/test_stress.err; \
-	rc=$$?; \
-	grep -a -x -E 'T [0-9]+ [0-9A-F]{8}|STRESS steps=[0-9]+ hash=[0-9A-F]{8}|END' \
-		$(BUILD_DIR)/test_stress.err > $(STRESS_TRAIL); \
-	end=; grep -q -x END $(STRESS_TRAIL) || end=" (the run did not reach END; jnext exit status $$rc)"; \
+	$(call STRESS_RUN,$<,$(BUILD_DIR)/test_stress_trail.map,$(BUILD_DIR)/test_stress); \
 	if [ -n "$(STRESS_UPDATE)" ]; then \
-		[ -z "$$end" ] || { echo "STRESS: FAIL - baseline not updated$$end"; exit 1; }; \
+		grep -q -x END $(STRESS_TRAIL) || { echo "STRESS: FAIL - baseline not updated (the run did not reach END; jnext exit status $$rc)"; exit 1; }; \
 		cp $(STRESS_TRAIL) $(STRESS_REF); \
 		sed -n 's/^STRESS steps=\(.*\) hash=\(.*\)$$/STRESS: baseline updated (\1 steps, hash \2)/p' $(STRESS_TRAIL); \
 	elif [ ! -f $(STRESS_REF) ]; then \
 		echo "STRESS: FAIL - no baseline trail $(STRESS_REF) (make zx-stress STRESS_UPDATE=1 writes it)"; exit 1; \
-	elif [ -z "$$end" ] && cmp -s $(STRESS_REF) $(STRESS_TRAIL); then \
+	elif cmp -s $(STRESS_REF) $(STRESS_TRAIL) && grep -q -x END $(STRESS_TRAIL); then \
 		sed -n 's/^STRESS steps=\(.*\) hash=\(.*\)$$/STRESS: PASS (\1 steps, hash \2)/p' $(STRESS_TRAIL); \
 	else \
-		k=$$(diff $(STRESS_REF) $(STRESS_TRAIL) | awk '/^[<>] T /{ print $$3; exit }'); \
-		echo "STRESS: FAIL - first differing step $${k:-none}$$end"; exit 1; \
+		$(call STRESS_WHY,$(BUILD_DIR)/test_stress); \
+		echo "STRESS: FAIL - $$why"; exit 1; \
 	fi
 
 # Build + run the JSP redraw benchmark headless in JNEXT
