@@ -33,17 +33,17 @@
 ;;               if ( !dirty )
 ;;                   continue;
 ;;               d[ k ] = 0;                 // consumed: the DTT ends all 0
+;;               // the FTT is not read in a frame without sprites
 ;;               fg = jsp_frame_count ? jsp_ftt[ ROWBYTES * row + k ] : 0xFF;
-;;               for ( b = 0; dirty; b++, dirty >>= 1, fg >>= 1 )  // ends at the last dirty bit
-;;                   if ( dirty & 1 ) {
-;;                       col = 8 * k + b;
-;;                       if ( fg & 1 )
-;;                           background_cell( row, col );
-;;                       else {
-;;                           cc_row = row; cc_col = col;
-;;                           cc_cell = row * COLS + col;
-;;                           jsp_redraw_covered_cell( cc_cell );
-;;                       }
+;;               // each loop ends at its last dirty bit
+;;               for ( b = 0, bits = dirty & fg; bits; b++, bits >>= 1 )
+;;                   if ( bits & 1 )             // the foreground cells first
+;;                       background_cell( row, 8 * k + b );
+;;               for ( b = 0, bits = dirty & ~fg; bits; b++, bits >>= 1 )
+;;                   if ( bits & 1 ) {           // then the other ones
+;;                       cc_row = row; cc_col = 8 * k + b;
+;;                       cc_cell = row * COLS + cc_col;
+;;                       jsp_redraw_covered_cell( cc_cell );
 ;;                   }
 ;;           }
 ;;       }
@@ -79,6 +79,19 @@
 _jsp_redraw:
 	ld (rd_saved_ix),ix		; jsp_redraw_covered_cell uses IX
 	call _jsp_redraw_begin		; fill frame data, set _jsp_frame_count
+
+	;; a frame without sprites sends every dirty cell to the background
+	;; loop and never reads the FTT; a frame with sprites splits each dirty
+	;; byte with its FTT byte (rd_split)
+	ld hl,rd_byte_done
+	ld (rd_bg_tail+1),hl
+	ld hl,rd_bg_bits
+	ld a,(_jsp_frame_count)
+	or a
+	jr z,rd_mode
+	ld hl,rd_split
+rd_mode:
+	ld (rd_byte_mode+1),hl
 
 	ld hl,_jsp_dtt
 	ld b,25				; B = rows left
@@ -169,20 +182,28 @@ rd_smc_rows:
 ;; ---- one dirty DTT byte ----
 ;; In: A = the dirty bits (not 0), HL -> the DTT byte.  Preserves HL.
 ;;
-;; The bit loop keeps its state in registers:
+;; A bit loop keeps its state in two registers:
 ;;   B = column of the cell being looked at: (L - the row's first DTT byte) * 8
 ;;       for the byte's first cell
 ;;   C = dirty bits not yet looked at (SRL per cell, bit 0 = cell B)
-;;   D = foreground bits, shifted with C (0xFF in a frame without sprites)
 ;; It leaves as soon as C is 0: the cells above the last dirty one cost
 ;; nothing.  It must never be entered with C == 0 (it would not end).
+;; There are two bit loops: the background loop (rd_bg_bits) and the
+;; covered-cell loop (rd_cov_bits).
 ;;
 ;; Self-modified operands:
 ;;   rd_smc_rows: the rows left (patched by rd_walk_dirty)
 ;;   rd_smc_rowl, rd_smc_cell, rd_smc_btt_lo/hi, rd_smc_scr_lo/hi: the row
 ;;   constants (patched by rd_walk_dirty)
+;;   rd_byte_mode: where a dirty byte goes: rd_bg_bits in a frame without
+;;     sprites (the FTT is not read), rd_split otherwise (patched once per
+;;     redraw by _jsp_redraw)
+;;   rd_bg_tail: where the background loop ends: rd_byte_done, or
+;;     rd_split_rest around the foreground cells of a split byte (patched by
+;;     rd_split and rd_split_rest, and reset by _jsp_redraw)
 ;;   rd_smc_l: the DTT byte's low address byte, to restore HL
-;;   rd_smc_bc, rd_smc_d: B, C and D across the covered-cell call
+;;   rd_smc_rest: B and C of the cells left after the foreground ones
+;;   rd_smc_bc: B and C across the covered-cell call
 rd_byte:
 	ld (hl),0			; consumed: the DTT is cleared as it is walked
 	ld c,a				; C = dirty bits
@@ -194,31 +215,48 @@ rd_smc_rowl:
 	add a,a
 	add a,a
 	ld b,a				; B = column of the byte's first cell
-	ld d,0xFF			; every cell is background ...
-	ld a,(_jsp_frame_count)
-	or a
-	jr z,rd_bits			; ... in a frame without sprites
+rd_byte_mode:
+	jp rd_bg_bits			; patched: rd_bg_bits or rd_split
+
+;; ---- a dirty byte of a frame with sprites ----
+;; The byte is split once with the FTT byte of the same 8 cells: the dirty
+;; foreground cells (dirty & ftt) are background cells whatever the sprites
+;; do and go through the background loop first; the other dirty cells
+;; (dirty & ~ftt) go through the covered-cell loop.  Each half is tested
+;; for 0 before its loop.
+rd_split:
 	ld h,_jsp_ftt/256		; the FTT byte of the same 8 cells (same low byte)
-	ld d,(hl)			; D = foreground bits
-	jr rd_bits
+	ld a,(hl)
+	and c				; A = the dirty foreground cells
+	jp z,rd_cov_bits		; none: the whole byte through the covered loop
+	ld e,a
+	xor c
+	ld c,a				; C = the dirty cells that are not foreground
+	ld (rd_smc_rest+1),bc		; ... and B, for after the foreground ones
+	ld c,e				; C = the dirty foreground cells (not 0)
+	ld hl,rd_split_rest
+	ld (rd_bg_tail+1),hl		; the background loop ends at rd_split_rest
+	jp rd_bg_bits
+rd_split_rest:
+	ld hl,rd_byte_done
+	ld (rd_bg_tail+1),hl		; back to the normal end
+rd_smc_rest:
+	ld bc,0				; patched: B = the byte's first column, C = the rest
+	ld a,c
+	or a
+	jr z,rd_byte_done		; no other dirty cell
+	jr rd_cov_bits
 
-rd_bits_next:
+;; ---- covered-cell loop: jsp_redraw_covered_cell for every dirty cell ----
+rd_cov_next:
 	inc b
-	srl d
-rd_bits:
+rd_cov_bits:
 	srl c				; CY = dirty?
-	jp nc,rd_bits_next
-
-	bit 0,d				; foreground (or no sprite)?
-	jr nz,rd_bg_cell
-
-;; ---- covered cell: B = column ----
+	jp nc,rd_cov_next		; 22 T per clean cell
 	ld a,b
 	ld (cc_col),a
-	ld (rd_smc_bc+1),bc		; B, C and D across the call (no stack)
+	ld (rd_smc_bc+1),bc		; B and C across the call (no stack)
 	ld e,a
-	ld a,d
-	ld (rd_smc_d+1),a
 	ld d,0
 rd_smc_cell:
 	ld hl,0				; patched: the row's first cell index
@@ -227,19 +265,22 @@ rd_smc_cell:
 	call _jsp_redraw_covered_cell	; HL = cell (__z88dk_fastcall)
 rd_smc_bc:
 	ld bc,0				; patched: B = column, C = dirty bits left
-rd_smc_d:
-	ld d,0				; patched: D = foreground bits
-
-rd_cell_done:
 	inc b				; next cell
-	srl d
 	ld a,c
 	or a
-	jp nz,rd_bits			; dirty cells left
+	jp nz,rd_cov_bits		; dirty cells left
+rd_byte_done:
 rd_smc_l:
 	ld l,0				; patched: HL -> the DTT byte
 	ld h,_jsp_dtt/256
 	ret
+
+;; ---- background loop ----
+rd_bg_next:
+	inc b
+rd_bg_bits:
+	srl c				; CY = dirty?
+	jp nc,rd_bg_next		; 22 T per clean cell
 
 ;; ---- background cell: the BTT tile straight to the screen ----
 ;;
@@ -253,12 +294,11 @@ rd_smc_l:
 ;; ((t << 4) & 0xF0) for an odd one (Model A); both halves, one per byte
 ;; column, in the pixel model.
 ;;
-;; B = column, preserved; C and D preserved; uses A, E, HL and (Model B,
+;; B = column, preserved; C preserved; uses A, DE, HL and (Model B,
 ;; MONO) IYL.  BTT and SCR are the row constants patched by rd_walk_dirty;
 ;; a cell never straddles a 256-byte page of the screen (it starts at a
 ;; multiple of COLBYTES), so the byte columns step with INC L.
 rd_bg_cell:
-	push de				; D = foreground bits
 	ld a,b
 	add a,a				; 2 * col (158 at most)
 rd_smc_btt_lo:
@@ -360,8 +400,12 @@ rd_bg_col:
 	ENDIF
 	ENDIF
 rd_bg_done:
-	pop de
-	jp rd_cell_done
+	inc b				; next cell
+	ld a,c
+	or a
+	jp nz,rd_bg_bits		; dirty cells left
+rd_bg_tail:
+	jp rd_byte_done			; patched: rd_byte_done or rd_split_rest
 
 	section bss_compiler
 rd_saved_ix:	ds 2			; the caller's IX
