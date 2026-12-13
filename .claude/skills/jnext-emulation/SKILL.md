@@ -25,7 +25,7 @@ command. `jnext --version` / `jnext --help` print version and option help.
 
 ## Quick start
 
-GUI run of a tape (this is what `make run-jnext` does):
+GUI run of a tape (this is what `make zx-run-jnext` does):
 
 ```bash
 jnext --machine 48k main.tap
@@ -151,7 +151,7 @@ familiar logical addresses). Join the **logical** column against a z88dk
 `.map` file with the bundled Perl tool to get a per-function heatmap:
 
 ```bash
-~/src/spectrum/jnext/tools/get-function-heatmap.pl -m FILE.map < profile.dat
+tools/get-function-heatmap.pl -m FILE.map < profile.dat
 ```
 
 It keeps only `type=addr` symbols in `code*` sections, attributes each
@@ -169,7 +169,7 @@ jnext --headless --machine 48k \
   --load main.tap \
   --profile --profile-output /tmp/jsp_profile.dat \
   --delayed-automatic-exit 8
-~/src/spectrum/jnext/tools/get-function-heatmap.pl -m main.map \
+tools/get-function-heatmap.pl -m main.map \
   < /tmp/jsp_profile.dat | head -20
 # top lines are the functions burning the most T-states this run
 ```
@@ -201,9 +201,9 @@ Notes:
 Screenshot a JSP test tap mid-run and inspect it:
 
 ```bash
-make tests/test_sprite_move.tap
+make build/test_sprite_move.tap
 jnext --headless --machine 48k \
-  --load tests/test_sprite_move.tap \
+  --load build/test_sprite_move.tap \
   --delayed-screenshot /tmp/move.png --delayed-screenshot-frames 400 \
   --delayed-automatic-exit 10
 # then: read /tmp/move.png
@@ -220,7 +220,7 @@ for f in 165 200 300 400; do
 done
 ```
 
-GUI run of the main harness: `make run-jnext` (see the Makefile).
+GUI run of the main harness: `make zx-run-jnext` (see the Makefile).
 
 ## Pitfalls
 
