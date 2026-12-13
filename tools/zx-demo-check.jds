@@ -1,0 +1,33 @@
+; zx-demo-check.jds - check that a showcase demo holds its frame rate.
+;
+; Used by `make zx-demos-max` on the four demos (demos/zx/demo_sprites.c) as
+; built by `make zx-demos`: runs 3000 updates, at least six whole repeats of the
+; movement, and prints the longest one (demo_update to demo_sync) in T-states
+; and the number of updates that missed their frame (demo_late), which fails
+; the run unless it is 0.
+; CYCLE counts 28 MHz master cycles: 8 per T-state on the 3.5 MHz machines.
+
+var updates = 0
+var t0 = 0
+var d = 0
+var worst = 0
+var timing = 0
+
+on execute @_demo_update do
+    if updates == 3000 then
+        log "DEMO sprites=${mem[@_demo_n]} longest_update=${worst} late=${mem16[@_demo_late]}"
+        if mem16[@_demo_late] != 0 then exit 3 end
+        exit 0
+    end
+    set t0 = CYCLE
+    set timing = 1
+    set updates = updates + 1
+end
+
+; demo_sync starts with its HALT, which executes over and over until the
+; interrupt: only the first time ends the update
+on execute @_demo_sync when timing do
+    set d = (CYCLE - t0) / 8
+    if d > worst then set worst = d end
+    set timing = 0
+end

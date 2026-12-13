@@ -1,0 +1,10 @@
+; zx-stress.jds - end a stress run as soon as it is over.
+;
+; Used by `make zx-stress` on a build of tests/zx/test_stress.c: the program
+; calls stress_done() after it has sent END to the magic port.  Without this
+; script the run would go on idling until --delayed-automatic-exit-frames, which
+; stays as the bound for a run that never gets there (jnext then exits 3).
+
+on execute @_stress_done do
+    exit 0
+end
