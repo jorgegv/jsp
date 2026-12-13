@@ -5,13 +5,11 @@
 ;; descriptor and OR the cell's footprint into the DTT bitmap; compositing
 ;; happens in jsp_redraw().
 ;;
-;; ONLY divergence from the ZX version is the grid arithmetic in
-;; mark_rect_core: the CPC Model-A grid is 80 cols x 25 rows, so a cell index
-;; is row*80 + col and its packed-DTT byte is row*10 + col/8.  80 is a multiple
-;; of 8, so row*80 mod 8 == 0 and the "constant bit-mask per row" optimisation
-;; (mask = 1 << (c0 & 7), shifted across the row) is preserved exactly as on ZX.
-;; Clamps widen to the 25x80 grid (r1<=24, c1<=79).  Everything else (deferred
-;; draw/move/park, mark_footprint, clip handling) is identical to ZX.
+;; The grid is COLS = 80 (byte model, and pixel model Mode 2), 40 (pixel
+;; Mode 1) or 20 (pixel Mode 0) cells wide and 25 rows high; a DTT row is
+;; ROWBYTES = 10, 5 or 3 bytes (Mode 0 pixel: 20 cells in 24 bits, 4 dead), bit
+;; b of a row's byte k is column 8k+b.  mark_rect_core marks by row masks.
+;; The DTT must lie inside one 256-byte page (lib/jsp_data.c checks it).
 ;;
 ;; X is 16-bit (jsp_xcoord_t) on CPC so a sprite can span the full 640px Mode-2
 ;; screen (80 cells); Y stays 8-bit.  c0 = xpos>>3 is a 16-bit shift (0..79, no
@@ -88,102 +86,199 @@ _jsp_dtt_mark_rect:
 	pop hl
 	ld a,l
 	ld (mr_r0),a
-	call mark_rect_core
+	call mrc_vars
 	ld hl,(defer_ret)
 	jp (hl)
 
-;; mark_rect_core — inputs in mr_r0/mr_c0/mr_r1/mr_c1; call/ret;
-;; trashes A,BC,DE,HL; an empty rectangle marks nothing.
+;; mrc_vars — mark_rect_core with its inputs in mr_r0/mr_c0/mr_r1/mr_c1
+mrc_vars:
+	ld hl,(mr_r0)			; L = r0, H = c0
+	ld d,l
+	ld e,h
+	ld hl,(mr_r1)			; L = r1, H = c1
+	ld b,l
+	ld c,h
+	;; falls into mark_rect_core
+
+;; mark_rect_core — mark the cells of rows r0..r1, columns c0..c1, after
+;; r1 is clamped to 24 and c1 to COLS-1; an empty rectangle marks nothing.
+;; In: D = r0, E = c0, B = r1, C = c1.  call/ret; trashes A,BC,DE,HL.
+;;
+;; It marks by row masks.  A DTT row is ROWBYTES bytes (bit b of byte k =
+;; column 8k+b), and the column span c0..c1 is the same in every row, so its
+;; byte masks are derived once and ORed into rows r0..r1:
+;;
+;;     if ( c1 > COLS - 1 ) c1 = COLS - 1;      // BEFORE any mask is built: a span
+;;     if ( c1 < c0 ) return;                   // past the last column would reach
+;;     if ( r1 > 24 ) r1 = 24;                  // the next row's first byte (or a
+;;     if ( r1 < r0 ) return;                   // dead bit of the Mode 0 pixel row)
+;;     p     = &jsp_dtt[ r0 * ROWBYTES + ( c0 >> 3 ) ];  // first byte of the first row
+;;     first = c0 & 7;                          // first bit in that byte
+;;     last  = first + ( c1 - c0 );             // last bit, counted from its bit 0
+;;     n     = last >> 3;                       // bytes after the first one: 0..9
+;;     m0    = 0xFF << first;                   // mask of the first byte
+;;     m1    = ~( 0xFF << ( ( last & 7 ) + 1 ) );  // mask of the last byte
+;;     if ( n == 0 ) m0 &= m1;                  // (asm: m0 ^ ( 0xFF << ( last + 1 ) ))
+;;     for ( r = r0; r <= r1; r++, p += ROWBYTES ) {
+;;         p[ 0 ] |= m0;
+;;         for ( k = 1; k < n; k++ ) p[ k ] = 0xFF;
+;;         if ( n ) p[ n ] |= m1;
+;;     }
+;;
+;; 0xFF << i comes from the 9-entry table mark_mask_tbl (i = 0..8).
 mark_rect_core:
-	ld a,(mr_r1)			; if ( r1 > 24 ) r1 = 24;
-	cp 25
-	jr c,mrc_r1ok
-	ld a,24
-	ld (mr_r1),a
-mrc_r1ok:
-	ld a,(mr_c1)			; if ( c1 > COLS-1 ) c1 = COLS-1;
+	ld a,c				; if ( c1 > COLS-1 ) c1 = COLS-1;
 	cp JSP_GEOM_COLS
 	jr c,mrc_c1ok
 	ld a,JSP_GEOM_COLS-1
-	ld (mr_c1),a
 mrc_c1ok:
-	ld a,(mr_c1)			; inner count = c1 - c0 + 1
-	ld hl,mr_c0
-	sub (hl)
-	ret c				; c0 > c1 -> empty
+	sub e
+	ret c				; c1 < c0 -> empty
+	ld c,a				; C = c1 - c0
+	ld a,b				; if ( r1 > 24 ) r1 = 24;
+	cp 25
+	jr c,mrc_r1ok
+	ld a,24
+mrc_r1ok:
+	sub d
+	ret c				; r1 < r0 -> empty
 	inc a
-	ld (mr_count),a
-	ld a,(mr_r1)			; row count = r1 - r0 + 1
-	ld hl,mr_r0
-	sub (hl)
-	ret c				; r0 > r1 -> empty
-	inc a
-	ld (mr_rowcount),a
-	ld a,(mr_c0)			; mask = 1 << (c0 & 7)
-	and 7
-	ld b,a
-	ld c,1
-	inc b
-	jr mrc_mskt
-mrc_mskl:
-	sla c
-mrc_mskt:
-	djnz mrc_mskl
-	ld a,c
-	ld (mr_mask0),a
+	ld b,a				; B = rows to mark = r1 - r0 + 1
 	IFDEF JSP_CELL_MODEL_PIXEL
-	;; Model B: rowptr = jsp_dtt + row-aligned DTT byte index of (r0, c0_cell)
-	ld a,(mr_r0)
-	ld d,a
-	ld a,(mr_c0)
-	ld e,a
-	call jsp_rowcolindex_dtt		; HL = DTT byte index (per-model)
-	ld de,_jsp_dtt
-	add hl,de
-	ld (mr_rowptr),hl
+	push bc
+	push de
+	call jsp_rowcolindex_dtt	; HL = r0 * ROWBYTES + (c0 >> 3)
+	pop de
+	pop bc
+	ld a,l
+	add a,_jsp_dtt % 256		; (the DTT lies inside one page)
+	ld d,a				; D = low byte of p
 	ELSE
-	ld a,(mr_c0)			; rowptr = jsp_dtt + r0*10 + (c0>>3)
+	ld a,d				; A = r0 (0..24)
+	add a,a				; 2*r0
+	ld d,a
+	add a,a
+	add a,a				; 8*r0
+	add a,d				; 10*r0
+	ld d,a				; D = r0 * ROWBYTES (0..240)
+	ld a,e				; p = jsp_dtt + r0*ROWBYTES + (c0>>3)
 	rrca
 	rrca
 	rrca
 	and 0x1F
-	ld e,a				; E = c0>>3 (0..9)
-	ld a,(mr_r0)			; A = r0
-	add a,a				; 2*r0
-	ld d,a				; D = 2*r0
-	add a,a				; 4*r0
-	add a,a				; 8*r0
-	add a,d				; 10*r0
-	add a,e				; + c0>>3
-	ld l,a
-	ld h,0
-	ld de,_jsp_dtt
-	add hl,de
-	ld (mr_rowptr),hl
+	add a,d
+	add a,_jsp_dtt % 256		; (the DTT lies inside one page)
+	ld d,a				; D = low byte of p
 	ENDIF
-mrc_row:
-	ld hl,(mr_rowptr)
-	ld a,(mr_mask0)
-	ld c,a				; C = working mask
-	ld a,(mr_count)
-	ld b,a				; B = cells in this row
-mrc_inner:
+	ld a,e
+	and 7
+	ld e,a				; E = first = c0 & 7
+	add a,c				; A = last = first + (c1 - c0)
+	cp 8
+	jr nc,mrc_wide			; last > 7: the span leaves the first byte
+
+	;; ---- one DTT byte per row: m0 = (0xFF << first) ^ (0xFF << (last+1))
+	ld a,e
+	add a,mark_mask_tbl % 256
+	ld l,a
+	adc a,mark_mask_tbl / 256
+	sub l
+	ld h,a				; HL = &mark_mask_tbl[ first ]
+	ld e,(hl)			; E = 0xFF << first
+	ld a,c
+	inc a				; (last + 1) - first = c1 - c0 + 1
+	add a,l
+	ld l,a
+	jr nc,mrc_nocarry
+	inc h
+mrc_nocarry:				; HL = &mark_mask_tbl[ last + 1 ]
+	ld a,(hl)
+	xor e
+	ld c,a				; C = m0
+	ld l,d
+	ld h,_jsp_dtt / 256		; HL = p
+	ld de,JSP_GEOM_DTT_ROWBYTES
+mrc_one:
 	ld a,(hl)
 	or c
 	ld (hl),a
-	rlc c				; mask <<= 1, CF on byte wrap
-	jr nc,mrc_noadv
-	inc hl
-mrc_noadv:
-	djnz mrc_inner
-	ld hl,(mr_rowptr)
-	ld de,JSP_GEOM_DTT_ROWBYTES	; next cell row = +ROWBYTES DTT bytes (COLS/8)
-	add hl,de
-	ld (mr_rowptr),hl
-	ld hl,mr_rowcount
-	dec (hl)
-	jp nz,mrc_row
+	add hl,de			; next cell row = +ROWBYTES DTT bytes
+	djnz mrc_one
 	ret
+
+	;; ---- two or more DTT bytes per row
+mrc_wide:
+	ld c,a				; C = last (8..79)
+	ld a,e
+	add a,mark_mask_tbl % 256
+	ld l,a
+	adc a,mark_mask_tbl / 256
+	sub l
+	ld h,a
+	ld e,(hl)			; E = m0 = 0xFF << first
+	ld a,c
+	and 7
+	add a,(mark_mask_tbl+1) % 256
+	ld l,a
+	adc a,(mark_mask_tbl+1) / 256
+	sub l
+	ld h,a
+	ld a,(hl)			; 0xFF << ((last & 7) + 1)
+	cpl
+	ld l,d
+	ld h,_jsp_dtt / 256		; HL = p
+	ld d,a				; D = m1
+	ld a,c
+	rrca
+	rrca
+	rrca
+	and 0x1F			; n = last >> 3 (1..9)
+	dec a
+	ld c,a				; C = n - 1: the 0xFF bytes between first and last
+	jr nz,mrc_wrow
+mrc_two:				; n == 1: two bytes per row
+	ld a,(hl)
+	or e
+	ld (hl),a
+	inc l
+	ld a,(hl)
+	or d
+	ld (hl),a
+	IF JSP_GEOM_DTT_ROWBYTES > 4
+	ld a,l
+	add a,JSP_GEOM_DTT_ROWBYTES-1
+	ld l,a				; next cell row
+	ELSE
+	REPT JSP_GEOM_DTT_ROWBYTES-1
+	inc l				; next cell row
+	ENDR
+	ENDIF
+	djnz mrc_two
+	ret
+mrc_wrow:				; n >= 2: three or more bytes per row
+	ld a,(hl)
+	or e
+	ld (hl),a
+	inc l
+	ld a,c
+mrc_wfill:
+	ld (hl),0xFF
+	inc l
+	dec a
+	jr nz,mrc_wfill
+	ld a,(hl)
+	or d
+	ld (hl),a
+	ld a,JSP_GEOM_DTT_ROWBYTES-1
+	sub c
+	add a,l
+	ld l,a				; next cell row: p + ROWBYTES
+	djnz mrc_wrow
+	ret
+
+;; 0xFF << i, i = 0..8
+mark_mask_tbl:
+	defb 0xFF,0xFE,0xFC,0xF8,0xF0,0xE0,0xC0,0x80,0x00
 
 ;; ====================================================================
 ;; mark_footprint_dirty — mark a sprite's footprint dirty (clipped)
@@ -268,7 +363,7 @@ mf_vr1:
 	ENDIF
 	ld a,d				; clip == NULL ?
 	or e
-	jp z,mark_rect_core		; no clip -> mark straight away
+	jp z,mrc_vars		; no clip -> mark straight away
 	push de
 	pop iy				; IY = clip rect
 	ld a,(mr_r0)			; if ( r0 < clip->row ) r0 = clip->row;
@@ -314,9 +409,9 @@ mf_chkc:
 	ld a,(mr_c0)
 	ld hl,mr_c1
 	cp (hl)
-	jp z,mark_rect_core
+	jp z,mrc_vars
 	jr nc,mf_empty
-	jp mark_rect_core
+	jp mrc_vars
 mf_empty:
 	ret
 
@@ -450,9 +545,5 @@ mr_r0:		db 0
 mr_c0:		db 0
 mr_r1:		db 0
 mr_c1:		db 0
-mr_count:	db 0
-mr_rowcount:	db 0
-mr_mask0:	db 0
-mr_rowptr:	dw 0
 
 	ENDIF			; JSP_TARGET_CPC
