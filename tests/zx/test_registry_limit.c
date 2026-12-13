@@ -33,6 +33,15 @@ typedef char row_list_size_check[
 
 // (the end marker of a list with one record too many would put 0x40, 0x60
 // or 0x80 there in the rows of this test: the screen low byte of column 0)
+//
+// The canary sits in a byte that belongs to another object, the one the
+// linker placed after jsp_zx_row_list (build/test_registry_limit.map; today
+// jsp_current_rottbl_msb, which nothing reads or writes on ZX).  That only
+// works while jsp_redraw() neither reads nor writes that neighbour: a
+// neighbour it writes makes this test fail with nothing wrong, and one it
+// reads gets 0xA5 as input for that redraw (a garbage screen, not a verdict).
+// If this test starts failing after a change in what is linked, look at the
+// neighbour first.
 #define CANARY 0xA5
 
 static struct jsp_sprite_s test_pool[ NSPRITES + 1 ];
