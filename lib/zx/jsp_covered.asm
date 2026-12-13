@@ -8,13 +8,15 @@
 ;; background cell (rd_bg_cell, in jsp_redraw.asm).  A cell that exactly one
 ;; record holds is drawn straight to the screen (dc_single_ixl, in
 ;; lib/zx/jsp_draw_direct.asm).  A cell that two or more records hold is
-;; composited here:
+;; composited here (cc_multi):
 ;;
-;;   - seed an 8-byte scratch with the BTT background tile
-;;   - composite every covering sprite in z-order (the order of the list),
-;;     with four compact looped kernels (below, cc_k_*): a border column is
-;;     drawn as a middle one with a dummy neighbour column
-;;   - copy the result to the screen, then write the cell attribute
+;;   - the attribute is folded over every covering sprite and written
+;;   - the top sprite (the last covering record) is drawn straight to the
+;;     screen by the handlers of lib/zx/jsp_draw_direct.asm
+;;   - if it is MASK2, its background is an 8-byte scratch seeded with the
+;;     BTT tile, where the sprites below it were composited first, in
+;;     z-order (the order of the list), by four compact looped kernels
+;;     (cc_k_*); a LOAD1 sprite on top hides everything below it
 ;;
 ;; A record of the row list is 4 bytes:
 ;;   +0 cmin | L0 base   first visible column of the sprite, on the screen
@@ -78,6 +80,11 @@
 	extern rd_smc_attr_hi
 	extern rd_smc_bat_hi
 	extern dc_single_ixl		; cell with one sprite (lib/zx/jsp_draw_direct.asm)
+	;; and its kernels, which also draw the top sprite of a cell with more
+	extern dc_load1_rot
+	extern dc_load1_nr
+	extern dc_mask2_rot_iy
+	extern dk_mask2_n
 
 	public rd_sprn_bits
 	public cc_scratch		; compositing buffer; the jsp_draw_* kernels
@@ -140,18 +147,24 @@ cc_second:
 	jp z,dc_single_ixl		; one sprite: straight to the screen
 					; (lib/zx/jsp_draw_direct.asm)
 
-;; ---- cell covered by two or more sprites: composited in the scratch ----
+;; ---- cell covered by two or more sprites ----
 ;; In: DE -> the cell part of the first covering record, IXL = its col - cmin,
 ;; HL -> the ncols byte of the second covering record, B = L0 of the cell,
 ;; C = the dirty bits not yet looked at.
 ;;
-;; The loop's B and C wait on the stack, and above them where the scan of the
-;; row list goes on after the record being drawn (the deepest use of the
-;; stack: 12 bytes below jsp_redraw's caller).  The attribute is folded in
-;; cc_attr.  Each covering record is drawn into cc_scratch by one of four
-;; looped kernels; a rotated sprite's left or right border is drawn by the
-;; middle-column kernel with a dummy column (cc_dummy_m2, cc_dummy_l1) in
-;; place of the missing neighbour:
+;; First pass over the covering records (cc_pre_*): the attribute is folded
+;; over all of them in z-order and written, and the top one (the last in the
+;; list) is found.  If the top sprite is LOAD1 it overwrites the whole cell:
+;; it is the only one drawn.  If it is MASK2, an 8-byte scratch is seeded
+;; with the BTT tile and the sprites below it are composited into it, in
+;; z-order, by four looped kernels (cc_k_*).  The top sprite is then drawn
+;; straight to the screen by the kernels of the cells with one sprite
+;; (lib/zx/jsp_draw_direct.asm: dk_*), with the scratch as their background
+;; tile.  Each screen byte is still written once.
+;;
+;; A rotated sprite's left or right border is drawn by the middle-column
+;; kernel, looped or direct, with a dummy column (cc_dummy_m2, cc_dummy_l1)
+;; in place of the missing neighbour:
 ;;
 ;;   left border  (j == 0):    left = dummy: CARRY( page, 0xFF ) is exactly
 ;;                             the border mask ~IN( page, 0xFF ), CARRY( page, 0 ) = 0
@@ -160,38 +173,108 @@ cc_second:
 ;;
 ;; (IN( p, v ) = v >> s and CARRY( p, v ) = ( v << ( 8 - s ) ) & 0xFF, the
 ;; ZX rotation tables of lib/jsp_init.c, s = 1..7.)  So the bytes are the
-;; ones the border kernels of the cell with one sprite give.
+;; ones the border kernels of the cells with one sprite give.
 ;;
-;;   void composite_record( f, uint8_t col_cmin ) {     // cc_record
+;; The loop's B and C wait on the stack, and above them where the scan of the
+;; row list goes on (the deepest use of the stack: 10 bytes below
+;; jsp_redraw's caller).
+;;
+;;   void multi_sprite_cell( row, col ) {        // L0, the covering records
+;;       uint8_t attr = jsp_bat[ cell ], n = 0;
+;;       for ( each covering record r, in list order ) {
+;;           attr = ( attr & r->f->cm ) | r->f->pre;
+;;           top = r; n++;
+;;       }
+;;       *attribute_address( row, col ) = attr;
+;;       if ( top->f->kind & 0x80 ) {            // MASK2 on top
+;;           memcpy( cc_scratch, jsp_btt[ cell ], 8 );
+;;           for ( the first n - 1 covering records r )
+;;               composite_record( r->f, L0 - r[ 0 ], cc_scratch );   // into the scratch
+;;           bg = cc_scratch;
+;;       }                                       // LOAD1 on top: nothing below shows
+;;       composite_record( top->f, L0 - top[ 0 ], screen );           // the cell itself
+;;   }
+;;
+;;   // dst: cc_scratch (looped kernels) or the screen (direct kernels, which
+;;   // read the background from bg = cc_scratch)
+;;   void composite_record( f, uint8_t col_cmin, dst ) {     // cc_record
 ;;       j = col_cmin + f->dj;                            // sprite column of the cell
 ;;       p = f->rowgraph + j * f->rowstride;              // 16-bit
 ;;       if ( !( f->kind & 0x40 ) )                       // x-aligned
 ;;           for ( n = 0; n < 8; n++ )
-;;               cc_scratch[ n ] = MASK2 ? ( cc_scratch[ n ] & p[ 2 * n ] ) | p[ 2 * n + 1 ]
-;;                                       : p[ n ];
+;;               dst[ n ] = MASK2 ? ( bg[ n ] & p[ 2 * n ] ) | p[ 2 * n + 1 ] : p[ n ];
 ;;       else {
 ;;           this = ( j == f->cols ) ? dummy : p;
 ;;           left = ( j == 0 ) ? dummy : p - f->rowstride;
 ;;           for ( n = 0; n < 8; n++ )
-;;               cc_scratch[ n ] = MASK2
-;;                   ? ( cc_scratch[ n ] & ( IN( f->page, this[ 2 * n ] ) | CARRY( f->page, left[ 2 * n ] ) ) )
+;;               dst[ n ] = MASK2
+;;                   ? ( bg[ n ] & ( IN( f->page, this[ 2 * n ] ) | CARRY( f->page, left[ 2 * n ] ) ) )
 ;;                     | CARRY( f->page, left[ 2 * n + 1 ] ) | IN( f->page, this[ 2 * n + 1 ] )
 ;;                   : IN( f->page, this[ n ] ) | CARRY( f->page, left[ n ] );
 ;;       }
 ;;   }
 cc_multi:
 	push bc				; the loop's B and C
-	dec hl				; HL -> the second record: the scan goes on
-	push hl				; from there (it holds the cell: found again)
-	;; attribute: starts as the BAT one
+	dec hl				; HL -> the second record
+	push hl
 	ld a,b
 	add a,RD_BAT_LO
 	ld l,a
 	ld a,(rd_smc_bat_hi+1)
 	ld h,a				; HL = &jsp_bat[cell]
+	ld c,(hl)			; C = attr: starts as the BAT one
+	pop hl
+	ld ixh,0			; IXH = covering records
+
+	;; ---- first pass: attribute, number of records, the top one ----
+	;; DE -> the cell part of a covering record, IXL = its col - cmin
+cc_pre_rec:
+	ld a,(de)
+	and c				; cm
+	ld c,a
+	inc de
+	ld a,(de)
+	or c				; pre
+	ld c,a				; attr = (attr & cm) | pre
+	inc de				; DE -> kind
+	inc ixh
+cc_pre_scan:				; the next record that holds the cell
+	ld a,b
+	sub (hl)
+	inc hl
+	cp (hl)
+	inc hl
+	jr c,cc_pre_hit
+	inc hl
+	inc hl
+	jp cc_pre_scan
+cc_pre_hit:				; HL -> its pointer, A = col - cmin
+	ld iyl,a
 	ld a,(hl)
-	ld (cc_attr),a
-	;; scratch: starts as the BTT tile
+	or a
+	jr z,cc_pre_end			; end marker: the record before is the top one
+	ld d,a
+	inc hl
+	ld e,(hl)
+	inc hl				; HL -> the next record
+	ld a,iyl
+	ld ixl,a
+	jp cc_pre_rec
+
+	;; DE -> kind of the top record, IXL = its col - cmin, IXH = covering
+	;; records (2 or more), C = the attribute
+cc_pre_end:
+	ld a,(rd_smc_attr_hi+1)
+	ld h,a
+	ld l,b				; HL = attribute address
+	ld (hl),c
+	ld a,(de)			; kind of the top record
+	dec de
+	dec de				; DE -> its cell part
+	add a,a				; carry = MASK2
+	ld a,ixl
+	jr nc,cc_top			; LOAD1 on top: nothing below shows
+	;; MASK2 on top: scratch = the BTT tile, then the records below it
 	ld a,b
 	add a,a
 	ld l,a
@@ -201,24 +284,49 @@ cc_multi:
 	inc l				; no carry: the BTT is 256-aligned
 	ld h,(hl)
 	ld l,a				; HL = tile
-	push de
 	ld de,cc_scratch
 	ld bc,8
 	ldir
-	pop de
-	ld a,ixl			; the first record
+	ld a,ixh
+	dec a
+	ld (cc_n),a			; records left below the top one
+	pop bc
+	push bc				; B = L0
+	ld hl,_jsp_zx_row_list
+	jp cc_scan
 
-;; ---- one covering record: composite its sprite's slice into cc_scratch ----
-;; In: A = col - cmin, DE -> the cell part of the record's frame entry.
+;; ---- the top record, drawn by the handlers of the cells with one sprite ----
+;; In: A = col - cmin, DE -> the cell part of the record's frame entry; for
+;; a MASK2 sprite (always rotated here), IY = cc_scratch, its background.
+;; The attribute is written already.  The loop's B and C on the stack.
+cc_top:
+	ld ixl,a
+	pop bc
+	push bc				; B = L0
+	ld c,b
+	ld a,(rd_smc_scr_hi+1)
+	ld b,a				; BC = pixel address of line 0
+	ex de,hl
+	inc hl
+	inc hl				; (cm and pre)
+	ld a,(hl)			; kind
+	inc hl				; HL -> rowgraph
+	add a,a				; carry = MASK2, sign = rotated
+	jp c,dc_mask2_rot_iy		; (lib/zx/jsp_draw_direct.asm)
+	jp m,dc_load1_rot
+	jp dc_load1_nr
+
+;; ---- one covering record below the top one, or the top one if it is an
+;; x-aligned MASK2 sprite ----
+;; In: A = col - cmin, DE -> the cell part of the record's frame entry, the
+;; scan position on the stack.  cc_n != 0: composited into cc_scratch by a
+;; looped kernel, then back to the scan (cc_next).  cc_n == 0: the top
+;; record, drawn to the screen by the direct kernel, which ends the cell.
 cc_record:
 	ex de,hl			; HL -> cm
 	ld c,a				; C = col - cmin
-	ld a,(cc_attr)
-	and (hl)			; cm
 	inc hl
-	or (hl)				; pre
-	inc hl
-	ld (cc_attr),a			; attr = (attr & cm) | pre
+	inc hl				; (cm and pre: folded by the first pass)
 	ld b,(hl)			; B = kind
 	inc hl
 	ld e,(hl)
@@ -267,12 +375,14 @@ cc_rot:					; BC = the dummy column of the sprite's kind
 	ld a,ixl
 	or a
 	jr nz,cc_rot_left
+cc_rot_lb:
 	ld h,b				; j == 0: left = dummy
 	ld l,c
 cc_rot_left:
 	ld a,ixh
 	or a
 	jr nz,cc_rot_this
+cc_rot_rb:
 	ld d,b				; j == cols: this = dummy
 	ld e,c
 cc_rot_this:
@@ -333,10 +443,25 @@ cc_k_m2r:
 ;; ---- x-aligned: the graphic is p.  Carry = MASK2 ----
 cc_nr:
 	ld de,cc_scratch
+	ld a,(cc_n)
+	inc a
+	dec a				; (the carry stays)
+	jr z,cc_nr_top
 	jr c,cc_k_m2n
+cc_l1n:
 	ld bc,8				; LOAD1: the column's 8 bytes
 	ldir
 	jp cc_next
+
+	;; the top record, x-aligned MASK2: DE = cc_scratch, the background
+cc_nr_top:
+	pop bc				; (the scan position)
+	pop bc
+	push bc				; B = L0
+	ld c,b
+	ld a,(rd_smc_scr_hi+1)
+	ld b,a				; BC = pixel address of line 0
+	jp dk_mask2_n			; (lib/zx/jsp_draw_direct.asm)
 
 ;; kernel MASK2 no rotation, looped: 59 T per byte
 ;; In: HL = graphic, (mask, graph) pairs, DE = cc_scratch
@@ -352,8 +477,11 @@ cc_k_m2n_loop:
 	inc de
 	djnz cc_k_m2n_loop
 
-	;; ---- the other records of the list that hold the cell's column ----
+	;; ---- the next record of the list that holds the cell's column ----
+	;; (never the end marker: the top record ends the cell)
 cc_next:
+	ld hl,cc_n
+	dec (hl)
 	pop hl				; where the scan goes on
 	pop bc
 	push bc				; B = L0 of the cell
@@ -367,43 +495,30 @@ cc_scan:
 	inc hl
 	inc hl
 	jp cc_scan
-cc_hit:
-	ld d,(hl)			; high byte of the record's pointer
+cc_hit:					; A = col - cmin
+	ld d,(hl)
 	inc hl
-	ld e,(hl)
+	ld e,(hl)			; DE -> the record's cell part
 	inc hl				; HL -> the next record
-	inc d
-	dec d
-	jr z,cc_blit			; end marker: the cell is composited
 	push hl
-	jp cc_record
-
-	;; ---- blit the cell + write its attribute ----
-cc_blit:
-	pop bc				; the loop's B and C
-	ld a,(rd_smc_attr_hi+1)
-	ld h,a
-	ld l,b				; HL = attribute address
-	ld a,(cc_attr)
-	ld (hl),a
-	ld a,(rd_smc_scr_hi+1)
-	ld h,a				; HL = pixel address of line 0
-	ld de,cc_scratch
-cc_blit_loop:
-	ld a,(de)
-	ld (hl),a
-	inc de
-	inc h
-	ld a,h
-	and 7				; SCR_HI is a multiple of 8: 8 lines done
-	jr nz,cc_blit_loop
-
-	inc b				; next cell
-	ld a,c
+	ld c,a
+	ld a,(cc_n)
 	or a
-	jp nz,rd_sprn_bits		; dirty cells left in this byte
-	pop hl				; HL -> the DTT byte
-	ret
+	ld a,c
+	jp nz,cc_record			; a record below the top one
+	;; the top one, MASK2: x-aligned through cc_record, rotated by the handler
+	inc de
+	inc de
+	ld a,(de)			; kind
+	dec de
+	dec de
+	and 0x40			; rotated?
+	ld a,c
+	jp z,cc_record
+cc_hit_top:
+	pop hl				; (the scan position)
+	ld iy,cc_scratch		; the background of the direct kernels
+	jp cc_top
 
 ;; the dummy columns: a MASK2 column of (mask 0xFF, graph 0) pairs and a
 ;; LOAD1 column of 0s
@@ -414,4 +529,4 @@ cc_dummy_l1:
 
 	section data_compiler
 cc_scratch:		ds 8
-cc_attr:		ds 1
+cc_n:			ds 1		; records left to composite below the top one
