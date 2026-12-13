@@ -4,10 +4,11 @@
 ;; The usual covered cell has one sprite on it.  It needs no compositing
 ;; buffer: its attribute is written first, then one of six unrolled kernels
 ;; writes the 8 pixel bytes of the cell directly (each byte once, final).
-;; The kernels compute, byte for byte, what the jsp_draw_* kernels leave in
-;; the compositing buffer of lib/zx/jsp_covered.asm for a buffer seeded with
-;; the background tile; that path stays for the cells with two or more
-;; sprites.
+;; The kernels compute, byte for byte, what the looped kernels of
+;; lib/zx/jsp_covered.asm leave in its compositing buffer for a buffer
+;; seeded with the background tile.  A cell with two or more sprites uses
+;; these handlers too, for its top sprite (with that buffer as the
+;; background of a MASK2 sprite).
 ;;
 ;; The cell part of a struct jsp_zx_frame (include/jsp.h), read here in this
 ;; order through the address held by the record of the row list:
