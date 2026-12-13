@@ -19,6 +19,7 @@
 #   zx-demos-max[-sp1]       measure the sprite counts the showcase demos can hold (JSP / SP1)
 #   cpc-tests                build every CPC test + run the CPC regressions
 #   cpc-run-test TEST=… [MODE=…]   build + screenshot ONE CPC test
+#   cpc-bench-profile / cpc-bench-all   CPC benchmark T-states + profile under z88dk-ticks
 #
 # The whole CPC mode matrix is collapsed into cpc-run-test (parametrised by
 # TEST + MODE) and cpc-tests; per-mode lookup tables drive it (see "CPC matrix"
@@ -82,7 +83,8 @@ MAKEFLAGS 	+= --no-print-directory -j4
 .PHONY: help default build build-zx clean zx-run zx-run-jnext zx-profile zx-stress zx-stress-layouts \
 	zx-tests zx-run-test zx-bench zx-bench-mask2 zx-bench-sp1 zx-bench-sp1-mask2 \
 	zx-bench-profile zx-bench-sp1-profile zx-demos zx-run-demo zx-demos-max zx-demos-max-sp1 \
-	cpc-tests cpc-run-test cpc-artifact-check cpc-clip-check cpc-perf-matrix cpc-cell-model-archive
+	cpc-tests cpc-run-test cpc-artifact-check cpc-clip-check cpc-perf-matrix cpc-cell-model-archive \
+	cpc-bench-profile cpc-bench-all
 
 ## Self-documenting help — `make` with no target lists every target that has a
 ## `#` comment on the line immediately above it (names print in bold red).
@@ -643,6 +645,11 @@ m_load_2 = $(SPRITE_LOAD1_ASM)
 m_load_1 = $(SPRITE_LOAD1_M1_ASM)
 m_load_1_mono = $(SPRITE_LOAD1_ASM)
 m_load_0 = $(SPRITE_LOAD1_M0_ASM)
+m_load_2_fast = $(SPRITE_LOAD1_ASM)
+m_load_0_fast = $(SPRITE_LOAD1_M0_ASM)
+m_load_1_fast = $(SPRITE_LOAD1_M1_ASM)
+m_load_1_imask = $(SPRITE_LOAD1_M1_ASM)
+m_load_0_imask = $(SPRITE_LOAD1_M0_ASM)
 
 m_name_2 = CPCSPR2
 m_name_1 = CPCSPR1
@@ -807,6 +814,37 @@ cpc-cell-model-archive:
 		cp -f $(BUILD_DIR)/*.dsk cpc-cell-model/$$cm/; \
 		echo "cpc-cell-model/$$cm: $$(ls cpc-cell-model/$$cm/*.dsk | wc -l) .dsk built"; \
 	done
+
+## ============================================================================
+## CPC under z88dk-ticks (doc/CPC-SPEED-OPTIMIZATION.md): the program and the
+## library are built for +cpc as everywhere else (CPC_CFLAGS), with the startup
+## tests/cpc/ticks_crt0.asm, which needs no firmware, and run headless in
+## z88dk-ticks: exact T-states, no emulator, no display.
+## ============================================================================
+
+CPC_TICKS_DIR	= $(BUILD_DIR)/ticks
+CPC_TICKS_CRT0	= $(CPCTEST_DIR)/ticks_crt0.asm
+CPC_BENCH_NAME	= bench_$(MODE)_$(JSP_CELL_MODEL)$(if $(MASK2),_mask2)
+## every configuration of the CPC library: mode token x cell model
+CPC_CONFIGS	= $(foreach cm,pixel byte,$(foreach m,$(CPC_SPRITE_MODES),$(m):$(cm)))
+
+# T-state profile of the CPC benchmark under z88dk-ticks (MODE=<token>, JSP_CELL_MODEL=pixel|byte, MASK2=1: all MASK2, PROF_OPTS=-l: per-label table)
+cpc-bench-profile: CPC_MODE := $(m_def_$(MODE))
+cpc-bench-profile: $(ALL_CPC_ASSETS) | $(BUILD_STAMP)
+	[ -n "$(CPC_MODE)" ] || { echo "invalid MODE='$(MODE)'; pick: $(CPC_SPRITE_MODES)"; exit 1; }
+	mkdir -p $(CPC_TICKS_DIR)
+	echo "Building CPC benchmark [MODE=$(MODE) $(JSP_CELL_MODEL)$(if $(MASK2), all MASK2)] -> $(CPC_TICKS_DIR)/$(CPC_BENCH_NAME).bin"
+	zcc +cpc -compiler=sdcc $(CPC_CFLAGS) -crt0=$(CPC_TICKS_CRT0) $(if $(MASK2),-DBENCH_ALL_MASK2) \
+		$(CPCTEST_DIR)/bench_cpc.c $(m_mask_$(MODE)) $(m_load_$(MODE)) $(CPC_LIB_SRCS) \
+		-o $(CPC_TICKS_DIR)/$(CPC_BENCH_NAME).bin -m
+	tools/cpc-bench-profile.sh $(CPC_TICKS_DIR)/$(CPC_BENCH_NAME) $(if $(SUMMARY),-s) $(PROF_OPTS)
+
+# The CPC benchmark in every configuration, both workloads: one summary line each (T per iteration, NOPs, full redraw, image size)
+cpc-bench-all:
+	@for c in $(CPC_CONFIGS); do m=$${c%%:*}; cm=$${c##*:}; for w in "" 1; do \
+		$(MAKE) cpc-bench-profile MODE=$$m JSP_CELL_MODEL=$$cm MASK2=$$w SUMMARY=1 2>/dev/null | grep '^CPCBENCH' \
+			|| { echo "CPCBENCH FAIL MODE=$$m $$cm MASK2=$$w"; exit 1; }; \
+	done; done
 
 ## ============================================================================
 ## Sprite assets (generated from assets/*.png via the unified vendored
