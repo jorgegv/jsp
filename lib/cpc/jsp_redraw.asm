@@ -12,7 +12,8 @@
 ;;     the cell in cc_cell and HL, its row and column in cc_row / cc_col.
 ;;
 ;; The walk state lives in registers; the walk knows its row, so the cell
-;; index and the column come from per-row constants.  Each dirty DTT byte
+;; index, the column, the BTT entry and the screen address come from
+;; per-row constants, and the background cell is drawn inline.  Each dirty DTT byte
 ;; is cleared when it is read.
 ;;
 ;; IX is saved at entry and restored at exit (the covered-cell code uses
@@ -50,7 +51,7 @@
 ;;
 ;;   void background_cell( row, col ) {      // rd_bg_cell
 ;;       cell = row * COLS + col;
-;;       blit jsp_btt[ cell ] to 0xC000 + ( cell << CELLSHIFT )
+;;       copy jsp_btt[ cell ] to 0xC000 + row * 80 + col * COLBYTES (+ 0x800 per line)
 ;;   }
 
 	IFDEF JSP_TARGET_CPC
@@ -68,12 +69,6 @@
 	extern cc_cell
 	extern cc_row			; row/col passed to the covered-cell compositor
 	extern cc_col
-	extern jsp_draw_screen_tile_saddr
-
-	IFDEF CPC_MODE1_MONO			; MONO tiles are 1bpp -> expand at blit
-	extern cc_scratch
-	extern mono_tile_expand
-	ENDIF
 
 	public _jsp_redraw
 
@@ -114,15 +109,15 @@ rd_walk_next:
 	ret
 
 ;; ---- dirty row: HL -> its last DTT byte, B = rows left ----
-;; The row's constants (its first DTT byte, its first cell index, and the
-;; rows left) are kept in the operands of the code that uses them.
+;; The row's constants (the rows left, its first DTT byte, its first cell
+;; index, the address of its first BTT entry and of its screen line 0) are
+;; patched into the operands of the code that uses them.
 rd_walk_dirty:
 	ld a,b
 	ld (rd_smc_rows+1),a		; rows left, to resume the walk
 	ld a,l
 	sub JSP_GEOM_DTT_ROWBYTES-1
-	ld l,a				; HL -> the row's first DTT byte
-	ld (rd_smc_rowl+1),a
+	ld (rd_smc_rowl+1),a		; the row's first DTT byte
 	ld a,25
 	sub b				; A = row
 	ld (cc_row),a
@@ -130,14 +125,33 @@ rd_walk_dirty:
 	add a,a
 	add a,a
 	add a,c				; A = 5 * row (120 at most)
-	ld e,a
-	ld d,0
-	ex de,hl
+	ld l,a
+	ld h,0
 	REPT RD_COLS_SHIFT
 	add hl,hl
 	ENDR				; HL = row * COLS = the row's first cell
 	ld (rd_smc_cell+1),hl
-	ex de,hl			; HL -> the row's first DTT byte
+	ld d,h
+	ld e,l
+	REPT JSP_GEOM_CELLSHIFT
+	add hl,hl
+	ENDR				; HL = row * 80 (1920 at most)
+	ld a,l
+	ld (rd_smc_scr_lo+1),a
+	ld a,h
+	add a,0xC0
+	ld (rd_smc_scr_hi+1),a		; SCR = 0xC000 + row * 80: the row's screen line 0
+	ex de,hl
+	add hl,hl
+	ld de,_jsp_btt
+	add hl,de			; BTT = &jsp_btt[ row * COLS ]
+	ld a,l
+	ld (rd_smc_btt_lo+1),a
+	ld a,h
+	ld (rd_smc_btt_hi+1),a
+	ld a,(rd_smc_rowl+1)
+	ld l,a
+	ld h,_jsp_dtt/256		; HL -> the row's first DTT byte
 
 	REPT JSP_GEOM_DTT_ROWBYTES-1
 	ld a,(hl)
@@ -165,7 +179,8 @@ rd_smc_rows:
 ;;
 ;; Self-modified operands:
 ;;   rd_smc_rows: the rows left (patched by rd_walk_dirty)
-;;   rd_smc_rowl, rd_smc_cell: the row constants (patched by rd_walk_dirty)
+;;   rd_smc_rowl, rd_smc_cell, rd_smc_btt_lo/hi, rd_smc_scr_lo/hi: the row
+;;   constants (patched by rd_walk_dirty)
 ;;   rd_smc_l: the DTT byte's low address byte, to restore HL
 ;;   rd_smc_bc, rd_smc_d: B, C and D across the covered-cell call
 rd_byte:
@@ -226,57 +241,126 @@ rd_smc_l:
 	ld h,_jsp_dtt/256
 	ret
 
-;; ---- background cell: blit BTT tile at 0xC000 + (cell << CELLSHIFT) ----
-rd_bg_cell:				; B = column ; preserve B, C, D
-	push bc
-	push de
-	ld e,b
-	ld d,0
-	ld hl,(rd_smc_cell+1)
-	add hl,de			; HL = cell
-	push hl
-	add hl,hl			; cell * 2
-	ld de,_jsp_btt
-	add hl,de
+;; ---- background cell: the BTT tile straight to the screen ----
+;;
+;;     tile = jsp_btt[ cell ];                   // BTT + 2 * col
+;;     for ( k = 0; k < COLBYTES; k++ )          // byte columns, column-major tile
+;;         for ( n = 0; n < 8; n++ )
+;;             screen[ SCR + col * COLBYTES + k + 0x800 * n ] = *tile++;
+;;
+;; MONO: the tile is 1bpp, a Mode-1 byte shows 4 of its pixels in its high
+;; nibble: the left half (and 0xF0) for an even column, the right half
+;; ((t << 4) & 0xF0) for an odd one (Model A); both halves, one per byte
+;; column, in the pixel model.
+;;
+;; B = column, preserved; C and D preserved; uses A, E, HL and (Model B,
+;; MONO) IYL.  BTT and SCR are the row constants patched by rd_walk_dirty;
+;; a cell never straddles a 256-byte page of the screen (it starts at a
+;; multiple of COLBYTES), so the byte columns step with INC L.
+rd_bg_cell:
+	push de				; D = foreground bits
+	ld a,b
+	add a,a				; 2 * col (158 at most)
+rd_smc_btt_lo:
+	add a,0				; patched: BTT low byte
+	ld l,a
+rd_smc_btt_hi:
+	adc a,0				; patched: BTT high byte
+	sub l
+	ld h,a				; HL = &jsp_btt[ cell ]
 	ld e,(hl)
 	inc hl
-	ld d,(hl)			; DE = jsp_btt[cell] tile pointer
+	ld d,(hl)			; DE = the tile
+	ld a,b
+	REPT JSP_GEOM_CELLSHIFT
+	add a,a
+	ENDR				; col * COLBYTES (79 at most)
+rd_smc_scr_lo:
+	add a,0				; patched: SCR low byte
+	ld l,a
+rd_smc_scr_hi:
+	adc a,0				; patched: SCR high byte
+	sub l
+	ld h,a				; HL = the cell's screen line 0
 
 	IFDEF CPC_MODE1_MONO
-	;; MONO: the BTT tile is 1bpp -> expand into cc_scratch and blit that.
-	ex de,hl			; HL = 1bpp tile ptr
+	ld iyl,8			; 8 lines
 	IFDEF JSP_CELL_MODEL_PIXEL
-	;; pixel: the 8-px cell is 2 Mode-1 byte-cols = high nibble (col0) + low
-	;; nibble (col1); expand both into cc_scratch[0..7] / [8..15].
-	push hl
-	xor a
-	ld de,cc_scratch
-	call mono_tile_expand
-	pop hl
-	ld a,1
-	ld de,cc_scratch+8
-	call mono_tile_expand
+rd_bg_mono:				; 2 byte columns: the tile's two halves
+	ld a,(de)
+	and 0xF0
+	ld (hl),a
+	inc l
+	ld a,(de)
+	rlca
+	rlca
+	rlca
+	rlca
+	and 0xF0
+	ld (hl),a
+	dec l
+	inc de
+	ld a,h
+	add a,8
+	ld h,a				; next pixel line: + 0x800
+	dec iyl
+	jr nz,rd_bg_mono
 	ELSE
-	ld a,b				; parity = col & 1 (B = column)
-	and 1
-	ld de,cc_scratch
-	call mono_tile_expand		; cc_scratch <- 8 Mode-1 bytes
+	bit 0,b
+	jr nz,rd_bg_mono_odd
+rd_bg_mono_even:			; even column: the tile's left half
+	ld a,(de)
+	and 0xF0
+	ld (hl),a
+	inc de
+	ld a,h
+	add a,8
+	ld h,a
+	dec iyl
+	jr nz,rd_bg_mono_even
+	jr rd_bg_done
+rd_bg_mono_odd:				; odd column: the tile's right half
+	ld a,(de)
+	rlca
+	rlca
+	rlca
+	rlca
+	and 0xF0
+	ld (hl),a
+	inc de
+	ld a,h
+	add a,8
+	ld h,a
+	dec iyl
+	jr nz,rd_bg_mono_odd
 	ENDIF
-	ld de,cc_scratch
+	ELSE
+	IF JSP_GEOM_COLBYTES > 1
+	ld iyl,JSP_GEOM_COLBYTES	; byte columns
+rd_bg_col:
 	ENDIF
-
-	pop hl				; HL = cell
-  IFDEF JSP_CELL_MODEL_PIXEL
-	REPT JSP_GEOM_CELLSHIFT
-	add hl,hl			; cell index << log2(COLBYTES) = screen byte offset
+	REPT 7
+	ld a,(de)
+	ld (hl),a
+	inc de				; a tile may straddle a page
+	ld a,h
+	add a,8
+	ld h,a				; next pixel line: + 0x800
 	ENDR
-  ENDIF
-	ld bc,0xC000
-	add hl,bc			; HL = cell line-0 screen address
-	call jsp_draw_screen_tile_saddr	; blit DE -> screen (trashes A,B,D,HL)
-
+	ld a,(de)
+	ld (hl),a
+	IF JSP_GEOM_COLBYTES > 1
+	inc de
+	ld a,h
+	sub 0x38
+	ld h,a				; back to line 0
+	inc l				; next byte column
+	dec iyl
+	jr nz,rd_bg_col
+	ENDIF
+	ENDIF
+rd_bg_done:
 	pop de
-	pop bc
 	jp rd_cell_done
 
 	section bss_compiler
