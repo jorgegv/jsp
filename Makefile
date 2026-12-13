@@ -45,6 +45,8 @@ JNEXT		= $(HOME)/src/spectrum/jnext/build/gui-release/jnext
 JNEXT_SD	= $(HOME)/src/spectrum/jnext/roms/nextzxos-1gb-fat32fix.img
 JNEXT_MACHINE	= 48k
 JNEXT_HEATMAP	= $(HOME)/src/spectrum/jnext/tools/get-function-heatmap.pl
+# Installed jnext (on PATH, own SD card) for the interactive zx-run-jnext
+JNEXT_GUI	= jnext
 
 # CPU T-state profiler tunables (override on the command line)
 PROFILE_DAT	= /tmp/$(BIN)_profile.dat
@@ -149,7 +151,7 @@ zx-run: $(TAP)
 
 # Launch build/main.tap in the JNEXT emulator (GUI)
 zx-run-jnext: $(TAP)
-	$(JNEXT) --sd-card $(JNEXT_SD) --machine $(JNEXT_MACHINE) --load $(TAP)
+	$(JNEXT_GUI) --machine $(JNEXT_MACHINE) $(TAP)
 
 # Profile build/main.tap headless and print the hottest functions (T-state heatmap)
 zx-profile: $(TAP)
