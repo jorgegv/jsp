@@ -6,17 +6,18 @@
 ;; touch the screen: they update the sprite descriptor and OR the cell's
 ;; footprint into the DTT bitmap; compositing happens in jsp_redraw().
 ;;
-;; The original C of each converted function is kept verbatim as a comment
-;; block above its assembly (per the CLAUDE.md conversion guideline).
+;; A C reference of what each routine computes is kept as a comment block
+;; above its assembly (per the CLAUDE.md conversion guideline).
 ;;
 ;; struct jsp_sprite_s (13 bytes), offsets used here:
 ;;   +0 rows  +1 cols  +2 xpos  +3 ypos  +4 flags  +11 clip(w)
 ;;   flags bits: 0 initialized, 1 active, 2 registered
 ;; struct jsp_rect: +0 row  +1 col  +2 width  +3 height
 ;;
-;; The C entry points (jsp_move_sprite/jsp_draw_sprite/jsp_sprite_park) are
-;; called from C, which uses IX as its frame pointer — so every entry that
-;; clobbers IX saves and restores it.
+;; Everything here works in A, BC, DE and HL and has no memory variables:
+;; this code never touches IX (the frame pointer of the C callers), IY, the
+;; alternate registers or AF'.  Its only outside call is the C function
+;; jsp_register_sprite, which preserves IX and destroys A, BC, DE, HL, IY.
 
 	section code_compiler
 
@@ -52,9 +53,118 @@
 ;;     }
 ;; }
 ;;
-;; How the assembly marks them: by row masks.  A DTT row is 4 bytes (bit b
-;; of byte k = column 8k+b), and the column span c0..c1 is the same in every
-;; row, so its byte masks are derived once and ORed into rows r0..r1:
+;; The marking is done by mark_rect_core (further down), by row masks.
+;;
+;; void jsp_dtt_mark_rect(...) __smallc __z88dk_callee;
+;; __smallc pushes left-to-right, so the stack top->down is: ret,c1,r1,c0,r0.
+;; Only the low byte of each argument is used (the high byte is garbage).
+
+_jsp_dtt_mark_rect:
+	pop hl				; return address
+	pop bc				; C = c1
+	pop de				; E = r1
+	ld b,e				; B = r1
+	pop de				; E = c0
+	ex (sp),hl			; L = r0; the return address goes back on the stack
+	ld d,l				; D = r0
+	jr mark_rect_core
+
+;; ====================================================================
+;; mark_footprint_dirty — mark a sprite's footprint dirty (clipped)
+;; ====================================================================
+;;
+;; static void mark_footprint_dirty( struct jsp_sprite_s *sp,
+;;                                   struct jsp_rect *clip ) {
+;;     uint8_t r0 = sp->ypos >> 3;
+;;     uint8_t c0 = sp->xpos >> 3;
+;;     uint8_t yrot = sp->ypos & 7;
+;;     uint8_t r1 = r0 + ( yrot ? sp->rows : sp->rows - 1 );  // no extra row when aligned
+;;     uint8_t c1 = c0 + sp->cols;
+;;
+;;     if ( clip ) {
+;;         uint8_t cr1 = clip->row + clip->height - 1;
+;;         uint8_t cc1 = clip->col + clip->width  - 1;
+;;         if ( r0 < clip->row ) r0 = clip->row;
+;;         if ( c0 < clip->col ) c0 = clip->col;
+;;         if ( r1 > cr1 )       r1 = cr1;
+;;         if ( c1 > cc1 )       c1 = cc1;
+;;         if ( r0 > r1 || c0 > c1 )
+;;             return;                      // footprint outside the clip
+;;     }
+;;     jsp_dtt_mark_rect( r0, c0, r1, c1 );
+;; }
+;;
+;; The assembly has no 'footprint outside the clip' test of its own:
+;; mark_rect_core only lowers r1 and c1 before its own empty tests, so a
+;; rectangle that is empty here is still empty there, and marks nothing.
+;;
+;; asm entry mark_fp: B = sp->rows, C = sp->cols, D = ypos, E = xpos (the
+;; position is a parameter: it is not read from the sprite), HL = clip rect
+;; pointer (0 = no clip).  call/ret; trashes A,BC,DE,HL.
+
+mf_clip:				; HL = clip; D = r0, E = c0, B = r1, C = c1
+	ld a,(hl)			; if ( r0 < clip->row ) r0 = clip->row;
+	cp d
+	jr c,mf_r0ok
+	ld d,a
+mf_r0ok:
+	inc hl
+	inc hl
+	inc hl
+	add a,(hl)			; cr1 = clip->row + clip->height - 1
+	dec a
+	cp b				; if ( r1 > cr1 ) r1 = cr1;
+	jr nc,mf_r1ok
+	ld b,a
+mf_r1ok:
+	dec hl
+	dec hl
+	ld a,(hl)			; if ( c0 < clip->col ) c0 = clip->col;
+	cp e
+	jr c,mf_c0ok
+	ld e,a
+mf_c0ok:
+	inc hl
+	add a,(hl)			; cc1 = clip->col + clip->width - 1
+	dec a
+	cp c				; if ( c1 > cc1 ) c1 = cc1;
+	jr nc,mark_rect_core
+	ld c,a
+	jr mark_rect_core
+
+mark_fp:
+	ld a,d				; A = ( yrot << 5 ) | ( ypos >> 3 )
+	rrca
+	rrca
+	rrca
+	cp 0x20				; yrot == 0 ?
+	jr nc,mf_rows
+	dec b				; aligned: rows - 1 (no extra bottom row,
+mf_rows:				; see lib/zx/jsp_frame.asm)
+	and 0x1F
+	ld d,a				; D = r0 = ypos >> 3
+	add a,b
+	ld b,a				; B = r1 = r0 + ( yrot ? rows : rows - 1 )
+	ld a,e
+	rrca
+	rrca
+	rrca
+	and 0x1F
+	ld e,a				; E = c0 = xpos >> 3
+	add a,c
+	ld c,a				; C = c1 = c0 + cols
+	ld a,h				; clip == NULL ?
+	or l
+	jr nz,mf_clip
+	;; no clip: falls into mark_rect_core
+
+;; mark_rect_core — mark the cells of rows r0..r1, columns c0..c1, after
+;; r1 is clamped to 23 and c1 to 31; an empty rectangle marks nothing.
+;; In: D = r0, E = c0, B = r1, C = c1.  call/ret; trashes A,BC,DE,HL.
+;;
+;; It marks by row masks.  A DTT row is 4 bytes (bit b of byte k = column
+;; 8k+b), and the column span c0..c1 is the same in every row, so its byte
+;; masks are derived once and ORed into rows r0..r1:
 ;;
 ;;     if ( c1 > 31 ) c1 = 31;                  // BEFORE any mask is built: a span
 ;;     if ( c1 < c0 ) return;                   // past column 31 would reach the
@@ -75,42 +185,8 @@
 ;;
 ;; 0xFF << i comes from the 9-entry table mark_mask_tbl (i = 0..8).  The DTT
 ;; pointer is stepped inside a row with INC L: the 96-byte DTT lies inside
-;; one page in both JSP data layouts (0x..A0-0x..FF).  Does not touch IX.
-;;
-;; void jsp_dtt_mark_rect(...) __smallc __z88dk_callee;
-;; __smallc pushes left-to-right, so the stack top->down is: ret,c1,r1,c0,r0.
-;; Only the low byte of each argument is used (the high byte is garbage).
-
-_jsp_dtt_mark_rect:
-	pop hl
-	ld (defer_ret),hl
-	pop hl
-	ld a,l
-	ld (mr_c1),a
-	pop hl
-	ld a,l
-	ld (mr_r1),a
-	pop hl
-	ld a,l
-	ld (mr_c0),a
-	pop hl
-	ld a,l
-	ld (mr_r0),a
-	call mark_rect_core
-	ld hl,(defer_ret)
-	jp (hl)
-
-;; mark_rect_core — inputs in mr_r0/mr_c0/mr_r1/mr_c1; call/ret;
-;; trashes A,BC,DE,HL; an empty rectangle marks nothing.
+;; one page in both JSP data layouts (0x..A0-0x..FF).
 mark_rect_core:
-	ld hl,mr_r0
-	ld d,(hl)			; D = r0
-	inc hl
-	ld e,(hl)			; E = c0
-	inc hl
-	ld b,(hl)			; B = r1
-	inc hl
-	ld c,(hl)			; C = c1
 	ld a,c				; if ( c1 > 31 ) c1 = 31;
 	cp 32
 	jr c,mrc_c1ok
@@ -244,113 +320,6 @@ mark_mask_tbl:
 	defb 0xFF,0xFE,0xFC,0xF8,0xF0,0xE0,0xC0,0x80,0x00
 
 ;; ====================================================================
-;; mark_footprint_dirty — mark a sprite's footprint dirty (clipped)
-;; ====================================================================
-;;
-;; static void mark_footprint_dirty( struct jsp_sprite_s *sp,
-;;                                   struct jsp_rect *clip ) {
-;;     uint8_t r0 = sp->ypos >> 3;
-;;     uint8_t c0 = sp->xpos >> 3;
-;;     uint8_t yrot = sp->ypos & 7;
-;;     uint8_t r1 = r0 + ( yrot ? sp->rows : sp->rows - 1 );  // no extra row when aligned
-;;     uint8_t c1 = c0 + sp->cols;
-;;
-;;     if ( clip ) {
-;;         uint8_t cr1 = clip->row + clip->height - 1;
-;;         uint8_t cc1 = clip->col + clip->width  - 1;
-;;         if ( r0 < clip->row ) r0 = clip->row;
-;;         if ( c0 < clip->col ) c0 = clip->col;
-;;         if ( r1 > cr1 )       r1 = cr1;
-;;         if ( c1 > cc1 )       c1 = cc1;
-;;         if ( r0 > r1 || c0 > c1 )
-;;             return;                      // footprint outside the clip
-;;     }
-;;     jsp_dtt_mark_rect( r0, c0, r1, c1 );
-;; }
-;;
-;; asm entry: IX = sprite, DE = clip rect pointer (0 = no clip).
-;; call/ret; preserves IX; trashes A,BC,DE,HL,IY.
-mark_footprint:
-	ld a,(ix+3)			; r0 = ypos >> 3
-	rrca
-	rrca
-	rrca
-	and 0x1F
-	ld (mr_r0),a
-	;; r1 = r0 + (yrot ? rows : rows-1) — match the frame's vertical footprint
-	;; (no extra bottom row when cell-aligned, see lib/zx/jsp_frame.asm).
-	ld c,(ix+0)			; C = rows
-	ld a,(ix+3)			; yrot = ypos & 7
-	and 7
-	jr nz,mf_vr1
-	dec c				; aligned (yrot==0): rows-1
-mf_vr1:
-	ld a,(mr_r0)
-	add a,c
-	ld (mr_r1),a
-	ld a,(ix+2)			; c0 = xpos >> 3
-	rrca
-	rrca
-	rrca
-	and 0x1F
-	ld (mr_c0),a
-	add a,(ix+1)			; c1 = c0 + cols
-	ld (mr_c1),a
-	ld a,d				; clip == NULL ?
-	or e
-	jp z,mark_rect_core		; no clip -> mark straight away
-	push de
-	pop iy				; IY = clip rect
-	ld a,(mr_r0)			; if ( r0 < clip->row ) r0 = clip->row;
-	cp (iy+0)
-	jr nc,mf_r0ok
-	ld a,(iy+0)
-	ld (mr_r0),a
-mf_r0ok:
-	ld a,(mr_c0)			; if ( c0 < clip->col ) c0 = clip->col;
-	cp (iy+1)
-	jr nc,mf_c0ok
-	ld a,(iy+1)
-	ld (mr_c0),a
-mf_c0ok:
-	ld a,(iy+0)			; cr1 = clip->row + clip->height - 1
-	add a,(iy+3)
-	dec a
-	ld c,a
-	ld a,(mr_r1)			; if ( r1 > cr1 ) r1 = cr1;
-	cp c
-	jr c,mf_r1ok
-	jr z,mf_r1ok
-	ld a,c
-	ld (mr_r1),a
-mf_r1ok:
-	ld a,(iy+1)			; cc1 = clip->col + clip->width - 1
-	add a,(iy+2)
-	dec a
-	ld c,a
-	ld a,(mr_c1)			; if ( c1 > cc1 ) c1 = cc1;
-	cp c
-	jr c,mf_c1ok
-	jr z,mf_c1ok
-	ld a,c
-	ld (mr_c1),a
-mf_c1ok:
-	ld a,(mr_r0)			; if ( r0 > r1 || c0 > c1 ) return;
-	ld hl,mr_r1
-	cp (hl)
-	jr z,mf_chkc
-	jr nc,mf_empty
-mf_chkc:
-	ld a,(mr_c0)
-	ld hl,mr_c1
-	cp (hl)
-	jp z,mark_rect_core
-	jr nc,mf_empty
-	jp mark_rect_core
-mf_empty:
-	ret
-
-;; ====================================================================
 ;; jsp_move_sprite / jsp_draw_sprite — deferred reposition
 ;; ====================================================================
 ;;
@@ -380,75 +349,104 @@ mf_empty:
 ;;     return sp->flags.registered;     // 0: registry full, sprite not composited
 ;; }
 ;;
+;; The assembly stores the new position before it marks the old footprint,
+;; which it computes from the old position, kept in registers.
+;;
 ;; uint8_t jsp_move_sprite(...) __smallc __z88dk_callee;  (jsp_draw_sprite too)
 ;; __smallc stack top->down: ret, ypos, xpos, sp.
 ;; Returns L = sp->flags.registered (bit 2 of flags): nonzero if the sprite
 ;; is in the registry, 0 if the registry was full.  For a sprite that is not
 ;; initialized nothing is done and the value is undefined (whatever bit 2 holds).
 
-_jsp_move_sprite:
-	pop hl
-	ld (defer_ret),hl
-	pop hl
-	ld a,l
-	ld (defer_ypos),a
-	pop hl
-	ld a,l
-	ld (defer_xpos),a
-	pop hl
-	ld (defer_sp),hl
-	push ix				; preserve caller's SDCC frame pointer
-	ld a,1
-	ld (defer_ismove),a
-	jr defer_body
-
 _jsp_draw_sprite:
-	pop hl
-	ld (defer_ret),hl
-	pop hl
-	ld a,l
-	ld (defer_ypos),a
-	pop hl
-	ld a,l
-	ld (defer_xpos),a
-	pop hl
-	ld (defer_sp),hl
-	push ix				; preserve caller's SDCC frame pointer
-	xor a
-	ld (defer_ismove),a
-
-defer_body:
-	ld ix,(defer_sp)
-	bit 0,(ix+4)			; initialized?
-	jr z,defer_done
-	bit 2,(ix+4)			; registered already?
-	jr nz,defer_registered
-	ld hl,(defer_sp)		; jsp_register_sprite(sp)
-	call _jsp_register_sprite	; C (__z88dk_fastcall); preserves IX only
-defer_registered:
-	ld a,(defer_ismove)
-	or a
-	jr z,defer_reposition		; draw: no old footprint
-	bit 1,(ix+4)			; move: mark OLD footprint if active
-	jr z,defer_reposition
-	ld de,0				; clip = NULL (old position unclipped)
-	call mark_footprint
-defer_reposition:
-	ld a,(defer_xpos)		; sp->xpos = xpos
-	ld (ix+2),a
-	ld a,(defer_ypos)		; sp->ypos = ypos
-	ld (ix+3),a
-	set 1,(ix+4)			; sp->flags.active = 1
-	ld e,(ix+11)			; DE = sp->clip
-	ld d,(ix+12)
-	call mark_footprint		; mark NEW footprint (clipped)
-defer_done:
-	ld a,(ix+4)			; return sp->flags.registered (bit 2)
-	and 4
-	pop ix				; restore caller's frame pointer
-	ld hl,(defer_ret)
+	xor a				; A = 0: there is no old footprint to mark
+	jr defer_common
+_jsp_move_sprite:
+	ld a,2				; A = the 'active' flag: mark the old footprint if set
+defer_common:
+	pop hl				; return address
+	pop bc				; C = ypos
+	pop de				; E = xpos
+	ld d,c				; D = ypos
+	ex (sp),hl			; HL = sp; the return address goes back on the stack
+	ld b,(hl)			; B = sp->rows
+	inc hl
+	ld c,(hl)			; C = sp->cols
+	inc hl
+	inc hl
+	inc hl				; HL = &sp->flags
+	bit 0,(hl)			; if ( !sp->flags.initialized )
+	jr z,defer_return		;     return sp->flags.registered;
+	bit 2,(hl)			; if ( !sp->flags.registered )
+	call z,defer_register		;     jsp_register_sprite( sp );
+	and (hl)			; a move of an active sprite ?
+	jr z,defer_place		; no: there is only the new footprint
+	dec hl
+	dec hl				; HL = &sp->xpos
+	ld a,e
+	ld e,(hl)			; E = old xpos
+	ld (hl),a			; sp->xpos = xpos
+	inc hl
+	ld a,d
+	ld d,(hl)			; D = old ypos
+	ld (hl),a			; sp->ypos = ypos
+	inc hl				; HL = &sp->flags
 	push hl
+	push bc
+	ld hl,0				; clip = NULL (old position unclipped)
+	call mark_fp			; mark the OLD footprint
+	pop bc				; B = rows, C = cols
+	pop hl
+	push hl				; HL = &sp->flags
+	dec hl
+	ld d,(hl)			; D = ypos
+	dec hl
+	ld e,(hl)			; E = xpos
+defer_new:				; HL = &sp->xpos, &sp->flags on the stack
+	ld a,l
+	add a,9
+	ld l,a
+	jr nc,defer_clip
+	inc h
+defer_clip:				; HL = &sp->clip
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a				; HL = sp->clip
+	call mark_fp			; mark the NEW footprint (clipped)
+	pop hl				; HL = &sp->flags
+defer_return:
+	ld a,(hl)			; return sp->flags.registered (bit 2)
+	and 4
 	ld l,a				; L = 0: sprite not in the registry
+	ret
+
+defer_place:				; a draw, or a move of a sprite that is not active
+	set 1,(hl)			; sp->flags.active = 1
+	push hl
+	dec hl
+	ld (hl),d			; sp->ypos = ypos
+	dec hl
+	ld (hl),e			; sp->xpos = xpos
+	jr defer_new
+
+;; jsp_register_sprite( sp ) with the registers of defer_common kept: the C
+;; function destroys A, BC, DE, HL and IY (it preserves IX only).
+;; In: HL = &sp->flags.  Preserves AF, BC, DE, HL.
+defer_register:
+	push af
+	push bc
+	push de
+	push hl
+	dec hl
+	dec hl
+	dec hl
+	dec hl				; HL = sp
+	call _jsp_register_sprite	; C (__z88dk_fastcall)
+	pop hl
+	pop de
+	pop bc
+	pop af
 	ret
 
 ;; ====================================================================
@@ -464,25 +462,16 @@ defer_done:
 ;; __z88dk_fastcall: HL = sprite pointer.
 
 _jsp_sprite_park:
-	push ix				; preserve caller's frame pointer
-	push hl
-	pop ix				; IX = sprite
-	bit 1,(ix+4)			; active?
-	jr z,park_done
-	ld de,0				; clip = NULL
-	call mark_footprint
-park_done:
-	res 1,(ix+4)			; sp->flags.active = 0
-	pop ix
-	ret
-
-	section data_compiler
-defer_ret:	dw 0
-defer_sp:	dw 0
-defer_xpos:	db 0
-defer_ypos:	db 0
-defer_ismove:	db 0
-mr_r0:		db 0
-mr_c0:		db 0
-mr_r1:		db 0
-mr_c1:		db 0
+	ld b,(hl)			; B = sp->rows
+	inc hl
+	ld c,(hl)			; C = sp->cols
+	inc hl
+	ld e,(hl)			; E = sp->xpos
+	inc hl
+	ld d,(hl)			; D = sp->ypos
+	inc hl				; HL = &sp->flags
+	bit 1,(hl)			; active?
+	ret z
+	res 1,(hl)			; sp->flags.active = 0
+	ld hl,0				; clip = NULL
+	jp mark_fp
