@@ -11,6 +11,8 @@
 //   -DDEMO_SPRITES=N  sprites on screen, 1..DEMO_MAX
 //   -DDEMO_CALIBRATE  first find the largest count that never misses a frame,
 //                     then run with it (`make zx-demos-max` reads the result)
+//   -DDEMO_SP1        the same demo on z88dk's SP1 library instead of JSP, to
+//                     compare the two (`make zx-demos-max-sp1`)
 //
 // The sprites move in five lanes, 32 pixel rows each, so no two of them ever
 // share a character cell.  A lane's sprites cross the screen side by side, 32
@@ -23,26 +25,16 @@
 
 #include <stdint.h>
 #include <string.h>
-#include <spectrum.h>
 #include <intrinsic.h>
-
-#include "jsp.h"
-
-// Stack in uncontended RAM, just below the IM 2 vector table (0xE600).
-#pragma output REGISTER_SP = 0xE600
-
-extern uint8_t test_sprite_mask2_pixels[];
-extern uint8_t test_sprite_load1_pixels[];
 
 #ifdef DEMO_LOAD1
 #define DEMO_PIXELS     test_sprite_load1_pixels
-#define DEMO_TYPE       JSP_TYPE_LOAD1
 #define DEMO_TYPE_NAME  "LOAD1"
 #else
 #define DEMO_PIXELS     test_sprite_mask2_pixels
-#define DEMO_TYPE       JSP_TYPE_MASK2
 #define DEMO_TYPE_NAME  "MASK2"
 #endif
+extern uint8_t DEMO_PIXELS[];
 
 #ifndef DEMO_FPS
 #define DEMO_FPS        50
@@ -71,22 +63,175 @@ extern uint8_t test_sprite_load1_pixels[];
 #if DEMO_SPRITES < 1 || DEMO_SPRITES > DEMO_MAX
 #error "DEMO_SPRITES must be 1..35"
 #endif
+
+#define DEMO_ATTR_BG    ( BRIGHT | PAPER_BLACK | INK_BLUE )
+#define DEMO_ATTR_TEXT  ( BRIGHT | PAPER_BLACK | INK_WHITE )
+
+// background: one dot per cell
+uint8_t demo_bg_tile[ 8 ] = { 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00 };
+
+uint8_t demo_i;         // loop counter — file scope per the CLAUDE.md guideline
+
+///////////////////////////////////////////////////////////////////////////////
+// What the demo asks of the sprite library:
+//
+//   demo_sprite_t               a sprite
+//   demo_lib_init()             start the library; dotted background, text banner
+//   demo_print( row, col, s )   text in the banner
+//   demo_new_sprite( ink )      a 16x16 sprite of that ink colour, not yet on screen
+//   DEMO_DRAW( sp, x, y )       put a sprite on screen, at pixel (x,y)
+//   DEMO_MOVE( sp, x, y )       move it there
+//   DEMO_PARK( sp )             take it off the screen
+//   DEMO_REDRAW()               bring the screen up to date
+///////////////////////////////////////////////////////////////////////////////
+
+#ifndef DEMO_SP1
+
+#include <spectrum.h>
+#include "jsp.h"
+
 #if JSP_SPRITE_REGISTRY_SIZE < DEMO_MAX
 #error "build with -DJSP_SPRITE_REGISTRY_SIZE=35 or more"
 #endif
 
+// Stack in uncontended RAM, just below the IM 2 vector table: 257 bytes of
+// 0xE7 at 0xE600 and a JP to the interrupt routine at 0xE7E7, in free RAM
+// between the program and the JSP tables (0xE840).
+#pragma output REGISTER_SP = 0xE600
+#define IM2_TABLE       0xE600
+#define IM2_VECTOR      0xE7
+#define IM2_JP          0xE7E7
+
+typedef struct jsp_sprite_s demo_sprite_t;
+
+#define DEMO_DRAW( sp, x, y )   jsp_draw_sprite( (sp), (x), (y) )
+#define DEMO_MOVE( sp, x, y )   jsp_move_sprite( (sp), (x), (y) )
+#define DEMO_PARK( sp )         jsp_sprite_park( sp )
+#define DEMO_REDRAW()           jsp_redraw()
+
+struct jsp_sprite_s  demo_pool[ DEMO_MAX ];
+struct jsp_rect      demo_screen = { 0, 0, 32, 24 };
+struct jsp_rect      demo_banner = { 20, 0, 32, 4 };
+struct jsp_print_ctx demo_ctx = JSP_PRINT_CTX_INIT( demo_banner, DEMO_ATTR_TEXT );
+
+void demo_lib_init( void ) {
+    jsp_init( demo_bg_tile, DEMO_ATTR_BG );
+    jsp_clear_rect( &demo_banner, DEMO_ATTR_TEXT, ' ', JSP_RFLAG_TILE | JSP_RFLAG_COLOUR );
+    jsp_invalidate_rect( &demo_screen );
+    jsp_sprite_pool_init( demo_pool, DEMO_MAX );
+}
+
+void demo_print( uint8_t row, uint8_t col, const char *s ) {
+    jsp_print_set_pos( &demo_ctx, row, col );
+    jsp_print_string( &demo_ctx, s );
+}
+
+demo_sprite_t *demo_new_sprite( uint8_t ink ) __z88dk_fastcall {
+    struct jsp_sprite_s *sp = jsp_sprite_alloc( 2, 2 );
+    sp->pixels = DEMO_PIXELS;
+#ifdef DEMO_LOAD1
+    sp->type_ptr = JSP_TYPE_LOAD1;
+#else
+    sp->type_ptr = JSP_TYPE_MASK2;
+#endif
+    jsp_sprite_set_color( sp, ink, 0xF8 );
+    return sp;
+}
+
+#else   // DEMO_SP1
+
+#include <arch/zx.h>
+#include <arch/zx/sp1.h>
+
+// SP1's default memory map (z88dk config_sp1.m4): its data from 0xD1ED up.
+// Below it, the IM 2 vector table (257 bytes of 0xD1 at 0xD000, and a JP to
+// the interrupt routine at 0xD1D1) and, below the table, the stack.
+#pragma output REGISTER_SP           = 0xD000
+#pragma output CRT_ORG_CODE          = 32768
+#pragma output CLIB_MALLOC_HEAP_SIZE = 9500     // an SP1 sprite of 3x3 cells takes about 250 bytes
+#pragma output CLIB_EXIT_STACK_SIZE  = 0
+#pragma output CLIB_STDIO_HEAP_SIZE  = 0
+#pragma output CLIB_FOPEN_MAX        = -1
+#define IM2_TABLE       0xD000
+#define IM2_VECTOR      0xD1
+#define IM2_JP          0xD1D1
+
+typedef struct sp1_ss demo_sprite_t;
+
+#define DEMO_DRAW( sp, x, y )   sp1_MoveSprPix( (sp), &demo_screen, DEMO_PIXELS, (x), (y) )
+#define DEMO_MOVE( sp, x, y )   sp1_MoveSprPix( (sp), &demo_screen, DEMO_PIXELS, (x), (y) )
+#define DEMO_PARK( sp )         sp1_MoveSprAbs( (sp), &demo_screen, DEMO_PIXELS, 0, 34, 0, 0 )
+#define DEMO_REDRAW()           sp1_UpdateNow()
+
+// An SP1 sprite of 16x16 pixels that moves by pixels has 3 columns of 3
+// cells.  The graphic is the one JSP uses (JSP takes SP1's sprite format):
+// each of its 2 columns is 24 pixel rows, of 1 byte (LOAD1) or 2 (MASK2).
+#ifdef DEMO_LOAD1
+#define DEMO_SP1_LB     SP1_DRAW_LOAD1LB
+#define DEMO_SP1_MID    SP1_DRAW_LOAD1
+#define DEMO_SP1_RB     SP1_DRAW_LOAD1RB
+#define DEMO_SP1_TYPE   SP1_TYPE_1BYTE
+#define DEMO_SP1_COL    24
+#else
+#define DEMO_SP1_LB     SP1_DRAW_MASK2LB
+#define DEMO_SP1_MID    SP1_DRAW_MASK2
+#define DEMO_SP1_RB     SP1_DRAW_MASK2RB
+#define DEMO_SP1_TYPE   SP1_TYPE_2BYTE
+#define DEMO_SP1_COL    48
+#endif
+
+#define DEMO_SP1_BG     128     // tile code of the background
+
+struct sp1_Rect demo_screen = { 0, 0, 32, 24 };
+struct sp1_Rect demo_banner = { 20, 0, 32, 4 };
+uint8_t         demo_ink;       // ink of the sprite being made
+
+void demo_lib_init( void ) {
+    sp1_Initialize( SP1_IFLAG_MAKE_ROTTBL | SP1_IFLAG_OVERWRITE_TILES | SP1_IFLAG_OVERWRITE_DFILE,
+                    DEMO_ATTR_BG, DEMO_SP1_BG );
+    sp1_TileEntry( DEMO_SP1_BG, demo_bg_tile );
+    sp1_ClearRectInv( &demo_banner, DEMO_ATTR_TEXT, ' ', SP1_RFLAG_TILE | SP1_RFLAG_COLOUR );
+    sp1_Invalidate( &demo_screen );
+}
+
+void demo_print( uint8_t row, uint8_t col, const char *s ) {
+    while ( *s )
+        sp1_PrintAtInv( row, col++, DEMO_ATTR_TEXT, *s++ );
+}
+
+// sp1_IterateSprChar hook: the sprite's ink over the background's paper
+static void demo_set_ink( uint16_t count, struct sp1_cs *c ) {
+    (void)count;
+    c->attr_mask = 0xF8;
+    c->attr = demo_ink;
+}
+
+demo_sprite_t *demo_new_sprite( uint8_t ink ) __z88dk_fastcall {
+    struct sp1_ss *sp = sp1_CreateSpr( DEMO_SP1_LB, DEMO_SP1_TYPE, 3, 0, demo_i );
+    sp1_AddColSpr( sp, DEMO_SP1_MID, 0, DEMO_SP1_COL, demo_i );
+    sp1_AddColSpr( sp, DEMO_SP1_RB, 0, 0, demo_i );
+    demo_ink = ink;
+    sp1_IterateSprChar( sp, demo_set_ink );
+    return sp;
+}
+
+#endif  // DEMO_SP1
+
+///////////////////////////////////////////////////////////////////////////////
+// The demo
+///////////////////////////////////////////////////////////////////////////////
+
 // sprite motion state — file scope, kept off the small Spectrum stack
 struct demo_ball_s {
-    struct jsp_sprite_s *sp;
+    demo_sprite_t *sp;
     uint8_t x, y;
     int8_t  dx, dy;
     uint8_t xmin, xmax;         // x and y bounce between these
     uint8_t ymin, ymax;
 };
 
-struct jsp_sprite_s demo_pool[ DEMO_MAX ];
 struct demo_ball_s  demo_balls[ DEMO_MAX ];
-uint8_t             demo_n;     // sprites on screen
+uint8_t             demo_n;         // sprites on screen
 uint8_t             demo_travel;    // pixels they move sideways between bounces
 
 volatile uint8_t    demo_frames;    // counts frame interrupts
@@ -94,26 +239,14 @@ uint8_t             demo_t0;        // demo_frames when the current update start
 uint16_t            demo_late;      // updates that missed their frame
 uint8_t             demo_red;       // the border is red
 
-// loop counters / scratch — file scope per the CLAUDE.md guideline
-uint8_t             demo_i, demo_lane;
+uint8_t             demo_lane;
 uint16_t            demo_u;
+uint8_t             demo_im2_page;
+char                demo_count[ 3 ];
 
-// background: one dot per cell
-uint8_t demo_bg_tile[ 8 ] = { 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00 };
-
-struct jsp_rect      demo_screen = { 0, 0, 32, 24 };
-struct jsp_rect      demo_banner = { 20, 0, 32, 4 };
-struct jsp_print_ctx demo_ctx = JSP_PRINT_CTX_INIT( demo_banner, BRIGHT | PAPER_BLACK | INK_WHITE );
-char                 demo_count[ 3 ];
-
-// IM 2: JSP changes IY, which the ROM IM 1 interrupt routine needs
-// (doc/ENGINE.md), so the demo has its own routine, which only counts frames.
-// Vector table: 257 bytes of 0xE7 at 0xE600 (I = 0xE6) and a JP to the routine
-// at 0xE7E7, in free RAM between the program and the JSP tables (0xE840).
-#define IM2_TABLE           0xE600
-#define IM2_VECTOR          0xE7
-#define IM2_JP              0xE7E7
-
+// The library changes IY, which the ROM's IM 1 interrupt routine needs (for
+// JSP see doc/ENGINE.md), so the demo runs in IM 2 with a routine of its own,
+// which only counts frames.
 static void demo_isr( void ) __naked {
     __asm
     push af
@@ -131,8 +264,9 @@ static void demo_im2_init( void ) {
     memset( (void *)IM2_TABLE, IM2_VECTOR, 257 );
     *( uint8_t * )IM2_JP = 0xC3;                        // JP demo_isr
     *( uint16_t * )( IM2_JP + 1 ) = (uint16_t)demo_isr;
+    demo_im2_page = IM2_TABLE >> 8;
     __asm
-    ld a, 0xE6          ; I = IM2_TABLE >> 8
+    ld a, (_demo_im2_page)
     ld i, a
     im 2
     __endasm;
@@ -161,23 +295,18 @@ void demo_setup( uint8_t n ) __z88dk_fastcall {
             b->x = b->xmin;   b->dx = DEMO_STEP;
             b->y = b->ymin;   b->dy = DEMO_STEP;
         }
-        jsp_draw_sprite( b->sp, b->x, b->y );
+        DEMO_DRAW( b->sp, b->x, b->y );
     }
 }
 
-// Show the sprite count in the banner.
-void demo_print_count( uint8_t n ) __z88dk_fastcall {
-    demo_count[ 0 ] = n < 10 ? ' ' : '0' + n / 10;
-    demo_count[ 1 ] = '0' + n % 10;
-    jsp_print_set_pos( &demo_ctx, 21, 3 );
-    jsp_print_string( &demo_ctx, demo_count );
-}
-
-// Put n sprites on screen and wait for the next frame interrupt.
+// Put n sprites on screen, show the count in the banner and wait for the next
+// frame interrupt.
 void demo_start( uint8_t n ) __z88dk_fastcall {
     demo_setup( n );
-    demo_print_count( n );
-    jsp_redraw();
+    demo_count[ 0 ] = n < 10 ? ' ' : '0' + n / 10;
+    demo_count[ 1 ] = '0' + n % 10;
+    demo_print( 21, 3, demo_count );
+    DEMO_REDRAW();
     intrinsic_halt();
     demo_t0 = demo_frames;
     demo_late = 0;
@@ -192,9 +321,9 @@ void demo_update( void ) {
         if ( b->x == b->xmin || b->x == b->xmax )   b->dx = -b->dx;
         b->y += b->dy;
         if ( b->y == b->ymin || b->y == b->ymax )   b->dy = -b->dy;
-        jsp_move_sprite( b->sp, b->x, b->y );
+        DEMO_MOVE( b->sp, b->x, b->y );
     }
-    jsp_redraw();
+    DEMO_REDRAW();
 }
 
 // Wait for the frame interrupt that ends the current update's period.  If that
@@ -231,7 +360,7 @@ uint8_t demo_calibrate( void ) {
             demo_sync();
         }
         if ( demo_late ) {
-            jsp_sprite_park( demo_balls[ demo_max - 1 ].sp );
+            DEMO_PARK( demo_balls[ demo_max - 1 ].sp );
             break;
         }
     }
@@ -242,28 +371,14 @@ uint8_t demo_calibrate( void ) {
 #endif
 
 void main( void ) {
-    struct jsp_sprite_s *sp;
-
     intrinsic_di();
     demo_im2_init();
     zx_border( INK_BLACK );
-    jsp_init( demo_bg_tile, BRIGHT | PAPER_BLACK | INK_BLUE );
-    jsp_clear_rect( &demo_banner, BRIGHT | PAPER_BLACK | INK_WHITE, ' ',
-                    JSP_RFLAG_TILE | JSP_RFLAG_COLOUR );
-    jsp_print_set_pos( &demo_ctx, 21, 6 );
-    jsp_print_string( &demo_ctx, DEMO_TYPE_NAME " SPRITES AT " DEMO_FPS_NAME " FPS" );
-    jsp_print_set_pos( &demo_ctx, 22, 4 );
-    jsp_print_string( &demo_ctx, "16x16 PIXELS, ALL MOVING" );
-    jsp_invalidate_rect( &demo_screen );
-
-    jsp_sprite_pool_init( demo_pool, DEMO_MAX );
-    for ( demo_i = 0; demo_i < DEMO_MAX; demo_i++ ) {
-        sp = jsp_sprite_alloc( 2, 2 );
-        sp->pixels = DEMO_PIXELS;
-        sp->type_ptr = DEMO_TYPE;
-        jsp_sprite_set_color( sp, INK_RED + demo_i % 6, 0xF8 );
-        demo_balls[ demo_i ].sp = sp;
-    }
+    demo_lib_init();
+    demo_print( 21, 6, DEMO_TYPE_NAME " SPRITES AT " DEMO_FPS_NAME " FPS" );
+    demo_print( 22, 4, "16x16 PIXELS, ALL MOVING" );
+    for ( demo_i = 0; demo_i < DEMO_MAX; demo_i++ )
+        demo_balls[ demo_i ].sp = demo_new_sprite( INK_RED + demo_i % 6 );
     intrinsic_ei();
 
 #ifdef DEMO_CALIBRATE

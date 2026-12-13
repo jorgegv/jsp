@@ -14,7 +14,7 @@
 #   zx-bench[-sp1]-profile   T-state profile of a benchmark's sprite phase
 #   zx-demos                 build the four showcase demos (most sprites at 50/25 fps)
 #   zx-run-demo  DEMO=…      build + launch one showcase demo in FUSE
-#   zx-demos-max             measure the sprite counts the showcase demos can hold
+#   zx-demos-max[-sp1]       measure the sprite counts the showcase demos can hold (JSP / SP1)
 #   cpc-tests                build every CPC test + run the CPC regressions
 #   cpc-run-test TEST=… [MODE=…]   build + screenshot ONE CPC test
 #
@@ -79,7 +79,7 @@ MAKEFLAGS 	+= --no-print-directory -j4
 
 .PHONY: help default build build-zx clean zx-run zx-run-jnext zx-profile \
 	zx-tests zx-run-test zx-bench zx-bench-mask2 zx-bench-sp1 zx-bench-sp1-mask2 \
-	zx-bench-profile zx-bench-sp1-profile zx-demos zx-run-demo zx-demos-max \
+	zx-bench-profile zx-bench-sp1-profile zx-demos zx-run-demo zx-demos-max zx-demos-max-sp1 \
 	cpc-tests cpc-run-test cpc-artifact-check cpc-clip-check cpc-perf-matrix cpc-cell-model-archive
 
 ## Self-documenting help — `make` with no target lists every target that has a
@@ -354,9 +354,10 @@ DEMO_N_mask2_50	= 1
 DEMO_N_mask2_25	= 2
 DEMO_N_load1_50	= 1
 DEMO_N_load1_25	= 3
+## sprite type and frame rate from the target's stem, e.g. load1_25
+DEMO_VARIANT	= $(if $(findstring load1,$*),-DDEMO_LOAD1) -DDEMO_FPS=$(lastword $(subst _, ,$*))
 ## the demo source places up to 35 sprites (DEMO_MAX)
-DEMO_CFLAGS	= -DJSP_SPRITE_REGISTRY_SIZE=35 $(if $(findstring load1,$*),-DDEMO_LOAD1) \
-		  -DDEMO_FPS=$(lastword $(subst _, ,$*))
+DEMO_CFLAGS	= -DJSP_SPRITE_REGISTRY_SIZE=35 $(DEMO_VARIANT)
 
 ## (the Makefile is a prerequisite because the sprite counts are set in it)
 $(BUILD_DIR)/demo_%.tap: $(DEMO_SRC) $(LIB_SRCS) $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM) Makefile | $(BUILD_STAMP)
@@ -403,6 +404,22 @@ zx-demos-max: $(DEMOS:%=$(BUILD_DIR)/democal_%.tap) $(DEMOS:%=$(BUILD_DIR)/demo_
 	done; \
 	if [ $$fail -eq 0 ]; then echo "ZX showcase demos: all four hold their frame rate with the most sprites they can"; \
 	else echo "ZX showcase demos: FAILURES — see DEMO_N_* in the Makefile"; exit 1; fi
+
+## The same demo on SP1 (-DDEMO_SP1; z88dk new C library, as the SP1 benchmark),
+## searching for its largest sprite count.  No JSP sources.
+$(BUILD_DIR)/democal_sp1_%.tap: $(DEMO_SRC) $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM) | $(BUILD_STAMP)
+	echo Building $@...
+	$(ZCC) -vn -SO3 --max-allocs-per-node200000 -startup=31 -clib=sdcc_iy -m \
+		-DDEMO_SP1 -DDEMO_CALIBRATE $(DEMO_VARIANT) $^ -o $(@:.tap=.bin) -create-app
+
+# Measure headless the most sprites SP1 holds in the same four demos (JSP-vs-SP1 comparison)
+zx-demos-max-sp1: $(DEMOS:%=$(BUILD_DIR)/democal_sp1_%.tap)
+	@echo "== SP1 in the showcase demos: longest update in T-states (a frame is 69888), updates that missed their frame =="
+	@for d in $(DEMOS); do \
+		$(DEMO_RUN) --load $(BUILD_DIR)/democal_sp1_$$d.tap --map $(BUILD_DIR)/democal_sp1_$$d.map \
+			--script tools/zx-demo-max.jds 2>&1 | $(DEMO_GREP) \
+			| sed -e "s/^DEMO sprites=/  $$d  search: sprites=/" -e "s/^DEMO max=/  $$d  most sprites: /"; \
+	done
 
 ## ============================================================================
 ## CPC compile configuration
