@@ -26,6 +26,12 @@
 //         --load tests/test_redraw_bench.tap \
 //         --magic-port 0x00FF --magic-port-mode ascii \
 //         --delayed-automatic-exit 300
+//
+// Profile build (-DBENCH_PROF, see tools/zx-bench-profile.sh): only phase B
+// runs, with interrupts disabled, so every T-state spent between the two
+// bench_prof_* markers belongs to the benchmark loop.  The markers are hooked
+// by tools/zx-bench-profile.jds, which reports the exact T-states per
+// iteration; the same run feeds the jnext T-state profiler.
 
 #include <stdint.h>
 #include <string.h>
@@ -81,6 +87,13 @@ uint16_t bench_i, bench_k;
 uint8_t  bench_j;
 uint16_t bench_t0;
 uint8_t  bench_digits[ 5 ];
+
+#ifdef BENCH_PROF
+// Profile markers, hooked by address in tools/zx-bench-profile.jds.  The nop
+// keeps them apart: z88dk aliases every ret-only function to one shared ret.
+void bench_prof_iter( void ) __naked { __asm nop __endasm; __asm ret __endasm; }
+void bench_prof_end( void )  __naked { __asm nop __endasm; __asm ret __endasm; }
+#endif
 
 // IM 2 (#8): JSP changes IY, and the ROM IM 1 ISR needs IY = 0x5C3A
 // (doc/ENGINE.md).  The IM 2 ISR saves IY, loads 0x5C3A and calls the ROM ISR
@@ -168,6 +181,7 @@ void main( void ) {
     // Each phase prints its result as soon as it finishes, so a run cut
     // short by --delayed-automatic-exit still yields partial data.
 
+#ifndef BENCH_PROF
     // ---- A0: mark-dirty calibration (no redraw) ----
     bench_t0 = bench_frames();
     for ( bench_i = 0; bench_i < BENCH_FULL_REDRAWS; bench_i++ )
@@ -183,6 +197,7 @@ void main( void ) {
     }
     bench_puts( "A=" );
     bench_putnum( bench_frames() - bench_t0 );
+#endif
 
     // ---- B: sprite move + redraw ----
     for ( bench_j = 0; bench_j < NUM_SPRITES; bench_j++ )
@@ -192,11 +207,20 @@ void main( void ) {
     jsp_redraw();
 
     bench_t0 = bench_frames();
+#ifdef BENCH_PROF
+    intrinsic_di();
+#endif
     for ( bench_k = 0; bench_k < BENCH_SPRITE_FRAMES; bench_k++ ) {
+#ifdef BENCH_PROF
+        bench_prof_iter();
+#endif
         for ( bench_j = 0; bench_j < NUM_SPRITES; bench_j++ )
             bench_step_sprite( &bench_sprites[ bench_j ] );
         jsp_redraw();
     }
+#ifdef BENCH_PROF
+    bench_prof_end();
+#endif
     bench_puts( "B=" );
     bench_putnum( bench_frames() - bench_t0 );
     bench_puts( "END\n" );

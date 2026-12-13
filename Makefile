@@ -11,6 +11,7 @@
 #   zx-run-test  TEST=…      build + launch one ZX test in FUSE
 #   zx-bench[-mask2]         JSP redraw benchmarks (headless JNEXT)
 #   zx-bench-sp1[-mask2]     SP1 comparison benchmarks
+#   zx-bench[-sp1]-profile   T-state profile of a benchmark's sprite phase
 #   cpc-tests                build every CPC test + run the CPC regressions
 #   cpc-run-test TEST=… [MODE=…]   build + screenshot ONE CPC test
 #
@@ -75,6 +76,7 @@ MAKEFLAGS 	+= --no-print-directory -j4
 
 .PHONY: help default build build-zx clean zx-run zx-run-jnext zx-profile \
 	zx-tests zx-run-test zx-bench zx-bench-mask2 zx-bench-sp1 zx-bench-sp1-mask2 \
+	zx-bench-profile zx-bench-sp1-profile \
 	cpc-tests cpc-run-test cpc-artifact-check cpc-clip-check cpc-perf-matrix cpc-cell-model-archive
 
 ## Self-documenting help — `make` with no target lists every target that has a
@@ -297,6 +299,40 @@ zx-bench-sp1-mask2: | $(BUILD_STAMP)
 		--load $(BUILD_DIR)/bench_sp1_mask2.tap \
 		--magic-port 0x00FF --magic-port-mode ascii \
 		--delayed-automatic-exit 600 2>&1 | grep -E '^(A0?=|B=|END)'
+
+## Benchmark T-state profiles (doc/SPEED-OPTIMIZATION.md): a -DBENCH_PROF build
+## runs only the benchmark's sprite phase, with interrupts disabled.
+## tools/zx-bench-profile.jds prints the exact T-states per iteration, then
+## tools/zx-profile-report.pl prints where they went (per iteration).
+## MASK2=1 selects the all-MASK2 workload; PROF_OPTS=-l adds the per-label table.
+PROF_ITERATIONS	= 1000
+PROF_OPTS	?=
+PROF_DEFS	= -DBENCH_PROF $(if $(MASK2),-DBENCH_ALL_MASK2)
+define prof_run
+	$(JNEXT) --headless --machine $(JNEXT_MACHINE) $(JNEXT_SDARG) \
+		--load $(BUILD_DIR)/$(1).tap --map $(BUILD_DIR)/$(1).map \
+		--script tools/zx-bench-profile.jds \
+		--profile --profile-output $(BUILD_DIR)/$(1).prof \
+		--delayed-automatic-exit-frames 20000 2>&1 | grep -o 'PROF .*'
+	tools/zx-profile-report.pl -m $(BUILD_DIR)/$(1).map -d $(PROF_ITERATIONS) $(PROF_OPTS) \
+		< $(BUILD_DIR)/$(1).prof
+endef
+
+# T-state profile of the JSP benchmark's sprite phase (MASK2=1: all-MASK2 sprites)
+zx-bench-profile: $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM) | $(BUILD_STAMP)
+	echo Building JSP benchmark profile build...
+	$(ZCC) $(CFLAGS) $(LDFLAGS) $(PROF_DEFS) \
+		$(ZXTEST_DIR)/test_redraw_bench.c $(LIB_SRCS) $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM) \
+		-o $(BUILD_DIR)/prof_jsp.bin -create-app
+	$(call prof_run,prof_jsp)
+
+# T-state profile of the SP1 benchmark's sprite phase (MASK2=1: all-MASK2 sprites)
+zx-bench-sp1-profile: | $(BUILD_STAMP)
+	echo Building SP1 benchmark profile build...
+	$(ZCC) -vn -SO3 --max-allocs-per-node200000 -startup=31 -clib=sdcc_iy -m \
+		$(PROF_DEFS) $(ZXTEST_DIR)/bench_sp1.c \
+		-o $(BUILD_DIR)/prof_sp1.bin -create-app
+	$(call prof_run,prof_sp1)
 
 ## ============================================================================
 ## CPC compile configuration
