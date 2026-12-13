@@ -309,6 +309,7 @@ $(BUILD_DIR)/test_stress.tap $(BUILD_DIR)/test_stress_trail.tap: $(BUILD_DIR)/%.
 ## The trail: one "T <step> <hash>" line per step, then "STRESS steps=<n>
 ## hash=<hash>" and "END".  tools/zx-stress.jds ends the run at END; the frame
 ## bound only stops a run that never gets there (the trail then has no END).
+## --silent: jnext skips the sound synthesis, which makes the run a third shorter.
 STRESS_REF	= $(ZXTEST_REFS)/test_stress.trail
 STRESS_TRAIL	= $(BUILD_DIR)/test_stress.trail
 STRESS_MAX_FRAMES = 40000
@@ -316,7 +317,7 @@ STRESS_UPDATE	?=
 
 # Build + run the stress scenario headless, compare its per-step display hashes with the baseline trail (STRESS_UPDATE=1: rewrite the baseline)
 zx-stress: $(BUILD_DIR)/test_stress_trail.tap
-	$(JNEXT) --headless --machine $(JNEXT_MACHINE) $(JNEXT_SDARG) \
+	$(JNEXT) --headless --silent --machine $(JNEXT_MACHINE) $(JNEXT_SDARG) \
 		--load $< --map $(BUILD_DIR)/test_stress_trail.map --script tools/zx-stress.jds \
 		--magic-port 0x00FF --magic-port-mode ascii \
 		--log-file $(BUILD_DIR)/test_stress.log \
