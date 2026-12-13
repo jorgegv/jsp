@@ -1,18 +1,59 @@
-;; CPC jsp_redraw — DTT-walk recompositing for the CPC Mode-2 screen.
-;; doc/CPC-TARGET-PLAN.md §7. Background path only in Phase 2 (no sprite
-;; compositing yet — that is Phase 3, via jsp_redraw_covered_cell).
+;; CPC jsp_redraw — DTT-walk recompositing for the CPC screen.
 ;;
-;; Walks the 250 DTT groups (2000 cells / 8). For each dirty cell:
-;;   - foreground, or no active sprite (frame_count == 0): blit the BTT tile
-;;     straight to the screen. A CPC Mode-2 cell's line-0 address is just
-;;     0xC000 + cell (cell = row*80+col), and the 8 lines step +0x800 — so no
-;;     row/col decomposition and no rd_rowtab are needed. No attribute store.
-;;   - covered by a sprite: jsp_redraw_covered_cell (Phase 3).
-;; Then the DTT is cleared.
+;; jsp_redraw_begin() first precomputes jsp_frame_sprites[] for the frame.
+;; The dirty table (DTT, JSP_GEOM_DTT_ROWBYTES bytes per cell row, 25 rows)
+;; is then walked a row at a time, and every dirty cell is drawn:
+;;
+;;   - foreground, or no active sprite (frame_count == 0): the BTT tile
+;;     straight to the screen.  A cell's line-0 address is
+;;     0xC000 + (cell << CELLSHIFT) (= 0xC000 + row * 80 + col * COLBYTES),
+;;     its 8 lines step +0x800.  No attribute on the CPC.
+;;   - otherwise: jsp_redraw_covered_cell (lib/cpc/jsp_covered*.asm), with
+;;     the cell in cc_cell and HL, its row and column in cc_row / cc_col.
+;;
+;; The walk state lives in registers; the walk knows its row, so the cell
+;; index and the column come from per-row constants.  Then the DTT is
+;; cleared.
+;;
+;; IX is saved at entry and restored at exit (the covered-cell code uses
+;; it); IY is not preserved.  The DTT must lie inside one 256-byte page and
+;; the FTT must have the DTT's low byte (asserted in lib/jsp_data.c).
+;;
+;; C reference of what the routine computes:
+;;
+;;   void jsp_redraw( void ) {
+;;       jsp_redraw_begin();                 // jsp_frame_sprites[], jsp_frame_count
+;;       for ( row = 0; row < 25; row++ ) {
+;;           uint8_t *d = &jsp_dtt[ ROWBYTES * row ];
+;;           for ( k = 0; k < ROWBYTES; k++ ) {
+;;               dirty = d[ k ];
+;;               if ( !dirty )
+;;                   continue;
+;;               fg = jsp_frame_count ? jsp_ftt[ ROWBYTES * row + k ] : 0xFF;
+;;               for ( b = 0; dirty; b++, dirty >>= 1, fg >>= 1 )  // ends at the last dirty bit
+;;                   if ( dirty & 1 ) {
+;;                       col = 8 * k + b;
+;;                       if ( fg & 1 )
+;;                           background_cell( row, col );
+;;                       else {
+;;                           cc_row = row; cc_col = col;
+;;                           cc_cell = row * COLS + col;
+;;                           jsp_redraw_covered_cell( cc_cell );
+;;                       }
+;;                   }
+;;           }
+;;       }
+;;       memset( jsp_dtt, 0, DTT_BYTES );
+;;   }
+;;
+;;   void background_cell( row, col ) {      // rd_bg_cell
+;;       cell = row * COLS + col;
+;;       blit jsp_btt[ cell ] to 0xC000 + ( cell << CELLSHIFT )
+;;   }
 
 	IFDEF JSP_TARGET_CPC
 
-	INCLUDE "jsp_cpc_geom.inc"	; JSP_GEOM_DTT_BYTES / JSP_GEOM_CELLSHIFT
+	INCLUDE "jsp_cpc_geom.inc"	; JSP_GEOM_* grid geometry
 
 	section code_compiler
 
@@ -24,7 +65,7 @@
 	extern _jsp_redraw_covered_cell
 	extern cc_cell
 	extern cc_row			; row/col passed to the covered-cell compositor
-	extern cc_col			; (tracked lazily here -> no divide-by-COLS there)
+	extern cc_col
 	extern jsp_draw_screen_tile_saddr
 
 	IFDEF CPC_MODE1_MONO			; MONO tiles are 1bpp -> expand at blit
@@ -34,100 +75,55 @@
 
 	public _jsp_redraw
 
+;; COLS = 5 << RD_COLS_SHIFT (80 / 40 / 20): row * COLS = (5 * row) << RD_COLS_SHIFT
+	defc RD_COLS_SHIFT = 4 - JSP_GEOM_CELLSHIFT
+
 ; void jsp_redraw( void );
 _jsp_redraw:
-	push ix				; jsp_redraw_covered_cell clobbers IX
+	ld (rd_saved_ix),ix		; jsp_redraw_covered_cell uses IX
 	call _jsp_redraw_begin		; fill frame data, set _jsp_frame_count
 
-	xor a
-	ld (rd_g),a			; g = 0
-	;; lazy (row,rowstart) tracking — cells are walked monotonically, so the
-	;; covered path can derive (row,col) by catch-up instead of dividing by COLS.
-	ld (rd_row),a			; row = 0
-	ld hl,0
-	ld (rd_rowstart),hl		; rowstart = row*COLS = 0
-	ld hl,JSP_GEOM_COLS
-	ld (rd_rownext),hl		; rownext = (row+1)*COLS
-	IF JSP_GEOM_DTT_ROWPAD > 0
-	;; Model-B Mode 0: the DTT is row-padded, so the bit position != linear cell
-	;; index; track the linear cell base of the current group incrementally.
-	ld hl,0
-	ld (rd_cellbase),hl
-	xor a
-	ld (rd_grpinrow),a
-	ENDIF
-
-;; ---- per-group loop: 250 groups of 8 cells ----
-rd_group:
-	ld a,(rd_g)
-	ld e,a
-	ld d,0				; DE = g
 	ld hl,_jsp_dtt
-	add hl,de
-	ld a,(hl)			; A = jsp_dtt[g]
-	or a
-	jp z,rd_group_next		; clean group: skip
+	xor a				; A = row 0
 
-	ld c,a				; C = dtt (rrc per bit -> CY = dirty)
-	ld hl,_jsp_ftt
-	add hl,de
+;; ---- per-row loop: 25 rows of JSP_GEOM_DTT_ROWBYTES DTT bytes ----
+;; HL -> the row's first DTT byte, A = row.  The row's constants (its
+;; number, its first DTT byte, its first cell index) are kept in the
+;; operands of the code that uses them.
+rd_row:
+	ld (rd_smc_row+1),a		; row, for the next iteration
+	ld (cc_row),a
+	ld c,a
+	ld a,l
+	ld (rd_smc_rowl+1),a		; the row's first DTT byte (low)
+	ld a,c
+	add a,a
+	add a,a
+	add a,c				; A = 5 * row (120 at most)
+	ld e,a
+	ld d,0
+	ex de,hl
+	REPT RD_COLS_SHIFT
+	add hl,hl
+	ENDR				; HL = row * COLS = the row's first cell
+	ld (rd_smc_cell+1),hl
+	ex de,hl			; HL -> the row's first DTT byte
+
+	REPT JSP_GEOM_DTT_ROWBYTES
 	ld a,(hl)
-	ld d,a				; D = ftt (rrc per bit -> CY = foreground)
+	or a
+	call nz,rd_byte			; 8 cells
+	inc l				; the DTT lies in one page
+	ENDR
+	jp rd_row_next
 
-	;; cellbase = first linear cell index of this group (HL, inc per bit)
-	IF JSP_GEOM_DTT_ROWPAD > 0
-	ld hl,(rd_cellbase)		; M0: tracked linear base (DTT row-padded)
-	ELSE
-	ld a,(rd_g)			; COLS multiple of 8: bit position == cell index
-	ld l,a
-	ld h,0
-	add hl,hl
-	add hl,hl
-	add hl,hl			; HL = g*8 = first cell of the group
-	ENDIF
-
-	ld b,8				; B = bit counter
-
-;; ---- per-bit loop: 8 cells in the group (state in MAIN: B,C,D,HL) ----
-rd_bit_loop:
-	rrc d				; CY = ftt bit
-	sbc a,a				; A = 0xFF if foreground else 0x00
-	rrc c				; CY = dtt bit (dirty?)
-	jp c,rd_dirty
-
-rd_advance:
-	inc hl				; cell++
-	djnz rd_bit_loop
-	;; fall through
-
-rd_group_next:
-	IF JSP_GEOM_DTT_ROWPAD > 0
-	;; M0: advance the linear cell base — +8 within a row, +(COLS-(ROWBYTES-1)*8)
-	;; at the row wrap (every ROWBYTES groups).  rd_grpinrow counts 0..ROWBYTES-1.
-	ld a,(rd_grpinrow)
+	section smc_user
+rd_row_next:
+rd_smc_row:
+	ld a,0				; patched: the row just walked
 	inc a
-	cp JSP_GEOM_DTT_ROWBYTES
-	jr nz,rgn_samerow
-	xor a				; row wrap
-	ld (rd_grpinrow),a
-	ld hl,(rd_cellbase)
-	ld de,JSP_GEOM_COLS-(JSP_GEOM_DTT_ROWBYTES-1)*8
-	add hl,de
-	ld (rd_cellbase),hl
-	jr rgn_adv_done
-rgn_samerow:
-	ld (rd_grpinrow),a
-	ld hl,(rd_cellbase)
-	ld de,8
-	add hl,de
-	ld (rd_cellbase),hl
-rgn_adv_done:
-	ENDIF
-	ld a,(rd_g)
-	inc a
-	ld (rd_g),a
-	cp JSP_GEOM_DTT_BYTES		; 250 / 125 / 75 (M2-A / M1 / M0)
-	jp c,rd_group
+	cp 25
+	jp c,rd_row
 
 	;; clear the DTT (JSP_GEOM_DTT_BYTES) for the next frame
 	ld hl,_jsp_dtt
@@ -137,78 +133,91 @@ rgn_adv_done:
 	ld (hl),0
 	ld bc,JSP_GEOM_DTT_BYTES-1
 	ldir
-	pop ix
+	ld ix,(rd_saved_ix)
 	ret
 
-;; ---- dirty cell (HL = cell, A = 0xFF if foreground) ----
-rd_dirty:
-	or a				; foreground?
-	jp nz,rd_bg_cell		; yes -> background path (sprites pass behind)
-
+;; ---- one dirty DTT byte ----
+;; In: A = the dirty bits (not 0), HL -> the DTT byte.  Preserves HL.
+;;
+;; The bit loop keeps its state in registers:
+;;   B = column of the cell being looked at: (L - the row's first DTT byte) * 8
+;;       for the byte's first cell
+;;   C = dirty bits not yet looked at (SRL per cell, bit 0 = cell B)
+;;   D = foreground bits, shifted with C (0xFF in a frame without sprites)
+;; It leaves as soon as C is 0: the cells above the last dirty one cost
+;; nothing.  It must never be entered with C == 0 (it would not end).
+;;
+;; Self-modifying code (section smc_user), each patch is one store:
+;;   rd_smc_rowl, rd_smc_cell: the row constants (patched by rd_row)
+;;   rd_smc_l: the DTT byte's low address byte, to restore HL
+;;   rd_smc_bc, rd_smc_d: B, C and D across the covered-cell call
+	section smc_user
+rd_byte:
+	ld c,a				; C = dirty bits
+	ld a,l
+	ld (rd_smc_l+1),a		; HL is restored from it at the end
+rd_smc_rowl:
+	sub 0				; patched: the row's first DTT byte
+	add a,a
+	add a,a
+	add a,a
+	ld b,a				; B = column of the byte's first cell
+	ld d,0xFF			; every cell is background ...
 	ld a,(_jsp_frame_count)
 	or a
-	jp z,rd_bg_cell			; no active sprite -> background path
+	jr z,rd_bits			; ... in a frame without sprites
+	ld h,_jsp_ftt/256		; the FTT byte of the same 8 cells (same low byte)
+	ld d,(hl)			; D = foreground bits
+	jr rd_bits
 
-	;; covered by a sprite (Phase 3). Spill loop state, composite, reload.
-	ld (rd_cell),hl
-	ld (cc_cell),hl
-	ld a,c				; spill B,C,D FIRST (the lazy block below uses DE)
-	ld (rd_dtt),a
-	ld a,d
-	ld (rd_ftt),a
+rd_bits_next:
+	inc b
+	srl d
+rd_bits:
+	srl c				; CY = dirty?
+	jp nc,rd_bits_next
+
+	bit 0,d				; foreground (or no sprite)?
+	jr nz,rd_bg_cell
+
+;; ---- covered cell: B = column ----
 	ld a,b
-	ld (rd_bitc),a
-
-	;; ---- lazy (row,col) -> cc_row/cc_col (HL = cell, walked monotonically) ----
-	;; Catch up rowstart/rownext to this cell, then col = cell - rowstart.  This
-	;; replaces the divide-by-COLS the covered compositor used to do per cell.
-rd_rowcatch:
-	ld de,(rd_rownext)
-	ld a,l
-	sub e
-	ld a,h
-	sbc a,d
-	jr c,rd_rowfound		; cell < rownext -> row is current
-	ld a,(rd_row)
-	inc a
-	ld (rd_row),a
-	ld de,JSP_GEOM_COLS
-	ld hl,(rd_rowstart)
-	add hl,de
-	ld (rd_rowstart),hl
-	ld hl,(rd_rownext)
-	add hl,de
-	ld (rd_rownext),hl
-	ld hl,(rd_cell)			; reload cell (clobbered above)
-	jr rd_rowcatch
-rd_rowfound:
-	ld a,(rd_row)
-	ld (cc_row),a
-	ld hl,(rd_cell)
-	ld de,(rd_rowstart)
-	or a
-	sbc hl,de			; HL = cell - rowstart = col
-	ld a,l
 	ld (cc_col),a
-	ld hl,(rd_cell)			; HL = cell for the call
+	ld (rd_smc_bc+1),bc		; B, C and D across the call (no stack)
+	ld e,a
+	ld a,d
+	ld (rd_smc_d+1),a
+	ld d,0
+rd_smc_cell:
+	ld hl,0				; patched: the row's first cell index
+	add hl,de			; HL = cell = row * COLS + col
+	ld (cc_cell),hl
+	call _jsp_redraw_covered_cell	; HL = cell (__z88dk_fastcall)
+rd_smc_bc:
+	ld bc,0				; patched: B = column, C = dirty bits left
+rd_smc_d:
+	ld d,0				; patched: D = foreground bits
 
-	call _jsp_redraw_covered_cell	; HL still = cell (__z88dk_fastcall)
-	ld a,(rd_bitc)
-	ld b,a
-	ld a,(rd_dtt)
-	ld c,a
-	ld a,(rd_ftt)
-	ld d,a
-	ld hl,(rd_cell)
-	jp rd_advance
+rd_cell_done:
+	inc b				; next cell
+	srl d
+	ld a,c
+	or a
+	jp nz,rd_bits			; dirty cells left
+rd_smc_l:
+	ld l,0				; patched: HL -> the DTT byte
+	ld h,_jsp_dtt/256
+	ret
 
-;; ---- background cell: blit BTT tile at 0xC000 + cell (no attribute) ----
-rd_bg_cell:				; HL = cell ; preserve B,C,D across the blit
-	ld (rd_cell),hl
-	push bc				; save B (bit ctr) + C (dtt)
-	push de				; save D (ftt) + E
-
-	ld hl,(rd_cell)
+;; ---- background cell: blit BTT tile at 0xC000 + (cell << CELLSHIFT) ----
+rd_bg_cell:				; B = column ; preserve B, C, D
+	push bc
+	push de
+	ld e,b
+	ld d,0
+	ld hl,(rd_smc_cell+1)
+	add hl,de			; HL = cell
+	push hl
 	add hl,hl			; cell * 2
 	ld de,_jsp_btt
 	add hl,de
@@ -231,7 +240,7 @@ rd_bg_cell:				; HL = cell ; preserve B,C,D across the blit
 	ld de,cc_scratch+8
 	call mono_tile_expand
 	ELSE
-	ld a,(rd_cell)			; parity = col & 1 (cell = row*80+col, row*80 even)
+	ld a,b				; parity = col & 1 (B = column)
 	and 1
 	ld de,cc_scratch
 	call mono_tile_expand		; cc_scratch <- 8 Mode-1 bytes
@@ -239,7 +248,7 @@ rd_bg_cell:				; HL = cell ; preserve B,C,D across the blit
 	ld de,cc_scratch
 	ENDIF
 
-	ld hl,(rd_cell)
+	pop hl				; HL = cell
   IFDEF JSP_CELL_MODEL_PIXEL
 	REPT JSP_GEOM_CELLSHIFT
 	add hl,hl			; cell index << log2(COLBYTES) = screen byte offset
@@ -249,23 +258,11 @@ rd_bg_cell:				; HL = cell ; preserve B,C,D across the blit
 	add hl,bc			; HL = cell line-0 screen address
 	call jsp_draw_screen_tile_saddr	; blit DE -> screen (trashes A,B,D,HL)
 
-	pop de				; restore D (ftt) + E
-	pop bc				; restore B (bit ctr) + C (dtt)
-	ld hl,(rd_cell)
-	jp rd_advance
+	pop de
+	pop bc
+	jp rd_cell_done
 
-	section data_compiler
-rd_g:		db 0
-rd_cell:	dw 0
-rd_dtt:		db 0
-rd_ftt:		db 0
-rd_bitc:	db 0
-rd_row:		db 0		; lazy row tracking for covered-cell (row,col) passing
-rd_rowstart:	dw 0		; first cell index of the current row (row*COLS)
-rd_rownext:	dw 0		; first cell index of the next row ((row+1)*COLS)
-	IF JSP_GEOM_DTT_ROWPAD > 0
-rd_cellbase:	dw 0		; M0: linear cell index of the current group's first cell
-rd_grpinrow:	db 0		; M0: group position within the row (0..ROWBYTES-1)
-	ENDIF
+	section bss_compiler
+rd_saved_ix:	ds 2			; the caller's IX
 
 	ENDIF			; JSP_TARGET_CPC

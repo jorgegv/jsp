@@ -72,6 +72,15 @@ typedef char jsp_layout_ftt_is_in_the_page_of_the_dtt[
 // byte of its address (as the jsp_draw_* kernels take it)
 typedef char jsp_layout_rottbl_is_256_aligned[ ( ROTTBL_ADDR & 0xFF ) == 0 ? 1 : -1 ];
 #endif
+#ifdef JSP_TARGET_CPC
+// lib/cpc/jsp_redraw.asm walks the DTT with INC L (the table must lie in one
+// page) and reaches the FTT byte of 8 cells by loading the FTT's page into H
+// (the two tables must have the same low byte)
+typedef char jsp_layout_cpc_dtt_is_in_one_page[
+    ( ( DTT_ADDR & 0xFF ) + JSP_DTT_BYTES <= 0x100 ) ? 1 : -1 ];
+typedef char jsp_layout_cpc_ftt_has_the_low_byte_of_the_dtt[
+    ( ( FTT_ADDR & 0xFF ) == ( DTT_ADDR & 0xFF ) ) ? 1 : -1 ];
+#endif
 
 // rotation tables (one (in-byte,carry) page-pair per shift phase)
 __at( ROTTBL_ADDR ) uint8_t jsp_rottbl[ JSP_SHIFT_PHASES * 2 * 256 ];
