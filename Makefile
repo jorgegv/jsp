@@ -46,7 +46,7 @@ JNEXT		?= jnext
 JNEXT_SD	?=
 JNEXT_SDARG	= $(if $(JNEXT_SD),--sdcard $(JNEXT_SD))
 JNEXT_MACHINE	= 48k
-JNEXT_HEATMAP	= $(HOME)/src/spectrum/jnext/tools/get-function-heatmap.pl
+JNEXT_HEATMAP	= tools/get-function-heatmap.pl
 
 # CPU T-state profiler tunables (override on the command line)
 PROFILE_DAT	= /tmp/$(BIN)_profile.dat
