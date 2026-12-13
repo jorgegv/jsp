@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <stddef.h>
 
 #include "jsp.h"
 
@@ -21,6 +22,23 @@
 
 // the assembly steps through the entries with this size (ZXF_SIZE)
 typedef char jsp_zx_frame_is_16_bytes[ sizeof( struct jsp_zx_frame ) == 16 ? 1 : -1 ];
+// and it reads and writes the fields at fixed offsets (lib/zx/jsp_frame.asm,
+// jsp_redraw.asm, jsp_draw_direct.asm, jsp_covered.asm): a reordered struct
+// of the same size must not build
+typedef char jsp_zx_frame_field_offsets[
+    ( offsetof( struct jsp_zx_frame, rmin )      ==  0 &&
+      offsetof( struct jsp_zx_frame, nrows )     ==  1 &&
+      offsetof( struct jsp_zx_frame, cmin )      ==  2 &&
+      offsetof( struct jsp_zx_frame, ncols )     ==  3 &&
+      offsetof( struct jsp_zx_frame, gv )        ==  4 &&
+      offsetof( struct jsp_zx_frame, cm )        ==  6 &&
+      offsetof( struct jsp_zx_frame, pre )       ==  7 &&
+      offsetof( struct jsp_zx_frame, kind )      ==  8 &&
+      offsetof( struct jsp_zx_frame, rowgraph )  ==  9 &&
+      offsetof( struct jsp_zx_frame, dj )        == 11 &&
+      offsetof( struct jsp_zx_frame, cols )      == 12 &&
+      offsetof( struct jsp_zx_frame, page )      == 13 &&
+      offsetof( struct jsp_zx_frame, rowstride ) == 14 ) ? 1 : -1 ];
 
 uint8_t             jsp_frame_count;
 struct jsp_zx_frame jsp_zx_frames[ JSP_SPRITE_REGISTRY_SIZE ];
