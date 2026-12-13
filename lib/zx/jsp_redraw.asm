@@ -140,12 +140,27 @@ _jsp_redraw:
 	ld (rd_byte_mode+1),hl
 	ld (rd_bg_tail+1),hl
 
+	;; A dirty row of a frame with entries sets the row up for both cell
+	;; codes and builds its list (rd_walk_dirty); in a frame without entries
+	;; only the background cell is set up (rd_walk_bg).  Patched into the
+	;; walk's jump once per redraw.
+	ld hl,rd_walk_dirty
+	ld a,(_jsp_frame_count)
+	or a
+	jr nz,rd_walk_mode
+	ld hl,rd_walk_bg
+rd_walk_mode:
+	ld (rd_walk_jp+1),hl
+
 	ld hl,_jsp_dtt
+	jp rd_walk
 
 ;; ---- per-row loop: 24 rows of 4 DTT bytes ----
 ;; The DTT is 96 bytes that end at the last byte of their page (asserted in
 ;; lib/jsp_data.c): HL is stepped with INC L, and the INC L that leaves the
 ;; last row wraps L to 0, which ends the walk.
+;; (Section smc_user: the jump to a dirty row is patched by jsp_redraw.)
+	section smc_user
 rd_walk:
 	ld a,(hl)
 	inc l
@@ -154,7 +169,9 @@ rd_walk:
 	or (hl)
 	inc l
 	or (hl)
-	jr nz,rd_walk_dirty		; some cell of this row is dirty
+rd_walk_jp:
+	jp nz,rd_walk_dirty		; some cell of this row is dirty; patched:
+					; rd_walk_dirty or rd_walk_bg
 rd_walk_next:
 	inc l
 	jp nz,rd_walk
@@ -162,6 +179,44 @@ rd_walk_next:
 	;; the DTT is all 0 again: every dirty byte was cleared when it was read
 	ld ix,(rd_saved_ix)
 	ret
+
+	section code_compiler
+
+;; ---- dirty row of a frame without entries ----
+;; As rd_walk_dirty below, for the background cell only: its four address
+;; high bytes (the cell with one sprite is not used in such a frame), then
+;; the row's bytes, all through the background loop (rd_byte_mode and
+;; rd_bg_tail are set to it for the whole redraw).
+rd_walk_bg:
+	ld a,l
+	rlca
+	rlca
+	rlca
+	and 0x07			; L >> 5
+	add a,0x58 - ( RD_DTT_LO >> 5 )
+	ld (rd_smc_attr_hi+1),a		; ATTR_HI
+	add a,a
+	add a,a
+	add a,a
+	xor 0x80
+	ld (rd_smc_scr_hi+1),a		; SCR_HI
+	ld a,l
+	rrca
+	rrca
+	rrca
+	rrca
+	and 0x0F			; L >> 4
+	add a,_jsp_btt/256 - ( RD_DTT_LO >> 4 )
+	ld (rd_smc_btt_hi+1),a		; BTT_HI
+	ld a,l
+	sub RD_DTT_LO - 8		; 4 * row + 11
+	rlca
+	rlca
+	rlca
+	and 0x03			; (row + 2) >> 3
+	add a,_jsp_bat/256
+	ld (rd_smc_bat_hi+1),a		; BAT_HI
+	jp rd_row_bytes
 
 ;; ---- dirty row: its 4 DTT bytes of 8 cells ----
 ;; HL -> the row's last DTT byte: L = RD_DTT_LO + 4 * row + 3.
@@ -213,14 +268,13 @@ rd_walk_dirty:
 	ld (rd_smc_bat_hi+1),a		; BAT_HI
 	ld (dc_smc_bat_hi+1),a
 
-	;; ---- the row's sprite list (frame with entries only) ----
+	;; ---- the row's sprite list (a frame with entries: rd_walk_bg is the
+	;; dirty row of a frame without) ----
 	;; The registers of the main set keep HL (the DTT pointer), DE = where
 	;; the next record goes, C = the row's L0 base and B = 8 * row; IY is
 	;; 16 * row.  The frame entries are walked in the alternate set:
 	;; HL' = entry, B' = entries left, C' = row, DE' = ZXF_SIZE - 1.
 	ld a,(_jsp_frame_count)
-	or a
-	jp z,rd_row_bytes		; no entries: background mode, set once per redraw
 	exx
 	ld b,a				; B' = entries left
 	exx
