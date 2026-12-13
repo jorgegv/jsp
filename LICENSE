@@ -19,5 +19,9 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ---
 
-`tools/get-function-heatmap.pl` is a copy of a JNext tool and is licensed under
-the GNU General Public License v3.0 (GPL-3.0), not under the MIT License above.
+The following files are derived from SP1 (Sprite Pack v3.0, (c) 2002-2008 Alvin
+Albrecht, part of z88dk) and remain under the z88dk Clarified Artistic License
+(https://github.com/z88dk/z88dk/blob/master/LICENSE):
+
+- lib/zx/jsp_draw_{load1,load1lb,load1nr,load1rb,mask2,mask2lb,mask2nr,mask2rb}.asm
+- lib/cpc/jsp_draw_{load1,load1lb,load1nr,load1rb,mask2,mask2lb,mask2nr,mask2rb}.asm
