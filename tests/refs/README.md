@@ -103,7 +103,9 @@ hashes the display file (plus a guard zone just past the attributes) after every
 - `zx/test_stress.trail` — the hash of every step (`T <step> <hash>`), the final
   `STRESS steps=<n> hash=<hex>` line and `END`, as the program writes them to
   the emulator's magic port. `make zx-stress` compares a fresh run with it and
-  names the first step that differs.
+  names the first step that differs. `make zx-stress-layouts` compares it with
+  one run per link layout (the same objects linked at other origins): the trail
+  depends neither on where the program is nor on where the interrupts fall.
 - `zx/test_stress.png` — the last frame, which shows the final hash; checked by
   `make zx-tests` like every other ZX test.
 
