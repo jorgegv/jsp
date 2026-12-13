@@ -40,11 +40,13 @@ TAP		= $(BUILD_DIR)/$(BIN).tap
 # CAP32_SHOT_OUT; exported so every cpc screenshot recipe inherits it).
 export CAP32_SHOT_OUT = $(CURDIR)/$(BUILD_DIR)/shot.png
 
-# JNEXT emulator (override on the command line if installed elsewhere)
-JNEXT		= $(HOME)/src/spectrum/jnext/build/gui-release/jnext
-JNEXT_SD	= $(HOME)/src/spectrum/jnext/roms/nextzxos-1gb-fat32fix.img
+# JNEXT emulator: the installed jnext, which uses its own SD card. Set JNEXT_SD
+# to mount another card (parallel runs need one card each).
+JNEXT		?= jnext
+JNEXT_SD	?=
+JNEXT_SDARG	= $(if $(JNEXT_SD),--sdcard $(JNEXT_SD))
 JNEXT_MACHINE	= 48k
-JNEXT_HEATMAP	= $(HOME)/src/spectrum/jnext/tools/get-function-heatmap.pl
+JNEXT_HEATMAP	= tools/get-function-heatmap.pl
 
 # CPU T-state profiler tunables (override on the command line)
 PROFILE_DAT	= /tmp/$(BIN)_profile.dat
@@ -149,12 +151,12 @@ zx-run: $(TAP)
 
 # Launch build/main.tap in the JNEXT emulator (GUI)
 zx-run-jnext: $(TAP)
-	$(JNEXT) --sd-card $(JNEXT_SD) --machine $(JNEXT_MACHINE) --load $(TAP)
+	$(JNEXT) --machine $(JNEXT_MACHINE) $(JNEXT_SDARG) $(TAP)
 
 # Profile build/main.tap headless and print the hottest functions (T-state heatmap)
 zx-profile: $(TAP)
 	echo Profiling $(TAP) for $(PROFILE_EXIT)s...
-	$(JNEXT) --headless --machine $(JNEXT_MACHINE) --sd-card $(JNEXT_SD) \
+	$(JNEXT) --headless --machine $(JNEXT_MACHINE) $(JNEXT_SDARG) \
 		--load $(TAP) --profile --profile-output $(PROFILE_DAT) \
 		--delayed-automatic-exit $(PROFILE_EXIT) >/dev/null 2>&1
 	echo "Top $(PROFILE_TOP) functions by T-states:"
@@ -217,7 +219,7 @@ zx-tests: $(ZX_REGRESSION_TAPS)
 	@fail=0; for tf in $(foreach t,$(ZX_REGRESSION),$(t):$(or $(ZX_SHOT_FRAMES_$(t)),$(ZX_SHOT_FRAMES))); do \
 		t=$${tf%:*}; f=$${tf#*:}; \
 		rm -f $(BUILD_DIR)/$$t.png; \
-		$(JNEXT) --headless --machine $(JNEXT_MACHINE) --sd-card $(JNEXT_SD) \
+		$(JNEXT) --headless --machine $(JNEXT_MACHINE) $(JNEXT_SDARG) \
 			--load $(BUILD_DIR)/$$t.tap \
 			--delayed-screenshot $(BUILD_DIR)/$$t.png \
 			--delayed-screenshot-frames $$f \
@@ -256,7 +258,7 @@ zx-run-test: $(BUILD_DIR)/$(TEST).tap
 
 # Build + run the JSP redraw benchmark headless in JNEXT
 zx-bench: $(BUILD_DIR)/test_redraw_bench.tap
-	$(JNEXT) --headless --machine $(JNEXT_MACHINE) --sd-card $(JNEXT_SD) \
+	$(JNEXT) --headless --machine $(JNEXT_MACHINE) $(JNEXT_SDARG) \
 		--load $< --magic-port 0x00FF --magic-port-mode ascii \
 		--delayed-automatic-exit 300 2>&1 | grep -E '^(A0?=|B=|END)'
 
@@ -266,7 +268,7 @@ zx-bench-mask2: $(SPRITE_MASK2_ASM) | $(BUILD_STAMP)
 	$(ZCC) $(CFLAGS) $(LDFLAGS) -DBENCH_ALL_MASK2 \
 		$(ZXTEST_DIR)/test_redraw_bench.c $(LIB_SRCS) $(SPRITE_MASK2_ASM) \
 		-o $(BUILD_DIR)/test_redraw_bench_mask2.bin -create-app
-	$(JNEXT) --headless --machine $(JNEXT_MACHINE) --sd-card $(JNEXT_SD) \
+	$(JNEXT) --headless --machine $(JNEXT_MACHINE) $(JNEXT_SDARG) \
 		--load $(BUILD_DIR)/test_redraw_bench_mask2.tap \
 		--magic-port 0x00FF --magic-port-mode ascii \
 		--delayed-automatic-exit 300 2>&1 | grep -E '^(A0?=|B=|END)'
@@ -281,7 +283,7 @@ $(BUILD_DIR)/bench_sp1.tap: $(ZXTEST_DIR)/bench_sp1.c | $(BUILD_STAMP)
 
 # Build + run the SP1 redraw benchmark headless (JSP-vs-SP1 comparison)
 zx-bench-sp1: $(BUILD_DIR)/bench_sp1.tap
-	$(JNEXT) --headless --machine $(JNEXT_MACHINE) --sd-card $(JNEXT_SD) \
+	$(JNEXT) --headless --machine $(JNEXT_MACHINE) $(JNEXT_SDARG) \
 		--load $< --magic-port 0x00FF --magic-port-mode ascii \
 		--delayed-automatic-exit 600 2>&1 | grep -E '^(A0?=|B=|END)'
 
@@ -291,7 +293,7 @@ zx-bench-sp1-mask2: | $(BUILD_STAMP)
 	$(ZCC) -vn -SO3 --max-allocs-per-node200000 -startup=31 -clib=sdcc_iy -m \
 		-DBENCH_ALL_MASK2 $(ZXTEST_DIR)/bench_sp1.c \
 		-o $(BUILD_DIR)/bench_sp1_mask2.bin -create-app
-	$(JNEXT) --headless --machine $(JNEXT_MACHINE) --sd-card $(JNEXT_SD) \
+	$(JNEXT) --headless --machine $(JNEXT_MACHINE) $(JNEXT_SDARG) \
 		--load $(BUILD_DIR)/bench_sp1_mask2.tap \
 		--magic-port 0x00FF --magic-port-mode ascii \
 		--delayed-automatic-exit 600 2>&1 | grep -E '^(A0?=|B=|END)'

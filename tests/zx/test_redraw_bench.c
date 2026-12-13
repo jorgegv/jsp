@@ -22,7 +22,7 @@
 //
 // Run (or just `make bench`):
 //   make tests/test_redraw_bench.tap
-//   jnext --headless --machine 48k --sd-card <img> \
+//   jnext --headless --machine 48k \
 //         --load tests/test_redraw_bench.tap \
 //         --magic-port 0x00FF --magic-port-mode ascii \
 //         --delayed-automatic-exit 300

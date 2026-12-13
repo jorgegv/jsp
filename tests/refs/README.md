@@ -44,8 +44,7 @@ and the exit follows it 100 frames later). `make zx-tests` leaves each shot in
 ```sh
 t=<test>; f=300    # f = ZX_SHOT_FRAMES_<test> if the Makefile sets one (e.g. 1200)
 make build/$t.tap
-~/src/spectrum/jnext/build/gui-release/jnext --headless --machine 48k \
-  --sd-card ~/src/spectrum/jnext/roms/nextzxos-1gb-fat32fix.img \
+jnext --headless --machine 48k \
   --load build/$t.tap \
   --delayed-screenshot tests/refs/zx/$t.png --delayed-screenshot-frames $f \
   --delayed-automatic-exit-frames $((f + 100))
