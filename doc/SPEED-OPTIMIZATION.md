@@ -463,29 +463,41 @@ What "the most sprites" means here:
   demo is not built with the count just measured (`DEMO_N_*` in the
   Makefile).
 
+The same source also builds on SP1 (`-DDEMO_SP1`), with the same graphics
+(JSP takes SP1's sprite format), the same movement and the same measurement;
+`make zx-demos-max-sp1` runs the search on those builds.  The SP1 sprites are
+3x3-cell sprites of the matching types (MASK2LB/MASK2/MASK2RB and
+LOAD1LB/LOAD1/LOAD1RB).
+
 Sprites each demo holds:
 
-| Demo            | Baseline library | Optimized library |
-|-----------------|-----------------:|------------------:|
-| MASK2 at 50 fps |                1 |                   |
-| MASK2 at 25 fps |                2 |                   |
-| LOAD1 at 50 fps |                1 |                   |
-| LOAD1 at 25 fps |                3 |                   |
+| Demo            | SP1 | JSP, baseline library | JSP, optimized library |
+|-----------------|----:|----------------------:|-----------------------:|
+| MASK2 at 50 fps |   2 |                     1 |                        |
+| MASK2 at 25 fps |   5 |                     2 |                        |
+| LOAD1 at 50 fps |   3 |                     1 |                        |
+| LOAD1 at 25 fps |   6 |                     3 |                        |
 
-Longest update in T-states by number of sprites, baseline library (commit
-`e38a313`; an update has 69,888 T-states at 50 fps and 139,776 at 25 fps):
+Longest update in T-states by number of sprites (an update has 69,888
+T-states at 50 fps and 139,776 at 25 fps).  JSP is the baseline library,
+commit `e38a313`:
 
-| Sprites | MASK2   | LOAD1   |
-|--------:|--------:|--------:|
-| 1       |  55,962 |  51,243 |
-| 2       |  98,524 |  89,175 |
-| 3       | 144,783 | 130,679 |
-| 4       |         | 171,855 |
+| Sprites | JSP MASK2 | JSP LOAD1 | SP1 MASK2 | SP1 LOAD1 |
+|--------:|----------:|----------:|----------:|----------:|
+| 1       |    55,962 |    51,243 |    27,217 |    22,567 |
+| 2       |    98,524 |    89,175 |    54,096 |    44,840 |
+| 3       |   144,783 |   130,679 |    80,865 |    66,988 |
+| 4       |           |   171,855 |   107,754 |    89,120 |
+| 5       |           |           |   134,546 |   111,370 |
+| 6       |           |           |   161,446 |   133,600 |
+| 7       |           |           |           |   155,830 |
 
-About 13,000 T-states of the first sprite's update are the fixed cost of a
-redraw (the walk over a clean dirty-cell table); each further sprite adds
-about 44,000 (MASK2) or 40,000 (LOAD1), of which about 4,400 are the move
-itself (the demo's loop and `jsp_move_sprite`).
+In the baseline JSP about 13,000 T-states of the first sprite's update are
+the fixed cost of a redraw (the walk over a clean dirty-cell table); each
+further sprite adds about 44,000 (MASK2) or 40,000 (LOAD1), of which about
+4,400 are the move itself (the demo's loop and `jsp_move_sprite`).  SP1 has
+almost no fixed cost and adds about 26,900 (MASK2) or 22,200 (LOAD1) per
+sprite.
 
 ## RESULTS LOG
 
