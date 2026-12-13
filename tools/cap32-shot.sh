@@ -13,7 +13,10 @@
 #   CAP32DIR     env override for the caprice32 install (default ~/src/cpc/caprice32)
 set -euo pipefail
 
-DISP=:99
+# Xvfb display and log file: CAP32_DISPLAY / CAP32_LOG override them (parallel
+# runs need a display each); the log name follows the display (:99 keeps the
+# historical name).
+DISP="${CAP32_DISPLAY:-:99}"
 RES="${CAP32_SHOT_RES:-1024x768x24}"
 
 # Default DISK to the single *.dsk in the current dir when not given explicitly.
@@ -29,7 +32,8 @@ RUNNAME="${2:-$(basename "$DISK" .dsk | tr 'a-z' 'A-Z' | cut -c1-8)}"
 # Output PNG path: defaults to ./shot.png; the Makefile exports CAP32_SHOT_OUT to
 # route it into the build/ directory (cleaner-build layout).
 ROOT_SHOT="${CAP32_SHOT_OUT:-$PWD/shot.png}"
-LOG=/tmp/cap32-run.log
+if [ "$DISP" = ":99" ]; then LOG_DEFAULT=/tmp/cap32-run.log; else LOG_DEFAULT="/tmp/cap32-run-${DISP#:}.log"; fi
+LOG="${CAP32_LOG:-$LOG_DEFAULT}"
 # cap32's F3 dump lands here (its own clean framebuffer = the FULL CPC raster
 # incl. the border in all directions, 768x540 — no Xvfb window/letterbox/scaling
 # ambiguity).  This is the artifact we prefer for shot.png; the root grab is a
