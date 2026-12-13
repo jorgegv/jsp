@@ -21,12 +21,12 @@ be filed once the ZX work is done and tested (stage 8).
 | Stage | What                                                                      | State       |
 |-------|---------------------------------------------------------------------------|-------------|
 | 0     | Measurement tooling, baseline, analysis, plan                             | done        |
-| 0b    | Equivalence stress test (correctness anchor)                              | in progress |
+| 0b    | Equivalence stress test (correctness anchor)                              | merged; review fixes in progress |
 | 0c    | Design review: two independent critiques, one with a working prototype    | done        |
-| 1     | Dirty-table walk + background-cell blit (T1-T5)                           | in progress |
-| 2     | Covered-cell path: row lists, folded clip, new frame entry (T6-T9, T14)   | queued      |
-| 3     | Direct-to-screen kernels for single-sprite cells (T10)                    | queued      |
-| 4     | Deferred operations: move/draw/park, dirty marking (T12, T13, T13b)       | in progress |
+| 1     | Dirty-table walk + background-cell blit (T1-T5)                           | done on its branch |
+| 2     | Covered-cell path: row lists, folded clip, new frame entry (T6-T9, T14)   | done on its branch |
+| 3     | Direct-to-screen kernels for single-sprite cells (T10)                    | in progress |
+| 4     | Deferred operations: move/draw/park, dirty marking (T12, T13, T13b)       | done, merged |
 | 5     | Multi-sprite cells and memory recovery (T11, T15)                         | planned     |
 | 6     | Sprite-major pass (T16) and small tunings (T17), decided on measurements  | planned     |
 | 7     | Showcase demos: maximum sprites at 25 and 50 fps, MASK2 and LOAD1         | demos done, baseline counts measured; final counts pending |
@@ -514,3 +514,45 @@ whether it was kept.
 |------|-------|-----------:|-----------:|---------------:|---------------:|-----------:|
 | 2026-12-13 | baseline, as first measured (benchmark stack in contended memory) | 203,937 | 215,970 | 54% | 1375 | 9,167 B |
 | 2026-12-13 | baseline, benchmark stack at `0xE600` (`e1b368e`) | 201,019 | 213,018 | 54% | 1364 | 9,170 B |
+| 2026-12-13 | stage 4 merged: deferred operations, T12 + T13 + T13b (`d1370cf`) | 189,775 | 201,771 | 58% | 1364 | 9,060 B |
+
+### Stage 4: deferred operations (T12, T13, T13b)
+
+All in `lib/zx/jsp_sprite_defer.asm`.  Measured per commit by the
+implementer and again, independently, by the reviewer (same figures); the
+merged branch gives the same totals.  T-states are per benchmark iteration,
+mixed workload.
+
+| Technique | What changed | Iteration, T | Gain, T | Bytes | Kept |
+|-----------|--------------|-------------:|--------:|------:|------|
+| (baseline) |  | 201,019 |  | 9,170 |  |
+| T12 | A rectangle is marked dirty by row masks: first-byte mask, last-byte mask and `0xFF` between, built once from a 9-entry table and ORed into each row, instead of rotating and ORing one bit per cell | 193,454 | 7,565 | 9,199 | yes |
+| T13 (1/2) | Move/draw test the "registered" flag inline and call the C registry function only when it is clear | 193,098 | 356 | 9,205 | yes |
+| T13 (2/2) | The deferred operations work in registers: no memory temporaries, no IX or IY | 190,649 | 2,449 | 9,034 | yes |
+| T13b | A move that keeps the sprite's cell footprint marks it once instead of twice (old and new are the same cells) | 189,775 | 874 | 9,060 | yes |
+
+A sprite move went from about 3,530 to 1,272 T-states; the module from
+17,260 to 6,361 T-states per iteration, and from 458 + 16 bytes to 364
+bytes with no variables.
+
+Tried and left out as not worth their bytes: a second mark entry without
+the NULL test (125 T per iteration for 21 bytes), a combined flags test on
+the hot path (105 to 185 T for 12 to 21 bytes), out-of-line clamps (82 T
+for 4 bytes).
+
+Review: no defect in the library over about 28 million old-against-new
+calls (random sequences, exhaustive sweeps per axis, interrupts at
+arbitrary instructions, both table layouts) and 58 planted bugs, all
+reported.  Notes that apply to users of the library:
+
+- Draw/move of a sprite that is not yet registered (its first draw or
+  move, or any draw/move while the registry is full) uses 6 bytes of stack
+  below the caller's; every other path uses none.
+- The module has no variables, but it is not safe to call from an
+  interrupt routine: marking is read-modify-write on the dirty table, as
+  before.
+- The dirty table must lie inside one 256-byte page (true of both shipped
+  layouts).
+
+Showcase demos after this stage: MASK2 at 25 fps holds 3 sprites (was 2);
+the other three are unchanged (1, 1, 3).

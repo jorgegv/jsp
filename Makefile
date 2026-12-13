@@ -428,7 +428,7 @@ DEMO		?= mask2_50
 ## Sprites in each demo: the most that never miss a frame, as measured by
 ## `make zx-demos-max` (which fails when one of these no longer matches).
 DEMO_N_mask2_50	= 1
-DEMO_N_mask2_25	= 2
+DEMO_N_mask2_25	= 3
 DEMO_N_load1_50	= 1
 DEMO_N_load1_25	= 3
 ## sprite type and frame rate from the target's stem, e.g. load1_25
