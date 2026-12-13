@@ -95,6 +95,7 @@ make zx-tests                     # build + run every ZX test, diff vs tests/ref
 make build/test_NAME.tap          # build a single ZX test
 make zx-run-test TEST=test_NAME   # build + launch a single ZX test in FUSE
 make zx-stress                    # stress scenario: per-step display hashes vs the baseline trail
+make zx-stress-layouts            # the same, once per link layout (library tables across page boundaries)
 ```
 
 Available ZX tests: `test_dtt`, `test_btt_contents`, `test_btt_redraw`,
@@ -107,6 +108,9 @@ Available ZX tests: `test_dtt`, `test_btt_contents`, `test_btt_redraw`,
 `jsp_redraw()`. `make zx-tests` checks its last frame like any other test;
 `make zx-stress` compares the hash of every step with the committed
 `tests/refs/zx/test_stress.trail` and reports the first step that differs.
+`make zx-stress-layouts` repeats that run with the same objects linked at other
+origins, so that every table of the library lies across a page boundary and the
+frame interrupts fall elsewhere (about 50 runs).
 
 A headless T-state profiler and a JSP-vs-SP1 redraw benchmark are available
 (ZX only): `make zx-profile`, `make zx-bench`, `make zx-bench-sp1`.

@@ -11,17 +11,27 @@
 // What the draw / move / alloc / in_rect calls return is folded in as well, and
 // so are the 256 bytes after the display file (0x5B00-0x5BFF, the 48K printer
 // buffer, filled with a guard value first): a write past the attributes shows.
-// So does a call that does not give IX back to its caller, or that enables the
-// interrupts: both are checked at every step, and the result folded in.
+// So does a call that does not give IX back to its caller, or that leaves the
+// interrupts enabled or disabled when it did not find them so: both are checked
+// at every step, and the result folded in.
+//
+// Four steps out of five run with the interrupts enabled, and an interrupt
+// routine that writes below the stack pointer of whatever it interrupts and
+// leaves garbage in AF' ("Interrupts" below).  In the last phases the display
+// file is filled with a pattern before the operations of every step ("Sentinel
+// steps" below): jsp_redraw() paints the dirty cells only, so the hash of those
+// steps pins which cells each operation marks dirty, none missing and none for
+// nothing.
 //
 // Only the public API is used (the part of include/jsp.h above "Internal JSP
 // Library functions and library data", plus JSP_TYPE_MASK2 / JSP_TYPE_LOAD1 and
-// DEFINE_SPRITE), and nothing depends on timing, interrupts (disabled for the
-// whole run, doc/ENGINE.md "IY and the ZX ROM interrupt routine") or
-// uninitialized memory: a run is the same on every machine and every time.
+// DEFINE_SPRITE), and nothing depends on timing (the interrupt routine changes
+// nothing that is hashed, wherever the interrupts fall) or on uninitialized
+// memory: a run is the same on every machine and every time.
 //
 // Output on the JNEXT magic port (0x00FF, ASCII):
 //   T <step> <hash>                one line per step (-DSTRESS_TRAIL builds only)
+//   INTS <n>                       interrupts taken (for the record: not in the trail)
 //   STRESS steps=<n> hash=<hash>   after the last step
 //   END
 // The STRESS line is also printed on screen (row 23) through the JSP print
@@ -30,6 +40,11 @@
 //   make zx-stress                 build the -DSTRESS_TRAIL variant, run it and
 //                                  compare the trail with tests/refs/zx/test_stress.trail
 //   make zx-stress STRESS_UPDATE=1 rewrite that baseline (a deliberate change only)
+//   make zx-stress-layouts         the same run once per link layout: the same
+//                                  objects at other origins, so that the tables
+//                                  of the library lie across page boundaries
+//                                  (tools/zx-stress-layouts.pl) and the
+//                                  interrupts fall elsewhere (link_delay())
 //
 // -DSTRESS_STOP_AT=<n> stops right after step n with the screen left as
 // rendered, to look at the first step that differs.  Linked with the library
@@ -43,9 +58,15 @@
 //       --delayed-screenshot build/stop.scr --delayed-screenshot-frames 30000 \
 //       --delayed-automatic-exit-frames 30100
 //
+// -DSTRESS_NO_INTS keeps the interrupts disabled for the whole run (built the
+// same way, with -DSTRESS_TRAIL for the trail).  The trail is the same: a
+// library that passes only so fails because of an interrupt.
+//
 // The scenario (phases[] below): a big-sprite sweep, a one-row sequence, a clip
 // sweep, two alignment sweeps and a colour sweep (big(), row(), clip_sweep(),
-// sweep(), paint()), all laid out by hand, and PRNG-driven phases (do_op()).
+// sweep(), paint()), all laid out by hand, and PRNG-driven phases (do_op());
+// then the sentinel steps: two more sequences laid out by hand (footprints(),
+// reject()), the big-sprite sweep once more and three PRNG-driven phases.
 // 20 sprites, 8 static and 12 from the pool, MASK2 and LOAD1, 1x1 / 2x2 / 3x2 /
 // 2x3 / 4x4 cells, plus two pairs of big ones (16x3 and 2x12 cells); the two
 // 16x16 ball assets, and sprite and tile graphics made from PRNG data at
@@ -100,8 +121,8 @@ static uint8_t rnd_n( uint8_t n ) __z88dk_fastcall {
 // are bijections of the state for a given word, so once two runs differ they
 // stay different.
 //
-// SP walks the memory (pop = one word), which is safe because interrupts are
-// disabled.  About 70 T-states per word, 3.6 frames per call.
+// SP walks the memory (pop = one word): end_step() disables the interrupts
+// first.  About 70 T-states per word, 3.6 frames per call.
 /////////////////////////////////////////////////////////////////////////
 
 static uint16_t hash_h, hash_s;
@@ -147,7 +168,7 @@ static void fold( uint8_t v ) __z88dk_fastcall {
 
 // Two things a library call must give back as it found them, and that no
 // screen shows: IX, the frame pointer of the sdcc code that calls it, and the
-// interrupt state (disabled here).  Both are folded in at every step.
+// interrupt state (see "Interrupts" below).  Both are folded in at every step.
 static uint16_t ix_main;        // IX in main(), so in end_step() too
 
 static uint16_t get_ix( void ) __naked {
@@ -158,12 +179,124 @@ static uint16_t get_ix( void ) __naked {
     __endasm;
 }
 
+// 1 if the interrupts are enabled.  LD A,I copies IFF2 to P/V; a real NMOS Z80
+// gives 0 there when it accepts an interrupt during that very instruction, so
+// a 0 is asked for twice (two interrupts are a frame apart).
 static uint8_t ints_enabled( void ) __naked {
     __asm
-    ld a,i              ; P/V = IFF2
-    ld l,0
-    ret po
-    inc l
+    ld l,1
+    ld a,i
+    ret pe
+    ld a,i
+    ret pe
+    dec l
+    ret
+    __endasm;
+}
+
+/////////////////////////////////////////////////////////////////////////
+// Interrupts.  Four steps out of five run with the interrupts enabled, in IM 2
+// with an ISR of our own (the ROM one needs IY, which JSP does not preserve:
+// doc/ENGINE.md, "IY and the ZX ROM interrupt routine").  The ISR changes
+// nothing that a correct library can see, so the hashes are the same as with
+// the interrupts disabled; what it does is write 14 bytes below the stack
+// pointer of the code it interrupts (the return address, two registers and
+// garbage), and leave garbage in AF', which the library never uses and an ISR
+// may therefore take without saving it (doc/SPEED-OPTIMIZATION.md,
+// CORRECTNESS).  Code that keeps data below SP, or that borrows SP as a data
+// pointer without disabling the interrupts, has that data overwritten when an
+// interrupt falls there, and code that keeps something in AF' loses it; the
+// damage shows in the frames that follow.
+// Where the interrupts fall depends on the speed of the library, so this part
+// of the anchor is a sample (thousands of interrupts per run), not a sweep.
+// Every layout of `make zx-stress-layouts` is another sample: link_delay()
+// makes every step begin later by a time that depends on where the program is
+// linked.
+//
+// The other steps run with the interrupts disabled.  A library call must
+// leave the interrupt state as it found it, whichever it was: chk_ints() looks
+// after the operations of a step and again after its jsp_redraw().
+//
+// Vector table: 257 bytes of 0xE7 at 0xE600 (I = 0xE6) and a JP to the ISR at
+// 0xE7E7, in the free RAM between the program and the JSP tables (0xE840).
+/////////////////////////////////////////////////////////////////////////
+
+#define IM2_TABLE   0xE600
+#define IM2_VECTOR  0xE7
+#define IM2_JP      0xE7E7
+
+// one step in five with the interrupts disabled: a count that shares no factor
+// with the 64-step pattern of the menu phases
+#ifdef STRESS_NO_INTS
+#define INTS_ON( n )    0
+#else
+#define INTS_ON( n )    ( (n) % 5 != 0 )
+#endif
+
+static uint16_t isr_count;      // interrupts taken: it depends on timing, so it is not hashed
+static uint8_t  ints_on;        // the interrupt state the current step runs in
+static uint8_t  int_bad;        // a library call of the step left another one
+
+static void stress_isr( void ) __naked {
+    __asm
+    push af
+    push hl
+    ld hl,(_isr_count)
+    inc hl
+    ld (_isr_count),hl
+    ld hl,0xD27B        ; garbage
+    push hl
+    push hl
+    push hl
+    push hl
+    pop af
+    ex af,af            ; the alternate AF = garbage
+    pop hl
+    pop hl
+    pop hl
+    pop hl
+    pop af
+    ei
+    ret
+    __endasm;
+}
+
+// install stress_isr in IM 2; call with the interrupts disabled
+static void im2_init( void ) {
+    uint8_t *p;
+    for ( p = (uint8_t *)IM2_TABLE; p != (uint8_t *)( IM2_TABLE + 257 ); p++ )
+        *p = IM2_VECTOR;
+    *(uint8_t *)IM2_JP = 0xC3;                              // JP stress_isr
+    *(uint16_t *)( IM2_JP + 1 ) = (uint16_t)stress_isr;
+    __asm
+    ld a,0xE6           ; I = IM2_TABLE >> 8
+    ld i,a
+    im 2
+    __endasm;
+}
+
+static void chk_ints( void ) {
+    if ( ints_enabled() != ints_on )
+        int_bad = 1;
+}
+
+// A delay of 271 T-states per unit of the low byte of an address of the
+// program, a frame at most.  Every step begins with one, so that the frame
+// interrupts fall elsewhere in every link layout.  One delay at the start of
+// the run is not enough (measured: 91 T-states there, and from the 21st
+// interrupt on they all fall where they did): the stack and the display file
+// are in contended memory, where the ULA holds every access until its own 8
+// T-state slot, and two runs that are a little apart end up in step.
+static void link_delay( void ) __naked {
+    __asm
+    ld b,_stress_isr & 0xFF
+    inc b
+link_delay_loop:
+    ld a,16
+link_delay_unit:
+    dec a
+    jr nz,link_delay_unit
+    djnz link_delay_loop
     ret
     __endasm;
 }
@@ -477,6 +610,11 @@ static const struct jsp_rect clip_init[ 8 ] = {
     { 12, 16, 12,  8 },     // rows 12..19, cols 16..27
 };
 static const uint8_t clip_split[ 8 ] = { 0, 1, 2, 0, 0, 0, 0, 3 };
+// The order they are taken in.  The first take of the arena begins a page
+// (ARENA_START): the low byte of its address is 0, and code that tests one
+// byte of a pointer for NULL takes that rect for no clip at all.  So it goes
+// to a rect that cuts sprites (the top-left quarter), not to the whole screen.
+static const uint8_t clip_order[ 8 ] = { 6, 1, 2, 3, 4, 5, 0, 7 };
 static struct jsp_rect *clip_rects[ 8 ];
 
 static struct jsp_rect *put_rect( const struct jsp_rect *r, uint8_t before ) {
@@ -489,11 +627,13 @@ static struct jsp_rect *put_rect( const struct jsp_rect *r, uint8_t before ) {
 }
 
 static void gen_clips( void ) {
+    uint8_t i;
     for ( gg_i = 0; gg_i < 8; gg_i++ ) {
-        gg_k = clip_split[ gg_i ];
+        i = clip_order[ gg_i ];
+        gg_k = clip_split[ i ];
         if ( gg_k )         // three takes in a row with the same split are 256 bytes apart
             put_rect( &clip_init[ 0 ], gg_k );
-        clip_rects[ gg_i ] = put_rect( &clip_init[ gg_i ], gg_k );
+        clip_rects[ i ] = put_rect( &clip_init[ i ], gg_k );
         if ( gg_k )
             put_rect( &clip_init[ 0 ], gg_k );
     }
@@ -1209,6 +1349,214 @@ static void paint( void ) {
 }
 
 /////////////////////////////////////////////////////////////////////////
+// Sentinel steps.  In the phases above a cell that is painted for nothing, or
+// that is not painted when the library paints it today, shows only where the
+// screen happens to hold something stale.  A phase with `sentinel` set fills
+// the whole display file, before the operations of each of its steps, with a
+// pattern that no cell of the scenario holds.  jsp_redraw() then paints the
+// dirty cells and leaves the pattern everywhere else, so the hash of the step
+// pins the set of cells its operations marked dirty, exactly.
+/////////////////////////////////////////////////////////////////////////
+
+#define SENT_PIXELS 0x99
+#define SENT_ATTR   0x5A
+
+static void sentinel_fill( void ) __naked {
+    __asm
+    ld hl,0x4000
+    ld de,0x4001
+    ld bc,0x17FF
+    ld (hl),SENT_PIXELS
+    ldir
+    ld hl,0x5800
+    ld de,0x5801
+    ld bc,0x02FF
+    ld (hl),SENT_ATTR
+    ldir
+    ret
+    __endasm;
+}
+
+// actor i is the one the next calls work on
+static void actor( uint8_t i ) __z88dk_fastcall {
+    ca  = i;
+    csp = a_sp[ i ];
+}
+
+// actor ca to (cx,cy) with a plain move
+static void move_to( void ) {
+    fold( jsp_move_sprite( csp, cx, cy ) );
+    a_x[ ca ]  = cx;
+    a_y[ ca ]  = cy;
+    a_on[ ca ] = 1;
+}
+
+// every pool actor is freed as it is: not parked, so no cell is marked
+static void drop_pool( void ) {
+    uint8_t i;
+    for ( i = NUM_STATIC; i < NUM_ACTORS; i++ )
+        if ( a_sp[ i ] ) {
+            jsp_sprite_free( a_sp[ i ] );
+            a_sp[ i ] = 0;
+            a_on[ i ] = 0;
+        }
+}
+
+/////////////////////////////////////////////////////////////////////////
+// Footprints (sentinel steps): the 8 static sprites jump back and forth
+// between their two places of the alignment sweeps, mid-screen and across
+// the right and bottom edges, with every x offset and y offsets 0, 3 and 6.
+// The two places of a sprite are apart, so each step shows the cells it left
+// and the cells it came to as two separate blocks.  Each sprite in turn is
+// moved (the cells it leaves, unclipped, and the ones it comes to, clipped),
+// moved again, drawn (the ones it comes to, only), moved, and parked where it
+// is (its cells, unclipped; the move that follows marks no cell behind it).
+// No clip rect in the first half; in the second half seven of them have one:
+// it cuts the sprite on the right, on the left, above or below, or contains
+// it, mid-screen, and leaves nothing of it at the edges (sprite 2: the other
+// way round).
+/////////////////////////////////////////////////////////////////////////
+
+#define FP_STEPS    64
+
+static struct jsp_rect fp_clip_top    = { 2, 18, 6, 4 };    // rows 2..5, cols 18..23
+static struct jsp_rect fp_clip_bottom = { 0,  0, 8, 2 };    // rows 0..1, cols 0..7
+
+static void footprints( void ) {
+    uint8_t spot = ph_step & 1, k = ph_step >> 1, yo;
+    yo = ( k & 8 ) ? ( ( k & 16 ) ? 6 : 3 ) : 0;
+    if ( ph_step == FP_STEPS / 2 ) {
+        jsp_sprite_set_clip( a_sp[ 0 ], &fp_clip_bottom );      // its first row only
+        jsp_sprite_set_clip( a_sp[ 1 ], clip_rects[ 6 ] );      // contains it
+        jsp_sprite_set_clip( a_sp[ 2 ], clip_rects[ 5 ] );      // the corner cell and beyond
+        jsp_sprite_set_clip( a_sp[ 4 ], clip_rects[ 6 ] );      // its first column only
+        jsp_sprite_set_clip( a_sp[ 5 ], &fp_clip_top );         // all but its first row
+        jsp_sprite_set_clip( a_sp[ 6 ], clip_rects[ 7 ] );      // all but its last column
+        jsp_sprite_set_clip( a_sp[ 7 ], clip_rects[ 1 ] );      // all but its first two columns
+    }
+    for ( ca = 0; ca < NUM_STATIC; ca++ ) {
+        csp = a_sp[ ca ];
+        switch ( (uint8_t)( ph_step + ca ) % 5 ) {
+            case 4:
+                jsp_sprite_park( csp );
+                a_on[ ca ] = 0;
+                break;
+            case 2:
+                a_x[ ca ]  = sweep_x[ spot ][ ca ] + ( k & 7 );
+                a_y[ ca ]  = sweep_y[ spot ][ ca ] + yo;
+                a_on[ ca ] = 1;
+                fold( jsp_draw_sprite( csp, a_x[ ca ], a_y[ ca ] ) );
+                break;
+            default:
+                cx = sweep_x[ spot ][ ca ] + ( k & 7 );
+                cy = sweep_y[ spot ][ ca ] + yo;
+                move_to();
+                break;
+        }
+    }
+}
+
+/////////////////////////////////////////////////////////////////////////
+// Rejected sprites (sentinel steps): the pool is full and the registry too,
+// with the 8 static sprites and the first 8 of the pool; the last 4 of the
+// pool were moved without getting in.  A rejected sprite is not drawn, but
+// its moves, draws and parks mark cells dirty like those of any other sprite,
+// and here that is all there is to see of them.  One gets in when a slot of
+// the registry is freed, and the sprite that takes the freed pool slot is
+// rejected in its turn.
+/////////////////////////////////////////////////////////////////////////
+
+#define REJECT_STEPS    10
+#define REJ0            16      // the first of the four rejected actors
+
+static struct jsp_rect rej_clip = { 18, 28, 3, 3 };     // rows 18..20, cols 28..30
+
+// a pool sprite for actor i; shape, type and frame follow from i
+static void alloc_actor( uint8_t i ) __z88dk_fastcall {
+    uint8_t s = i % NUM_SHAPES, g = (uint8_t)( s << 2 ) | ( i & 3 );
+    csp = jsp_sprite_alloc( shape_rows[ s ], shape_cols[ s ] );
+    fold( csp != 0 );
+    csp->pixels   = gfx[ g ];
+    csp->type_ptr = ( g & GFX_LOAD1 ) ? JSP_TYPE_LOAD1 : JSP_TYPE_MASK2;
+    a_sp[ i ]  = csp;
+    a_gfx[ i ] = g;
+    a_on[ i ]  = 0;
+    a_dx[ i ]  = a_dy[ i ] = 0;
+}
+
+static void reject( void ) {
+    switch ( ph_step ) {
+        case 0:     // no more than the setup: 20 sprites came to their places
+            break;
+        case 1:     // a rejected sprite moves far: the cells it leaves, the cells it comes to
+            actor( REJ0 );
+            cx = 20;
+            cy = 60;
+            move_to();
+            break;
+        case 2:     // another is drawn elsewhere: the cells it comes to, and no others
+            actor( REJ0 + 1 );
+            a_x[ ca ] = 200;
+            a_y[ ca ] = 20;
+            fold( jsp_draw_sprite( csp, 200, 20 ) );
+            break;
+        case 3:     // another is parked: its cells
+            actor( REJ0 + 2 );
+            jsp_sprite_park( csp );
+            a_on[ ca ] = 0;
+            break;
+        case 4:     // the last one (4x4) gets a clip rect inside its cells and moves a few
+                    // pixels: all the cells it leaves, and those it comes to inside the rect
+            actor( REJ0 + 3 );
+            jsp_sprite_set_clip( csp, &rej_clip );
+            cx = a_x[ ca ] + 3;
+            cy = a_y[ ca ] + 5;
+            move_to();
+            break;
+        case 5:     // and is parked: all its cells, whatever the rect
+            jsp_sprite_park( a_sp[ REJ0 + 3 ] );
+            a_on[ REJ0 + 3 ] = 0;
+            break;
+        case 6:     // the two parked ones come back, still rejected: the cells they come to
+            actor( REJ0 + 2 );
+            cx = 100;
+            cy = 170;                   // across the bottom edge
+            move_to();
+            actor( REJ0 + 3 );
+            cx = 216;
+            cy = 139;
+            move_to();
+            break;
+        case 7:     // a registered pool sprite is freed as it is (no cell marked); the first
+                    // rejected one moves two pixels and gets in
+            jsp_sprite_free( a_sp[ NUM_STATIC ] );
+            a_sp[ NUM_STATIC ] = 0;
+            a_on[ NUM_STATIC ] = 0;
+            actor( REJ0 );
+            cx = a_x[ ca ] + 2;
+            cy = a_y[ ca ] + 2;
+            move_to();
+            break;
+        case 8:     // the freed pool slot is taken again: the newcomer is rejected in its turn
+            alloc_actor( NUM_STATIC );
+            ca = NUM_STATIC;
+            cx = 130;
+            cy = 90;
+            move_to();
+            break;
+        default:    // a rejected sprite is freed as it is (no cell marked), another moves on
+            jsp_sprite_free( a_sp[ REJ0 + 1 ] );
+            a_sp[ REJ0 + 1 ] = 0;
+            a_on[ REJ0 + 1 ] = 0;
+            actor( REJ0 + 2 );
+            cx = a_x[ ca ] + 4;
+            cy = a_y[ ca ] - 4;
+            move_to();
+            break;
+    }
+}
+
+/////////////////////////////////////////////////////////////////////////
 // Operation menus and phases
 /////////////////////////////////////////////////////////////////////////
 
@@ -1278,7 +1626,7 @@ static const uint8_t menu_all[] = {
 // what a phase does before its first step
 enum { SETUP_NONE, SETUP_BIG, SETUP_ROW, SETUP_CLIP_SWEEP, SETUP_SWEEP, SETUP_SWEEP_EDGES,
        SETUP_PAINT, SETUP_WALL, SETUP_CLIPS, SETUP_UNCLIP, SETUP_CROWD, SETUP_REINIT,
-       SETUP_EMPTY_POOL };
+       SETUP_EMPTY_POOL, SETUP_FOOTPRINTS, SETUP_REJECT };
 
 struct phase {
     const uint8_t *menu;
@@ -1286,11 +1634,12 @@ struct phase {
     uint8_t        steps;
     uint8_t        setup;
     uint8_t        region;
+    uint8_t        sentinel;    // sentinel steps (sentinel_fill)
 };
 
 #define MENU( m )   m, sizeof( m )
 
-#define NUM_PHASES  18
+#define NUM_PHASES  24
 static const struct phase phases[ NUM_PHASES ] = {
     { 0, 0,   2 * BIG_STEPS + 1, SETUP_BIG,         REGION_FULL  }, // big-sprite sweep (no menu)
     { 0, 0,           ROW_STEPS, SETUP_ROW,         REGION_FULL  }, // one cell row (no menu)
@@ -1310,6 +1659,13 @@ static const struct phase phases[ NUM_PHASES ] = {
     { MENU( menu_clip ),     64, SETUP_NONE,        REGION_EDGES }, // clip rects at the screen edges
     { MENU( menu_pool ),     64, SETUP_EMPTY_POOL,  REGION_FULL  }, // the pool again, from empty
     { MENU( menu_all ),     128, SETUP_NONE,        REGION_FULL  },
+    // sentinel steps: the dirty cells of every step, and nothing else
+    { 0, 0,            FP_STEPS, SETUP_FOOTPRINTS,  REGION_FULL,  1 }, // footprints (no menu)
+    { MENU( menu_sprites ),  48, SETUP_UNCLIP,      REGION_FULL,  1 }, // few sprites, every kind of operation
+    { 0, 0,   2 * BIG_STEPS + 1, SETUP_BIG,         REGION_FULL,  1 }, // the big-sprite sweep again: its footprints
+    { 0, 0,        REJECT_STEPS, SETUP_REJECT,      REGION_FULL,  1 }, // rejected sprites (no menu)
+    { MENU( menu_all ),      64, SETUP_CROWD,       REGION_FULL,  1 }, // more sprites than the registry holds
+    { MENU( menu_clip ),     48, SETUP_CLIPS,       REGION_EDGES, 1 }, // every sprite clipped, at the screen edges
 };
 
 static const struct phase *ph;
@@ -1400,6 +1756,28 @@ static void setup_phase( void ) {
                     free_actor( i );
             new_pool( sizeof( struct jsp_sprite_s ) + 3 );      // its second sprite across the boundary
             break;
+        case SETUP_BIG:         // room in the pool for the two pairs (the first time it is empty)
+            drop_pool();
+            break;
+        case SETUP_FOOTPRINTS:  // the static sprites unclipped; the pool ones stay as they are
+            for ( i = 0; i < NUM_STATIC; i++ )
+                jsp_sprite_set_clip( a_sp[ i ], 0 );
+            break;
+        case SETUP_REJECT:      // an empty registry but for the static sprites, then a full pool:
+                                // actors 0..15 fill the registry, 16..19 are rejected; all
+                                // unclipped and standing still, each at a place of its own
+            drop_pool();
+            for ( ca = 0; ca < NUM_ACTORS; ca++ ) {
+                if ( ca >= NUM_STATIC )
+                    alloc_actor( ca );
+                csp = a_sp[ ca ];
+                jsp_sprite_set_clip( csp, 0 );
+                a_dx[ ca ] = a_dy[ ca ] = 0;
+                cx = (uint8_t)( 8 + ( ca % 5 ) * 48 + ca );
+                cy = (uint8_t)( 4 + ( ca / 5 ) * 44 );
+                move_to();
+            }
+            break;
     }
 }
 
@@ -1418,10 +1796,22 @@ static void finale( void ) {
     jsp_invalidate_rect( &full_screen );
 }
 
+// the interrupt state of the step that begins; call with the interrupts disabled
+static void next_ints( void ) {
+    link_delay();
+    int_bad = 0;
+    ints_on = INTS_ON( step + 1 );
+    if ( ints_on )
+        intrinsic_ei();
+}
+
 static void end_step( void ) {
+    chk_ints();                     // after the operations of the step ...
     jsp_redraw();
+    chk_ints();                     // ... and after its redraw
     fold( get_ix() != ix_main );    // a call of this step did not give IX back
-    fold( ints_enabled() );
+    fold( int_bad );                // or changed the interrupt state
+    intrinsic_di();                 // hash_screen() walks the screen with SP
     hash_screen();
     step++;
 #ifdef STRESS_TRAIL
@@ -1437,6 +1827,7 @@ static void end_step( void ) {
     if ( step == STRESS_STOP_AT )
         for ( ;; ) ;
 #endif
+    next_ints();
 }
 
 void main( void ) {
@@ -1444,7 +1835,8 @@ void main( void ) {
     uint8_t  i, k;
     uint16_t tile;
 
-    intrinsic_di();     // the ROM IM 1 ISR needs IY = 0x5C3A, JSP changes IY (doc/ENGINE.md)
+    intrinsic_di();     // the ROM IM 1 ISR needs IY = 0x5C3A, JSP changes IY (doc/ENGINE.md):
+    im2_init();         // ours takes its place
     ix_main = get_ix();
 
     // the tape loader leaves text on the screen: start from a known display file,
@@ -1467,6 +1859,7 @@ void main( void ) {
     gen_gfx();
     gen_tiles();
 
+    next_ints();        // from here on, the interrupt state of step 1
     jsp_init( 0, 0x38 );
     for ( i = 0; i < NUM_TILES; i++ )
         jsp_tile_register( TILE_IDX + i, TILE( i ) );
@@ -1493,6 +1886,8 @@ void main( void ) {
         ph = &phases[ ph_i ];
         setup_phase();
         for ( ph_step = 0; ph_step < ph->steps; ph_step++ ) {
+            if ( ph->sentinel )
+                sentinel_fill();
             k = ph_step & 63;
             if ( ph->setup == SETUP_BIG ) {
                 big();
@@ -1504,6 +1899,10 @@ void main( void ) {
                 sweep( ph->setup == SETUP_SWEEP_EDGES );
             } else if ( ph->setup == SETUP_PAINT ) {
                 paint();
+            } else if ( ph->setup == SETUP_FOOTPRINTS ) {
+                footprints();
+            } else if ( ph->setup == SETUP_REJECT ) {
+                reject();
             } else if ( k == 1 ) {      // one dirty cell
                 rnd_rect( 0 );
                 wrect.height = wrect.width = 1;
@@ -1520,6 +1919,19 @@ void main( void ) {
     }
     finale();
     end_step();
+    intrinsic_di();                     // off for good
+
+    txt_p = txt;
+#ifndef STRESS_NO_INTS
+    if ( !isr_count ) {                 // IM 2 never fired: the run proved less than it says, no END
+        txt_str( "NO INTERRUPTS" );
+        txt_out();
+        for ( ;; ) ;
+    }
+#endif
+    txt_str( "INTS " );                 // for the record: not part of the trail
+    txt_dec( isr_count );
+    txt_out();
 
     txt_p = txt;
     txt_str( "STRESS steps=" );
