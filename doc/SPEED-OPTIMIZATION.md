@@ -26,7 +26,7 @@ target has its own platform layer and is not touched.
 | 4     | Deferred operations: move/draw/park, dirty marking (T12, T13, T13b)       | in progress |
 | 5     | Multi-sprite cells and memory recovery (T11, T15)                         | planned     |
 | 6     | Sprite-major pass (T16) and small tunings (T17), decided on measurements  | planned     |
-| 7     | Showcase demos: maximum sprites at 25 and 50 fps, MASK2 and LOAD1         | planned     |
+| 7     | Showcase demos: maximum sprites at 25 and 50 fps, MASK2 and LOAD1         | demos done, baseline counts measured; final counts pending |
 
 ## HOW SPEED IS MEASURED
 
@@ -426,27 +426,66 @@ Contracts the optimized library keeps or adds:
 ## SHOWCASE DEMOS
 
 Four demo programs show how many sprites the library keeps on screen at a
-locked frame rate: MASK2 and LOAD1 sprites, at 50 fps (one update per
-frame, 69,888 T-states) and at 25 fps (one update every two frames).  An
-update is: move every sprite, then `jsp_redraw()`.
+locked frame rate: MASK2 and LOAD1 sprites, at 50 fps (one update per frame)
+and at 25 fps (one update every two frames).  An update moves every sprite
+and then calls `jsp_redraw()`.  The four are builds of one source,
+`demos/zx/demo_sprites.c`:
 
-What "maximum" means here:
+```bash
+make zx-demos                    # build/demo_{mask2,load1}_{50,25}.tap
+make zx-run-demo DEMO=load1_25   # build one and launch it in FUSE
+make zx-demos-max                # measure the counts and check the demos
+```
 
-- Sprites of 16x16 pixels, each moving on every update, at pixel resolution
-  in both axes, so a sprite usually covers 3x3 cells.
-- Each sprite patrols an area of its own and sprites never overlap.  The
-  cost of an update is then nearly constant; with free overlap it would
-  depend on the worst pile-up of the run, and so would the count.
-- The count is the largest for which no update misses its frame over a long
-  deterministic run, checked headless.  The demo also flags a late update
-  on screen.
+What "the most sprites" means here:
+
+- The sprites are 16x16 pixels and every one moves on every update, in both
+  axes: 1 pixel per update at 50 fps and 2 pixels at 25 fps, which is the
+  same speed on screen.
+- No two sprites ever share a character cell.  They move in five lanes of 32
+  pixel rows.  A lane's sprites cross the screen side by side, 32 pixels
+  apart, bouncing off its edges while they bob up and down; alternate lanes
+  go opposite ways.  Sprite number i runs in lane i mod 5, so the sprites
+  spread over the lanes instead of sharing rows.  With free overlap the cost
+  of an update would depend on the worst pile-up of the run, and so would
+  the count.
+- All sprites change cell at the same time, so most updates are worst
+  cases: every sprite lies over 3x3 cells in 7 updates of 8 at 50 fps and in
+  3 of 4 at 25 fps.
+- An update misses its frame when the frame interrupt that should end it
+  arrives before the update is over.  The demo counts frames in its own IM 2
+  routine, counts the late updates and turns the border red on each.
+- The whole movement repeats exactly (every 480 updates at 50 fps with up
+  to five sprites, sooner with more).  `make zx-demos-max` runs a build of
+  the demo that tries 1, 2, 3... sprites, each for one whole repeat, until
+  an update is late; the last count with none is the result.  It then runs
+  each of the four demos for 3000 updates and fails if one is late, or if a
+  demo is not built with the count just measured (`DEMO_N_*` in the
+  Makefile).
+
+Sprites each demo holds:
 
 | Demo            | Baseline library | Optimized library |
 |-----------------|-----------------:|------------------:|
-| MASK2 at 50 fps |                  |                   |
-| MASK2 at 25 fps |                  |                   |
-| LOAD1 at 50 fps |                  |                   |
-| LOAD1 at 25 fps |                  |                   |
+| MASK2 at 50 fps |                1 |                   |
+| MASK2 at 25 fps |                2 |                   |
+| LOAD1 at 50 fps |                1 |                   |
+| LOAD1 at 25 fps |                3 |                   |
+
+Longest update in T-states by number of sprites, baseline library (commit
+`e38a313`; an update has 69,888 T-states at 50 fps and 139,776 at 25 fps):
+
+| Sprites | MASK2   | LOAD1   |
+|--------:|--------:|--------:|
+| 1       |  55,962 |  51,243 |
+| 2       |  98,524 |  89,175 |
+| 3       | 144,783 | 130,679 |
+| 4       |         | 171,855 |
+
+About 13,000 T-states of the first sprite's update are the fixed cost of a
+redraw (the walk over a clean dirty-cell table); each further sprite adds
+about 44,000 (MASK2) or 40,000 (LOAD1), of which about 4,400 are the move
+itself (the demo's loop and `jsp_move_sprite`).
 
 ## RESULTS LOG
 
