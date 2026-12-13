@@ -7,7 +7,8 @@
 ;;   - seed an 8-byte scratch with the BTT background tile
 ;;   - composite every covering frame sprite in z-order (row-sweep set +
 ;;     column test, same logic as the C version), calling the existing
-;;     jsp_draw_* rotation kernels
+;;     jsp_draw_* rotation kernels at their register entry points
+;;     (_JSP_DRAW_*: no arguments on the stack)
 ;;   - blit the result with one store, then write the cell attribute
 ;;
 ;; jsp_redraw_begin() (C) still precomputes jsp_frame_sprites[] per frame
@@ -27,13 +28,12 @@
 	extern _jsp_cc_row_active	; row-sweep set, sized in C (lib/jsp_composite.c)
 	extern _jsp_btt
 	extern _jsp_bat
-	extern _jsp_current_rottbl_msb
-	extern _jsp_draw_load1
-	extern _jsp_draw_load1lb
-	extern _jsp_draw_load1rb
-	extern _jsp_draw_mask2
-	extern _jsp_draw_mask2lb
-	extern _jsp_draw_mask2rb
+	extern _JSP_DRAW_LOAD1
+	extern _JSP_DRAW_LOAD1LB
+	extern _JSP_DRAW_LOAD1RB
+	extern _JSP_DRAW_MASK2
+	extern _JSP_DRAW_MASK2LB
+	extern _JSP_DRAW_MASK2RB
 	extern jsp_draw_screen_tile_regs
 
 	public _jsp_redraw_covered_cell
@@ -169,8 +169,6 @@ cc_clip_ok:
 cc_seeded:
 
 	;; --- composite this frame sprite's slice into cc_scratch ---
-	ld a,(ix+6)			; rottbl_msb
-	ld (_jsp_current_rottbl_msb),a
 	ld a,(ix+8)
 	ld (cc_color),a			; color
 	ld a,(ix+9)
@@ -220,6 +218,14 @@ cc_no_i:
 	ld (cc_graph),hl
 
 	;; dispatch: j==0 left border, j>=cols right border, else middle
+	;;
+	;; The kernels are entered at their register entry points:
+	;;     A  = rotation table page (fs->rottbl_msb)
+	;;     HL = graphic of this column, DE = graphic of the left column
+	;;     BC = destination (cc_scratch)
+	;; BC is loaded before EVERY call: the no-rotation kernels write through
+	;; it, the rotated ones destroy it.  MASK2 LB/RB also destroy B'.  IX
+	;; (the frame sprite) survives every kernel.
 	ld a,(cc_j)
 	or a
 	jp z,cc_draw_lb
@@ -232,49 +238,45 @@ cc_no_i:
 	ld d,(ix+13)
 	or a				; clear carry
 	sbc hl,de			; HL = graph_left
-	;; push args (__smallc: dst, graph, graph_left)
-	ld de,cc_scratch
-	push de
-	ld de,(cc_graph)
-	push de
-	push hl				; graph_left
+	ex de,hl			; DE = graph_left
+	ld hl,(cc_graph)		; HL = graph
+	ld bc,cc_scratch		; BC = dst
 	ld a,(ix+5)			; ismask2
 	or a
+	ld a,(ix+6)			; A = rottbl_msb (flags stay)
 	jr nz,cc_mid_mask
-	call _jsp_draw_load1
+	call _JSP_DRAW_LOAD1
 	jr cc_after_draw
 cc_mid_mask:
-	call _jsp_draw_mask2
+	call _JSP_DRAW_MASK2
 	jr cc_after_draw
 
 ;; ---- left border ----
 cc_draw_lb:
-	ld de,cc_scratch
-	push de
-	ld de,(cc_graph)
-	push de
+	ld hl,(cc_graph)		; HL = graph
+	ld bc,cc_scratch		; BC = dst
 	ld a,(ix+5)
 	or a
+	ld a,(ix+6)			; A = rottbl_msb (flags stay)
 	jr nz,cc_lb_mask
-	call _jsp_draw_load1lb
+	call _JSP_DRAW_LOAD1LB
 	jr cc_after_draw
 cc_lb_mask:
-	call _jsp_draw_mask2lb
+	call _JSP_DRAW_MASK2LB
 	jr cc_after_draw
 
 ;; ---- right border ----
 cc_draw_rb:
-	ld de,cc_scratch
-	push de
-	ld de,(cc_graph)
-	push de
+	ld hl,(cc_graph)		; HL = graph (last column)
+	ld bc,cc_scratch		; BC = dst
 	ld a,(ix+5)
 	or a
+	ld a,(ix+6)			; A = rottbl_msb (flags stay)
 	jr nz,cc_rb_mask
-	call _jsp_draw_load1rb
+	call _JSP_DRAW_LOAD1RB
 	jr cc_after_draw
 cc_rb_mask:
-	call _jsp_draw_mask2rb
+	call _JSP_DRAW_MASK2RB
 
 ;; ---- apply sprite colour (skipped when color == 0) ----
 ;; SEAM (ZX, doc/CPC-TARGET-PLAN.md §6): ZX attribute colour merge — no-op on CPC (colour is in the pixels).
