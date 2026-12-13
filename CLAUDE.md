@@ -57,9 +57,16 @@ the `build/` directory; `make clean` is just `rm -rf build/`.
 make zx-tests                     # Build + run every ZX test headless in JNEXT, diff vs tests/refs/zx
 make build/test_NAME.tap          # Build a single ZX test
 make zx-run-test TEST=test_NAME   # Build and launch a single ZX test in FUSE
+make zx-stress                    # Stress scenario: hash the display after every redraw, diff vs tests/refs/zx/test_stress.trail
 ```
 
-Available ZX tests: `test_dtt`, `test_btt_contents`, `test_btt_redraw`, `test_sprite_draw`, `test_sprite_move`, `test_pool_and_colour`, `test_tiles_and_print`, `test_foreground_tiles`, `test_redraw_bench`, `test_clear_rect_tiles`, `test_artifact`, `test_registry_limit`, `test_aligned_attr`, `test_sprite_clip`, `test_attr_bounds`.
+Available ZX tests: `test_dtt`, `test_btt_contents`, `test_btt_redraw`, `test_sprite_draw`, `test_sprite_move`, `test_pool_and_colour`, `test_tiles_and_print`, `test_foreground_tiles`, `test_redraw_bench`, `test_clear_rect_tiles`, `test_artifact`, `test_registry_limit`, `test_aligned_attr`, `test_sprite_clip`, `test_attr_bounds`, `test_stress`.
+
+`test_stress` is the rendering anchor: a PRNG-driven scenario that hashes the
+display file after every `jsp_redraw()`. `make zx-tests` only checks its last
+frame; `make zx-stress` checks every step against the committed trail and names
+the first step that differs (`STRESS_UPDATE=1` rewrites the trail — only when a
+rendering change is intended).
 
 CPC tests (`zcc +cpc`, headless cap32 screenshot via the `caprice-testing` skill)
 are driven by one parametrized target, `cpc-run-test TEST=<name> [MODE=<token>]`,
