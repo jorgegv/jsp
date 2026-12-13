@@ -11,7 +11,10 @@ footprint, the SP1 screen/sprite model and a compatible API.
   every frame (see [Correctness](#correctness)).
 
 Everything here is about the ZX Spectrum target (`lib/zx/`).  The CPC
-target has its own platform layer and is not touched.
+target has its own platform layer (`lib/cpc/`, its own copies of the same
+modules) and is not touched: it gains nothing from this work and must keep
+behaving as before.  Porting the techniques to it is left for an issue, to
+be filed once the ZX work is done and tested (stage 8).
 
 ## STATUS
 
@@ -27,6 +30,7 @@ target has its own platform layer and is not touched.
 | 5     | Multi-sprite cells and memory recovery (T11, T15)                         | planned     |
 | 6     | Sprite-major pass (T16) and small tunings (T17), decided on measurements  | planned     |
 | 7     | Showcase demos: maximum sprites at 25 and 50 fps, MASK2 and LOAD1         | demos done, baseline counts measured; final counts pending |
+| 8     | CPC: file an issue for porting these techniques to `lib/cpc/`             | waits for the ZX work to be done and tested |
 
 ## HOW SPEED IS MEASURED
 
