@@ -6,8 +6,8 @@
 // a long sequence of steps; a step is a small batch of operations on the public
 // JSP API, then jsp_redraw(), then the whole CPC screen (0xC000-0xFFFF, the
 // 16K including the unused 48 bytes of each 2K line block) and the guard zone
-// that follows it when the address wraps (0x0000-0x11FF: the page-0 vectors and
-// 4.25K of guard bytes, where a write past 0xFFFF would land) are folded into a
+// that follows it when the address wraps (0x0100-0x11FF: 4.25K of guard
+// bytes, where a write past 0xFFFF would land) are folded into a
 // 32-bit running hash.  The hash after step k depends on every frame drawn up to
 // step k, so two libraries that give the same hash after every step have drawn
 // the same frames; the first step that differs is the first frame that differs.
@@ -160,7 +160,9 @@ static uint16_t rnd_n16( uint16_t n ) __z88dk_fastcall {
 /////////////////////////////////////////////////////////////////////////
 // Running hash, as on the ZX (see tests/zx/test_stress.c): two 16-bit lanes,
 // h = ( h * x mod x^16+x^5+x^3+x^2+1 ) + word, s = s + h, one 16-bit word at a
-// time from 0xC000 up to 0xFFFF and on, past the wrap, to 0x11FF: 10496 words.
+// time over the screen, 0xC000-0xFFFF, then over the guard zone past the wrap,
+// 0x0100-0x11FF: 10368 words.  Page 0 is left out: the JP at 0x0038 holds the
+// address of stress_isr, which moves with the link layout.
 // SP walks the memory: end_step() disables the interrupts first.
 /////////////////////////////////////////////////////////////////////////
 
@@ -174,7 +176,7 @@ static void hash_screen( void ) __naked {
     ld hl,(_hash_h)
     ld de,(_hash_s)
     exx
-    ld bc,656           ; 656 * 16 words = 16K screen + 0x1200 bytes after the wrap
+    ld bc,512           ; 512 * 16 words = the 16K screen
 hash_loop:
     exx
     REPT 16
@@ -194,6 +196,27 @@ hash_loop:
     ld a,b
     or c
     jp nz,hash_loop
+    ld sp,0x0100
+    ld bc,136           ; 136 * 16 words = 0x0100-0x11FF, past the wrap
+hash_loop_guard:
+    exx
+    REPT 16
+    pop bc              ; next word
+    add hl,hl           ; h * x ...
+    jr nc,ASMPC+6
+    ld a,l
+    xor 0x2D            ; ... mod the polynomial
+    ld l,a
+    add hl,bc           ; + word
+    ex de,hl
+    add hl,de           ; s + h
+    ex de,hl
+    ENDR
+    exx
+    dec bc
+    ld a,b
+    or c
+    jp nz,hash_loop_guard
     exx
     ld (_hash_h),hl
     ld (_hash_s),de
