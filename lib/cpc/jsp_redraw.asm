@@ -58,8 +58,6 @@
 
 	INCLUDE "jsp_cpc_geom.inc"	; JSP_GEOM_* grid geometry
 
-	section code_compiler
-
 	extern _jsp_redraw_begin
 	extern _jsp_frame_count
 	extern _jsp_dtt
@@ -75,32 +73,19 @@
 ;; COLS = 5 << RD_COLS_SHIFT (80 / 40 / 20): row * COLS = (5 * row) << RD_COLS_SHIFT
 	defc RD_COLS_SHIFT = 4 - JSP_GEOM_CELLSHIFT
 
+;; The whole routine is in section smc_user: it holds the self-modified
+;; operands (each patch is one store), and the relative jumps stay in one
+;; section.
+	section smc_user
+
 ; void jsp_redraw( void );
 _jsp_redraw:
 	ld (rd_saved_ix),ix		; jsp_redraw_covered_cell uses IX
 	call _jsp_redraw_begin		; fill frame data, set _jsp_frame_count
 
-	;; a frame without sprites sends every dirty cell to the background
-	;; loop and never reads the FTT; a frame with sprites splits each dirty
-	;; byte with its FTT byte (rd_split)
-	ld hl,rd_byte_done
-	ld (rd_bg_tail+1),hl
-	ld hl,rd_bg_bits
-	ld a,(_jsp_frame_count)
-	or a
-	jr z,rd_mode
-	ld hl,rd_split
-rd_mode:
-	ld (rd_byte_mode+1),hl
 
 	ld hl,_jsp_dtt
 	ld b,25				; B = rows left
-	jp rd_walk
-
-;; The walk, the dirty row and the dirty byte code are in section smc_user:
-;; they hold the self-modified operands (each patch is one store), and the
-;; relative jumps between them stay in one section.
-	section smc_user
 
 ;; ---- per-row loop: 25 rows of JSP_GEOM_DTT_ROWBYTES DTT bytes ----
 ;; HL -> the row's first DTT byte, B = rows left (25 - row).  A row with no
@@ -115,6 +100,7 @@ rd_walk:
 	jr nz,rd_walk_dirty		; some cell of this row is dirty
 rd_walk_next:
 	inc l				; HL -> the next row's first DTT byte
+rd_walk_row:
 	djnz rd_walk
 
 	;; the DTT is all 0 again: every dirty byte was cleared when it was read
@@ -122,15 +108,15 @@ rd_walk_next:
 	ret
 
 ;; ---- dirty row: HL -> its last DTT byte, B = rows left ----
-;; The row's constants (the rows left, its first DTT byte, its first cell
-;; index, the address of its first BTT entry and of its screen line 0) are
-;; patched into the operands of the code that uses them.
+;; The row's constants (the rows left, its first cell index) are patched
+;; into the operands of the code that uses them.
 rd_walk_dirty:
 	ld a,b
 	ld (rd_smc_rows+1),a		; rows left, to resume the walk
 	ld a,l
 	sub JSP_GEOM_DTT_ROWBYTES-1
-	ld (rd_smc_rowl+1),a		; the row's first DTT byte
+	ld l,a
+	push hl				; HL -> it
 	ld a,25
 	sub b				; A = row
 	ld (cc_row),a
@@ -144,47 +130,26 @@ rd_walk_dirty:
 	add hl,hl
 	ENDR				; HL = row * COLS = the row's first cell
 	ld (rd_smc_cell+1),hl
-	ld d,h
-	ld e,l
-	REPT JSP_GEOM_CELLSHIFT
-	add hl,hl
-	ENDR				; HL = row * 80 (1920 at most)
-	ld a,l
-	ld (rd_smc_scr_lo+1),a
-	ld a,h
-	add a,0xC0
-	ld (rd_smc_scr_hi+1),a		; SCR = 0xC000 + row * 80: the row's screen line 0
-	ex de,hl
-	add hl,hl
-	ld de,_jsp_btt
-	add hl,de			; BTT = &jsp_btt[ row * COLS ]
-	ld a,l
-	ld (rd_smc_btt_lo+1),a
-	ld a,h
-	ld (rd_smc_btt_hi+1),a
-	ld a,(rd_smc_rowl+1)
-	ld l,a
-	ld h,_jsp_dtt/256		; HL -> the row's first DTT byte
+	pop hl				; HL -> the row's first DTT byte
 
-	REPT JSP_GEOM_DTT_ROWBYTES-1
+	ld b,JSP_GEOM_DTT_ROWBYTES	; B = the row's DTT bytes left
+rd_scan:
 	ld a,(hl)
 	or a
-	call nz,rd_byte			; 8 cells
+	call nz,rd_byte			; 8 cells (preserves B and HL)
 	inc l
-	ENDR
-	ld a,(hl)
-	or a
-	call nz,rd_byte			; the row's last 8 cells (HL stays on its last byte)
+	djnz rd_scan			; HL -> the next row's first DTT byte
 rd_smc_rows:
 	ld b,0				; patched: rows left
-	jp rd_walk_next
+	jr rd_walk_row
 
 ;; ---- one dirty DTT byte ----
-;; In: A = the dirty bits (not 0), HL -> the DTT byte.  Preserves HL.
+;; In: A = the dirty bits (not 0), HL -> the DTT byte, B = the row's DTT
+;; bytes left.  Preserves HL and B.
 ;;
 ;; A bit loop keeps its state in two registers:
-;;   B = column of the cell being looked at: (L - the row's first DTT byte) * 8
-;;       for the byte's first cell
+;;   B = column of the cell being looked at: 8 * k for the byte's first cell,
+;;       k = ROWBYTES - (the row's DTT bytes left) = the byte's place in its row
 ;;   C = dirty bits not yet looked at (SRL per cell, bit 0 = cell B)
 ;; It leaves as soon as C is 0: the cells above the last dirty one cost
 ;; nothing.  It must never be entered with C == 0 (it would not end).
@@ -193,30 +158,30 @@ rd_smc_rows:
 ;;
 ;; Self-modified operands:
 ;;   rd_smc_rows: the rows left (patched by rd_walk_dirty)
-;;   rd_smc_rowl, rd_smc_cell, rd_smc_btt_lo/hi, rd_smc_scr_lo/hi: the row
-;;   constants (patched by rd_walk_dirty)
-;;   rd_byte_mode: where a dirty byte goes: rd_bg_bits in a frame without
-;;     sprites (the FTT is not read), rd_split otherwise (patched once per
-;;     redraw by _jsp_redraw)
+;;   rd_smc_cell: the row's first cell index (patched by rd_walk_dirty)
 ;;   rd_bg_tail: where the background loop ends: rd_byte_done, or
 ;;     rd_split_rest around the foreground cells of a split byte (patched by
-;;     rd_split and rd_split_rest, and reset by _jsp_redraw)
-;;   rd_smc_l: the DTT byte's low address byte, to restore HL
+;;     rd_split, and back by rd_split_rest)
+;;   rd_smc_l, rd_smc_scan: HL and B, restored at the end
 ;;   rd_smc_rest: B and C of the cells left after the foreground ones
 ;;   rd_smc_bc: B and C across the covered-cell call
 rd_byte:
 	ld (hl),0			; consumed: the DTT is cleared as it is walked
+	ld (rd_smc_l+1),hl		; HL and B are restored at the end
 	ld c,a				; C = dirty bits
-	ld a,l
-	ld (rd_smc_l+1),a		; HL is restored from it at the end
-rd_smc_rowl:
-	sub 0				; patched: the row's first DTT byte
+	ld a,b
+	ld (rd_smc_scan+1),a
+	ld a,JSP_GEOM_DTT_ROWBYTES
+	sub b				; A = k, the byte's place in its row
 	add a,a
 	add a,a
 	add a,a
 	ld b,a				; B = column of the byte's first cell
-rd_byte_mode:
-	jp rd_bg_bits			; patched: rd_bg_bits or rd_split
+	;; a frame without sprites sends every dirty cell to the background
+	;; loop and never reads the FTT
+	ld a,(_jsp_frame_count)
+	or a
+	jr z,rd_bg_bits
 
 ;; ---- a dirty byte of a frame with sprites ----
 ;; The byte is split once with the FTT byte of the same 8 cells: the dirty
@@ -228,7 +193,7 @@ rd_split:
 	ld h,_jsp_ftt/256		; the FTT byte of the same 8 cells (same low byte)
 	ld a,(hl)
 	and c				; A = the dirty foreground cells
-	jp z,rd_cov_bits		; none: the whole byte through the covered loop
+	jr z,rd_cov_bits		; none: the whole byte through the covered loop
 	ld e,a
 	xor c
 	ld c,a				; C = the dirty cells that are not foreground
@@ -236,7 +201,7 @@ rd_split:
 	ld c,e				; C = the dirty foreground cells (not 0)
 	ld hl,rd_split_rest
 	ld (rd_bg_tail+1),hl		; the background loop ends at rd_split_rest
-	jp rd_bg_bits
+	jr rd_bg_bits
 rd_split_rest:
 	ld hl,rd_byte_done
 	ld (rd_bg_tail+1),hl		; back to the normal end
@@ -271,8 +236,9 @@ rd_smc_bc:
 	jp nz,rd_cov_bits		; dirty cells left
 rd_byte_done:
 rd_smc_l:
-	ld l,0				; patched: HL -> the DTT byte
-	ld h,_jsp_dtt/256
+	ld hl,0				; patched: HL -> the DTT byte
+rd_smc_scan:
+	ld b,0				; patched: B = the row's DTT bytes left
 	ret
 
 ;; ---- background loop ----
@@ -284,47 +250,43 @@ rd_bg_bits:
 
 ;; ---- background cell: the BTT tile straight to the screen ----
 ;;
-;;     tile = jsp_btt[ cell ];                   // BTT + 2 * col
+;;     tile = jsp_btt[ cell ];
 ;;     for ( k = 0; k < COLBYTES; k++ )          // byte columns, column-major tile
 ;;         for ( n = 0; n < 8; n++ )
-;;             screen[ SCR + col * COLBYTES + k + 0x800 * n ] = *tile++;
+;;             screen[ 0xC000 + ( cell << CELLSHIFT ) + k + 0x800 * n ] = *tile++;
 ;;
 ;; MONO: the tile is 1bpp, a Mode-1 byte shows 4 of its pixels in its high
 ;; nibble: the left half (and 0xF0) for an even column, the right half
 ;; ((t << 4) & 0xF0) for an odd one (Model A); both halves, one per byte
 ;; column, in the pixel model.
 ;;
-;; B = column, preserved; C preserved; uses A, DE, HL and (Model B,
-;; MONO) IYL.  BTT and SCR are the row constants patched by rd_walk_dirty;
-;; a cell never straddles a 256-byte page of the screen (it starts at a
+;; B = column, preserved; C preserved; uses A, DE, HL and (Model B) IYL.
+;; A cell never straddles a 256-byte page of the screen (it starts at a
 ;; multiple of COLBYTES), so the byte columns step with INC L.
 rd_bg_cell:
-	ld a,b
-	add a,a				; 2 * col (158 at most)
-rd_smc_btt_lo:
-	add a,0				; patched: BTT low byte
-	ld l,a
-rd_smc_btt_hi:
-	adc a,0				; patched: BTT high byte
-	sub l
-	ld h,a				; HL = &jsp_btt[ cell ]
+	ld hl,(rd_smc_cell+1)		; the row's first cell index
+	ld e,b
+	ld d,0
+	add hl,de			; HL = cell = row * COLS + col (1999 at most)
+	push hl
+	add hl,hl
+	ld de,_jsp_btt
+	add hl,de			; HL = &jsp_btt[ cell ]
 	ld e,(hl)
 	inc hl
 	ld d,(hl)			; DE = the tile
-	ld a,b
+	pop hl
 	REPT JSP_GEOM_CELLSHIFT
-	add a,a
-	ENDR				; col * COLBYTES (79 at most)
-rd_smc_scr_lo:
-	add a,0				; patched: SCR low byte
-	ld l,a
-rd_smc_scr_hi:
-	adc a,0				; patched: SCR high byte
-	sub l
-	ld h,a				; HL = the cell's screen line 0
+	add hl,hl
+	ENDR				; cell << CELLSHIFT = row * 80 + col * COLBYTES
+	ld a,h
+	or 0xC0
+	ld h,a				; HL = the cell's screen line 0 (below 0xC800)
 
+	;; The 8 lines of a byte column end when the line step carries out of
+	;; H: line 0 is in 0xC0-0xC7 (the screen starts at 0xC000 and a row's
+	;; line 0 ends below 0xC800), line 7 in 0xF8-0xFF.
 	IFDEF CPC_MODE1_MONO
-	ld iyl,8			; 8 lines
 	IFDEF JSP_CELL_MODEL_PIXEL
 rd_bg_mono:				; 2 byte columns: the tile's two halves
 	ld a,(de)
@@ -343,8 +305,7 @@ rd_bg_mono:				; 2 byte columns: the tile's two halves
 	ld a,h
 	add a,8
 	ld h,a				; next pixel line: + 0x800
-	dec iyl
-	jr nz,rd_bg_mono
+	jr nc,rd_bg_mono
 	ELSE
 	bit 0,b
 	jr nz,rd_bg_mono_odd
@@ -356,8 +317,7 @@ rd_bg_mono_even:			; even column: the tile's left half
 	ld a,h
 	add a,8
 	ld h,a
-	dec iyl
-	jr nz,rd_bg_mono_even
+	jr nc,rd_bg_mono_even
 	jr rd_bg_done
 rd_bg_mono_odd:				; odd column: the tile's right half
 	ld a,(de)
@@ -371,28 +331,29 @@ rd_bg_mono_odd:				; odd column: the tile's right half
 	ld a,h
 	add a,8
 	ld h,a
-	dec iyl
-	jr nz,rd_bg_mono_odd
+	jr nc,rd_bg_mono_odd
 	ENDIF
 	ELSE
 	IF JSP_GEOM_COLBYTES > 1
 	ld iyl,JSP_GEOM_COLBYTES	; byte columns
 rd_bg_col:
 	ENDIF
-	REPT 7
+rd_bg_lines:				; 2 lines per pass
 	ld a,(de)
 	ld (hl),a
 	inc de				; a tile may straddle a page
 	ld a,h
 	add a,8
-	ld h,a				; next pixel line: + 0x800
-	ENDR
+	ld h,a				; next pixel line: + 0x800 (no carry here)
 	ld a,(de)
 	ld (hl),a
-	IF JSP_GEOM_COLBYTES > 1
 	inc de
 	ld a,h
-	sub 0x38
+	add a,8
+	ld h,a
+	jr nc,rd_bg_lines		; carry: past line 7
+	IF JSP_GEOM_COLBYTES > 1
+	or 0xC0
 	ld h,a				; back to line 0
 	inc l				; next byte column
 	dec iyl
