@@ -33,9 +33,6 @@
 
 	extern _jsp_dtt
 	extern _jsp_register_sprite
-	IFDEF JSP_CELL_MODEL_PIXEL
-	extern jsp_rowcolindex_dtt	; row-aligned DTT byte index (Model B mark)
-	ENDIF
 
 	public _jsp_dtt_mark_rect
 	public _jsp_move_sprite
@@ -125,7 +122,8 @@ mrc_vars:
 ;;         if ( n ) p[ n ] |= m1;
 ;;     }
 ;;
-;; 0xFF << i comes from the 9-entry table mark_mask_tbl (i = 0..8).
+;; 0xFF << i comes from the 9-entry table mark_mask_tbl (i = 0..8).  The row
+;; index r0 * ROWBYTES is a shift-and-add (no repeated addition).
 mark_rect_core:
 	ld a,c				; if ( c1 > COLS-1 ) c1 = COLS-1;
 	cp JSP_GEOM_COLS
@@ -144,22 +142,25 @@ mrc_r1ok:
 	ret c				; r1 < r0 -> empty
 	inc a
 	ld b,a				; B = rows to mark = r1 - r0 + 1
-	IFDEF JSP_CELL_MODEL_PIXEL
-	push bc
-	push de
-	call jsp_rowcolindex_dtt	; HL = r0 * ROWBYTES + (c0 >> 3)
-	pop de
-	pop bc
-	ld a,l
-	add a,_jsp_dtt % 256		; (the DTT lies inside one page)
-	ld d,a				; D = low byte of p
-	ELSE
 	ld a,d				; A = r0 (0..24)
+	IF JSP_GEOM_DTT_ROWBYTES = 10
 	add a,a				; 2*r0
 	ld d,a
 	add a,a
 	add a,a				; 8*r0
 	add a,d				; 10*r0
+	ENDIF
+	IF JSP_GEOM_DTT_ROWBYTES = 5
+	ld d,a
+	add a,a
+	add a,a				; 4*r0
+	add a,d				; 5*r0
+	ENDIF
+	IF JSP_GEOM_DTT_ROWBYTES = 3
+	ld d,a
+	add a,a				; 2*r0
+	add a,d				; 3*r0
+	ENDIF
 	ld d,a				; D = r0 * ROWBYTES (0..240)
 	ld a,e				; p = jsp_dtt + r0*ROWBYTES + (c0>>3)
 	rrca
@@ -169,7 +170,6 @@ mrc_r1ok:
 	add a,d
 	add a,_jsp_dtt % 256		; (the DTT lies inside one page)
 	ld d,a				; D = low byte of p
-	ENDIF
 	ld a,e
 	and 7
 	ld e,a				; E = first = c0 & 7
