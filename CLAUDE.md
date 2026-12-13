@@ -29,6 +29,17 @@ make test_sprite_mask2.asm
 make test_sprite_load1.asm
 ```
 
+Showcase demos (ZX): four builds of `demos/zx/demo_sprites.c` — MASK2 or LOAD1
+sprites at 50 or 25 fps, each with the most 16x16 sprites that never miss a
+frame (`DEMO_N_*` in the Makefile; see `doc/SPEED-OPTIMIZATION.md`).
+```bash
+make zx-demos                    # build/demo_{mask2,load1}_{50,25}.tap
+make zx-run-demo DEMO=load1_25   # build one demo and launch it in FUSE
+make zx-demos-max                # measure the counts headless; fails if a demo's count is not the measured one or a demo misses frames
+make zx-demos-max-sp1            # the same measurement on SP1 (comparison only)
+```
+After a change in library speed, run `make zx-demos-max` and update `DEMO_N_*`.
+
 ## Running Tests
 
 Tests are integration tests run on the emulator. Both platforms have an
@@ -46,9 +57,16 @@ the `build/` directory; `make clean` is just `rm -rf build/`.
 make zx-tests                     # Build + run every ZX test headless in JNEXT, diff vs tests/refs/zx
 make build/test_NAME.tap          # Build a single ZX test
 make zx-run-test TEST=test_NAME   # Build and launch a single ZX test in FUSE
+make zx-stress                    # Stress scenario: hash the display after every redraw, diff vs tests/refs/zx/test_stress.trail
 ```
 
-Available ZX tests: `test_dtt`, `test_btt_contents`, `test_btt_redraw`, `test_sprite_draw`, `test_sprite_move`, `test_pool_and_colour`, `test_tiles_and_print`, `test_foreground_tiles`, `test_redraw_bench`, `test_clear_rect_tiles`, `test_artifact`, `test_registry_limit`, `test_aligned_attr`, `test_sprite_clip`, `test_attr_bounds`.
+Available ZX tests: `test_dtt`, `test_btt_contents`, `test_btt_redraw`, `test_sprite_draw`, `test_sprite_move`, `test_pool_and_colour`, `test_tiles_and_print`, `test_foreground_tiles`, `test_redraw_bench`, `test_clear_rect_tiles`, `test_artifact`, `test_registry_limit`, `test_aligned_attr`, `test_sprite_clip`, `test_attr_bounds`, `test_stress`.
+
+`test_stress` is the rendering anchor: a PRNG-driven scenario that hashes the
+display file after every `jsp_redraw()`. `make zx-tests` only checks its last
+frame; `make zx-stress` checks every step against the committed trail and names
+the first step that differs (`STRESS_UPDATE=1` rewrites the trail — only when a
+rendering change is intended).
 
 CPC tests (`zcc +cpc`, headless cap32 screenshot via the `caprice-testing` skill)
 are driven by one parametrized target, `cpc-run-test TEST=<name> [MODE=<token>]`,
@@ -77,6 +95,7 @@ byte/pixel `.dsk` archive).
 - `lib/` — Library source files (C and Z80 ASM)
 - `include/jsp.h` — Public API (single header)
 - `main.c` — Test harness
+- `demos/zx/` — ZX showcase demo (most sprites at a locked frame rate)
 - `doc/ENGINE.md` — Core algorithm reference (read this before modifying rendering)
 - `assets/` — PNG source images for sprites/tiles
 

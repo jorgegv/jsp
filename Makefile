@@ -9,9 +9,13 @@
 #   zx-profile               headless T-state heatmap of build/main.tap
 #   zx-tests                 build every ZX test + run the ZX regressions
 #   zx-run-test  TEST=…      build + launch one ZX test in FUSE
+#   zx-stress                stress scenario: per-step display hashes vs the baseline trail
 #   zx-bench[-mask2]         JSP redraw benchmarks (headless JNEXT)
 #   zx-bench-sp1[-mask2]     SP1 comparison benchmarks
 #   zx-bench[-sp1]-profile   T-state profile of a benchmark's sprite phase
+#   zx-demos                 build the four showcase demos (most sprites at 50/25 fps)
+#   zx-run-demo  DEMO=…      build + launch one showcase demo in FUSE
+#   zx-demos-max[-sp1]       measure the sprite counts the showcase demos can hold (JSP / SP1)
 #   cpc-tests                build every CPC test + run the CPC regressions
 #   cpc-run-test TEST=… [MODE=…]   build + screenshot ONE CPC test
 #
@@ -74,9 +78,9 @@ BIN_ASSET_OBJS	= $(BIN_ASSET_ASMS:.asm=.o)
 .SILENT:
 MAKEFLAGS 	+= --no-print-directory -j4
 
-.PHONY: help default build build-zx clean zx-run zx-run-jnext zx-profile \
+.PHONY: help default build build-zx clean zx-run zx-run-jnext zx-profile zx-stress \
 	zx-tests zx-run-test zx-bench zx-bench-mask2 zx-bench-sp1 zx-bench-sp1-mask2 \
-	zx-bench-profile zx-bench-sp1-profile \
+	zx-bench-profile zx-bench-sp1-profile zx-demos zx-run-demo zx-demos-max zx-demos-max-sp1 \
 	cpc-tests cpc-run-test cpc-artifact-check cpc-clip-check cpc-perf-matrix cpc-cell-model-archive
 
 ## Self-documenting help — `make` with no target lists every target that has a
@@ -139,6 +143,7 @@ clean:
 	-rm -f lib/zx/*.{map,lst,o,lis,sym,bin} lib/cpc/*.{map,lst,o,lis,sym,bin} 2>/dev/null
 	-rm -f $(TESTS_DIR)/*.{map,lst,o,lis,sym,bin} 2>/dev/null
 	-rm -f $(ZXTEST_DIR)/*.{map,lst,o,lis,sym,bin} $(CPCTEST_DIR)/*.{map,lst,o,lis,sym,bin} 2>/dev/null
+	-rm -f $(DEMO_DIR)/*.{map,lst,o,lis,sym,bin} 2>/dev/null
 
 $(BUILD_DIR)/$(BIN): $(ASM_OBJS) $(C_OBJS) $(BIN_ASSET_OBJS) | $(BUILD_STAMP)
 	echo Linking $@...
@@ -197,7 +202,8 @@ TEST_TAPS	= $(TESTS:%=$(BUILD_DIR)/%.tap)
 ## tests/refs/zx/.  test_artifact (the bottom-line over-render guard) is built
 ## by its own prereq rule below and is not part of the FUSE-runnable TESTS list.
 ZXTEST_REFS	= tests/refs/zx
-ZX_REGRESSION	= $(TESTS) test_artifact test_aligned_attr test_sprite_clip test_attr_bounds
+ZX_REGRESSION	= $(TESTS) test_artifact test_aligned_attr test_sprite_clip test_attr_bounds \
+		  test_stress
 ZX_REGRESSION_TAPS = $(ZX_REGRESSION:%=$(BUILD_DIR)/%.tap)
 # deterministic capture frame (matches how the refs were generated)
 ZX_SHOT_FRAMES	?= 300
@@ -210,6 +216,9 @@ ZX_SHOT_FRAMES_test_foreground_tiles = 1200
 # the bench's sprites stop after phase B (about frame 4500); before that the
 # screen is phase A's blank full redraws
 ZX_SHOT_FRAMES_test_redraw_bench     = 9000
+# the stress scenario ends at about frame 13100; its last frame shows the final
+# hash, so this one screenshot stands for the whole run
+ZX_SHOT_FRAMES_test_stress           = 27000
 
 ## NOTE: --delayed-screenshot-frames and --delayed-automatic-exit-frames are both
 ## EMULATED frames; the exit must outlast the capture frame, else no PNG is written:
@@ -257,6 +266,78 @@ $(BUILD_DIR)/test_sprite_clip.tap: $(SPRITE_MASK2_ASM)	# sprites inside / crossi
 # Build + launch one ZX test in FUSE (usage: make zx-run-test TEST=test_dtt)
 zx-run-test: $(BUILD_DIR)/$(TEST).tap
 	fuse $(BUILD_DIR)/$(TEST).tap
+
+## ---- stress scenario (tests/zx/test_stress.c) --------------------------------
+## Built from per-source objects kept in build/stress/, not by the pattern rule
+## above (which recompiles the whole library in one zcc run, about 40 s): after
+## an edit only the changed sources are rebuilt, so `make zx-stress` fits an
+## edit-test loop.  The library objects take the same CFLAGS as everywhere else.
+## The scenario itself is compiled without --max-allocs-per-node: at the 200000
+## of CFLAGS sdcc spends two minutes on it, for code whose speed does not matter.
+STRESS_DIR	= $(BUILD_DIR)/stress
+STRESS_LIB_SRCS	= $(LIB_SRCS) $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM)
+STRESS_LIB_OBJS	= $(patsubst %,$(STRESS_DIR)/%.o,$(basename $(STRESS_LIB_SRCS)))
+STRESS_CFLAGS	= $(filter-out --max-allocs-per-node%,$(CFLAGS))
+STRESS_HDRS	= $(wildcard $(INCLUDE_DIR)/*.h)
+
+$(STRESS_DIR)/%.o: %.c $(STRESS_HDRS)
+	mkdir -p $(@D)
+	echo Compiling $<...
+	$(ZCC) $(CFLAGS) -c $< -o $@
+
+$(STRESS_DIR)/%.o: %.asm
+	mkdir -p $(@D)
+	echo Assembling $<...
+	$(ZCC) $(CFLAGS) -c $< -o $@
+
+## two builds of the scenario: plain (the screenshot regression of zx-tests) and
+## with the per-step trail on the magic port (zx-stress)
+$(STRESS_DIR)/test_stress.o: $(ZXTEST_DIR)/test_stress.c $(STRESS_HDRS)
+	mkdir -p $(@D)
+	echo Compiling $<...
+	$(ZCC) $(STRESS_CFLAGS) -c $< -o $@
+
+$(STRESS_DIR)/test_stress_trail.o: $(ZXTEST_DIR)/test_stress.c $(STRESS_HDRS)
+	mkdir -p $(@D)
+	echo Compiling $< with the trail...
+	$(ZCC) $(STRESS_CFLAGS) -DSTRESS_TRAIL -c $< -o $@
+
+$(BUILD_DIR)/test_stress.tap $(BUILD_DIR)/test_stress_trail.tap: $(BUILD_DIR)/%.tap: $(STRESS_DIR)/%.o $(STRESS_LIB_OBJS)
+	echo Linking $@...
+	$(ZCC) $(LDFLAGS) $^ -o $(@:.tap=.bin) -create-app
+
+## The trail: one "T <step> <hash>" line per step, then "STRESS steps=<n>
+## hash=<hash>" and "END".  tools/zx-stress.jds ends the run at END; the frame
+## bound only stops a run that never gets there (the trail then has no END).
+## --silent: jnext skips the sound synthesis, which makes the run a third shorter.
+STRESS_REF	= $(ZXTEST_REFS)/test_stress.trail
+STRESS_TRAIL	= $(BUILD_DIR)/test_stress.trail
+STRESS_MAX_FRAMES = 40000
+STRESS_UPDATE	?=
+
+# Build + run the stress scenario headless, compare its per-step display hashes with the baseline trail (STRESS_UPDATE=1: rewrite the baseline)
+zx-stress: $(BUILD_DIR)/test_stress_trail.tap
+	$(JNEXT) --headless --silent --machine $(JNEXT_MACHINE) $(JNEXT_SDARG) \
+		--load $< --map $(BUILD_DIR)/test_stress_trail.map --script tools/zx-stress.jds \
+		--magic-port 0x00FF --magic-port-mode ascii \
+		--log-file $(BUILD_DIR)/test_stress.log \
+		--delayed-automatic-exit-frames $(STRESS_MAX_FRAMES) >/dev/null 2>$(BUILD_DIR)/test_stress.err; \
+	rc=$$?; \
+	grep -a -x -E 'T [0-9]+ [0-9A-F]{8}|STRESS steps=[0-9]+ hash=[0-9A-F]{8}|END' \
+		$(BUILD_DIR)/test_stress.err > $(STRESS_TRAIL); \
+	end=; grep -q -x END $(STRESS_TRAIL) || end=" (the run did not reach END; jnext exit status $$rc)"; \
+	if [ -n "$(STRESS_UPDATE)" ]; then \
+		[ -z "$$end" ] || { echo "STRESS: FAIL - baseline not updated$$end"; exit 1; }; \
+		cp $(STRESS_TRAIL) $(STRESS_REF); \
+		sed -n 's/^STRESS steps=\(.*\) hash=\(.*\)$$/STRESS: baseline updated (\1 steps, hash \2)/p' $(STRESS_TRAIL); \
+	elif [ ! -f $(STRESS_REF) ]; then \
+		echo "STRESS: FAIL - no baseline trail $(STRESS_REF) (make zx-stress STRESS_UPDATE=1 writes it)"; exit 1; \
+	elif [ -z "$$end" ] && cmp -s $(STRESS_REF) $(STRESS_TRAIL); then \
+		sed -n 's/^STRESS steps=\(.*\) hash=\(.*\)$$/STRESS: PASS (\1 steps, hash \2)/p' $(STRESS_TRAIL); \
+	else \
+		k=$$(diff $(STRESS_REF) $(STRESS_TRAIL) | awk '/^[<>] T /{ print $$3; exit }'); \
+		echo "STRESS: FAIL - first differing step $${k:-none}$$end"; exit 1; \
+	fi
 
 # Build + run the JSP redraw benchmark headless in JNEXT
 zx-bench: $(BUILD_DIR)/test_redraw_bench.tap
@@ -333,6 +414,89 @@ zx-bench-sp1-profile: | $(BUILD_STAMP)
 		$(PROF_DEFS) $(ZXTEST_DIR)/bench_sp1.c \
 		-o $(BUILD_DIR)/prof_sp1.bin -create-app
 	$(call prof_run,prof_sp1)
+
+## ============================================================================
+## ZX showcase demos (doc/SPEED-OPTIMIZATION.md): the most 16x16 sprites, all
+## moving, that hold the frame rate.  One source, four builds: MASK2 or LOAD1
+## sprites, at 50 or 25 fps.
+## ============================================================================
+
+DEMO_DIR	= demos/zx
+DEMO_SRC	= $(DEMO_DIR)/demo_sprites.c
+DEMOS		= mask2_50 mask2_25 load1_50 load1_25
+DEMO		?= mask2_50
+## Sprites in each demo: the most that never miss a frame, as measured by
+## `make zx-demos-max` (which fails when one of these no longer matches).
+DEMO_N_mask2_50	= 1
+DEMO_N_mask2_25	= 2
+DEMO_N_load1_50	= 1
+DEMO_N_load1_25	= 3
+## sprite type and frame rate from the target's stem, e.g. load1_25
+DEMO_VARIANT	= $(if $(findstring load1,$*),-DDEMO_LOAD1) -DDEMO_FPS=$(lastword $(subst _, ,$*))
+## the demo source places up to 35 sprites (DEMO_MAX)
+DEMO_CFLAGS	= -DJSP_SPRITE_REGISTRY_SIZE=35 $(DEMO_VARIANT)
+
+## (the Makefile is a prerequisite because the sprite counts are set in it)
+$(BUILD_DIR)/demo_%.tap: $(DEMO_SRC) $(LIB_SRCS) $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM) Makefile | $(BUILD_STAMP)
+	echo Building $@...
+	$(ZCC) $(CFLAGS) $(LDFLAGS) $(DEMO_CFLAGS) -DDEMO_SPRITES=$(DEMO_N_$*) \
+		$(filter-out Makefile,$^) -o $(@:.tap=.bin) -create-app
+
+## the same demo, searching for its largest sprite count (zx-demos-max)
+$(BUILD_DIR)/democal_%.tap: $(DEMO_SRC) $(LIB_SRCS) $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM) | $(BUILD_STAMP)
+	echo Building $@...
+	$(ZCC) $(CFLAGS) $(LDFLAGS) $(DEMO_CFLAGS) -DDEMO_CALIBRATE \
+		$^ -o $(@:.tap=.bin) -create-app
+
+# Build the four showcase demos: the most MASK2 / LOAD1 sprites at 50 and 25 fps (build/demo_*.tap)
+zx-demos: $(DEMOS:%=$(BUILD_DIR)/demo_%.tap)
+
+# Build + launch one showcase demo in FUSE (usage: make zx-run-demo DEMO=mask2_50)
+zx-run-demo: $(BUILD_DIR)/demo_$(DEMO).tap
+	$(FUSE) $(BUILD_DIR)/demo_$(DEMO).tap
+
+## zx-demos-max runs two things per demo.  The -DDEMO_CALIBRATE build tries 1,
+## 2, 3... sprites, each for one whole repeat of the movement, until an update
+## misses its frame (tools/zx-demo-max.jds prints the longest update of every
+## count).  Then the demo itself runs 3000 updates (tools/zx-demo-check.jds).
+DEMO_RUN	= $(JNEXT) --headless --machine $(JNEXT_MACHINE) $(JNEXT_SDARG) \
+		  --delayed-automatic-exit-frames 40000
+DEMO_GREP	= grep -o 'DEMO [a-z_]*=[0-9]*\( [a-z_]*=[0-9]*\)*'
+
+# Measure headless the most sprites each showcase demo can hold, and check the four demos hold theirs
+zx-demos-max: $(DEMOS:%=$(BUILD_DIR)/democal_%.tap) $(DEMOS:%=$(BUILD_DIR)/demo_%.tap)
+	@echo "== ZX showcase demos: longest update in T-states (a frame is 69888), updates that missed their frame =="
+	@fail=0; for d in $(DEMOS); do \
+		out=$$($(DEMO_RUN) --load $(BUILD_DIR)/democal_$$d.tap --map $(BUILD_DIR)/democal_$$d.map \
+			--script tools/zx-demo-max.jds 2>&1 | $(DEMO_GREP)); \
+		echo "$$out" | sed -n "s/^DEMO sprites=/  $$d  search: sprites=/p"; \
+		max=$$(echo "$$out" | sed -n 's/^DEMO max=//p'); \
+		chk=$$($(DEMO_RUN) --load $(BUILD_DIR)/demo_$$d.tap --map $(BUILD_DIR)/demo_$$d.map \
+			--script tools/zx-demo-check.jds 2>&1 | $(DEMO_GREP)); \
+		echo "  $$d  demo:   $${chk#DEMO }"; \
+		case "$$chk" in *" late=0") ;; *) echo "  $$d  FAIL: the demo missed frames (or did not run)"; fail=1 ;; esac; \
+		has=$$(echo "$$chk" | sed -n 's/^DEMO sprites=\([0-9]*\) .*/\1/p'); \
+		if [ -n "$$max" ] && [ "$$max" = "$$has" ]; then echo "  $$d  most sprites: $$max"; \
+		else echo "  $$d  FAIL: most sprites: $${max:-unknown (the search did not run)}, the demo has $${has:-?}"; fail=1; fi; \
+	done; \
+	if [ $$fail -eq 0 ]; then echo "ZX showcase demos: all four hold their frame rate with the most sprites they can"; \
+	else echo "ZX showcase demos: FAILURES — see DEMO_N_* in the Makefile"; exit 1; fi
+
+## The same demo on SP1 (-DDEMO_SP1; z88dk new C library, as the SP1 benchmark),
+## searching for its largest sprite count.  No JSP sources.
+$(BUILD_DIR)/democal_sp1_%.tap: $(DEMO_SRC) $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM) | $(BUILD_STAMP)
+	echo Building $@...
+	$(ZCC) -vn -SO3 --max-allocs-per-node200000 -startup=31 -clib=sdcc_iy -m \
+		-DDEMO_SP1 -DDEMO_CALIBRATE $(DEMO_VARIANT) $^ -o $(@:.tap=.bin) -create-app
+
+# Measure headless the most sprites SP1 holds in the same four demos (JSP-vs-SP1 comparison)
+zx-demos-max-sp1: $(DEMOS:%=$(BUILD_DIR)/democal_sp1_%.tap)
+	@echo "== SP1 in the showcase demos: longest update in T-states (a frame is 69888), updates that missed their frame =="
+	@for d in $(DEMOS); do \
+		$(DEMO_RUN) --load $(BUILD_DIR)/democal_sp1_$$d.tap --map $(BUILD_DIR)/democal_sp1_$$d.map \
+			--script tools/zx-demo-max.jds 2>&1 | $(DEMO_GREP) \
+			| sed -e "s/^DEMO sprites=/  $$d  search: sprites=/" -e "s/^DEMO max=/  $$d  most sprites: /"; \
+	done
 
 ## ============================================================================
 ## CPC compile configuration
