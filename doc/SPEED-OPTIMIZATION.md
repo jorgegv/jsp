@@ -21,7 +21,7 @@ be filed once the ZX work is done and tested (stage 8).
 | Stage | What                                                                      | State       |
 |-------|---------------------------------------------------------------------------|-------------|
 | 0     | Measurement tooling, baseline, analysis, plan                             | done        |
-| 0b    | Equivalence stress test (correctness anchor)                              | merged; review fixes in progress |
+| 0b    | Equivalence stress test (correctness anchor)                              | done, merged (review fixes included) |
 | 0c    | Design review: two independent critiques, one with a working prototype    | done        |
 | 1     | Dirty-table walk + background-cell blit (T1-T5)                           | done, merged |
 | 2     | Covered-cell path: row lists, folded clip, new frame entry (T6-T9, T14)   | done, merged |
@@ -409,6 +409,17 @@ committed; `make zx-stress` replays the scenario and reports the first step
 whose hash differs.  The test itself is validated by mutation: single-line
 bugs are planted in the library one at a time and each must be caught.
 
+After its review the scenario also runs with interrupts on in four steps
+out of five (an IM 2 routine that writes below the stack and changes AF'),
+and its last 275 steps fill the display with a pattern before each step,
+so that the hash pins the exact set of cells redrawn.  `make
+zx-stress-layouts` links the same scenario again at other origins, one per
+position that puts a library table or object across a 256-byte page
+boundary, and every run must give the same trail: it catches bugs such as
+an 8-bit pointer step that one link layout hides.  With the stages 1-4
+library: `STRESS: PASS (1738 steps, hash E56759D5)` and `STRESS LAYOUTS:
+PASS (122 layouts)`.
+
 During development every stage is also checked by a differential run under
 `z88dk-ticks`, which needs no emulator and does thousands of cases per
 minute: the baseline assembly and the new assembly execute one redraw (or
@@ -417,8 +428,8 @@ the display file, the dirty table, the registers at exit and everything
 else in the 64K are compared.  That catches what a screen hash cannot see:
 a stray write, or a different set of cells marked dirty.
 
-Every stage is accepted only if the differential run, `make zx-stress` and
-`make zx-tests` pass, and `make cpc-tests` still passes for the CPC target.
+Every stage is accepted only if the differential run, `make zx-stress`,
+`make zx-stress-layouts` and `make zx-tests` pass, and `make cpc-tests` still passes for the CPC target.
 
 Contracts the optimized library keeps or adds:
 
