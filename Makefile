@@ -10,6 +10,7 @@
 #   zx-tests                 build every ZX test + run the ZX regressions
 #   zx-run-test  TEST=…      build + launch one ZX test in FUSE
 #   zx-stress                stress scenario: per-step display hashes vs the baseline trail
+#   zx-stress-layouts        the same, once per link layout (library tables across page boundaries)
 #   zx-bench[-mask2]         JSP redraw benchmarks (headless JNEXT)
 #   zx-bench-sp1[-mask2]     SP1 comparison benchmarks
 #   zx-bench[-sp1]-profile   T-state profile of a benchmark's sprite phase
@@ -78,7 +79,7 @@ BIN_ASSET_OBJS	= $(BIN_ASSET_ASMS:.asm=.o)
 .SILENT:
 MAKEFLAGS 	+= --no-print-directory -j4
 
-.PHONY: help default build build-zx clean zx-run zx-run-jnext zx-profile zx-stress \
+.PHONY: help default build build-zx clean zx-run zx-run-jnext zx-profile zx-stress zx-stress-layouts \
 	zx-tests zx-run-test zx-bench zx-bench-mask2 zx-bench-sp1 zx-bench-sp1-mask2 \
 	zx-bench-profile zx-bench-sp1-profile zx-demos zx-run-demo zx-demos-max zx-demos-max-sp1 \
 	cpc-tests cpc-run-test cpc-artifact-check cpc-clip-check cpc-perf-matrix cpc-cell-model-archive
@@ -216,8 +217,9 @@ ZX_SHOT_FRAMES_test_foreground_tiles = 1200
 # the bench's sprites stop after phase B (about frame 4500); before that the
 # screen is phase A's blank full redraws
 ZX_SHOT_FRAMES_test_redraw_bench     = 9000
-# the stress scenario ends at about frame 16700; its last frame shows the final
-# hash, so this one screenshot stands for the whole run
+# the stress scenario ends at about frame 16800 (18500 at most: its per-step
+# delay depends on where it is linked); its last frame shows the final hash, so
+# this one screenshot stands for the whole run
 ZX_SHOT_FRAMES_test_stress           = 37000
 
 ## NOTE: --delayed-screenshot-frames and --delayed-automatic-exit-frames are both
@@ -355,6 +357,38 @@ zx-stress: $(BUILD_DIR)/test_stress_trail.tap
 		$(call STRESS_WHY,$(BUILD_DIR)/test_stress); \
 		echo "STRESS: FAIL - $$why"; exit 1; \
 	fi
+
+## Link layouts.  The scenario lays out by hand, across page boundaries, the
+## data it hands to the library; where the library's own data falls is up to
+## the linker.  Here the same objects are linked again at other origins, chosen
+## by tools/zx-stress-layouts.pl from the map of the normal build so that every
+## table, buffer and 16-bit variable of the library lies across a page boundary
+## (a table: at every byte offset of an entry), and the scenario is run once
+## per origin.  Every trail must be the baseline: the hashes do not depend on
+## where the program is.  The frame interrupts fall elsewhere in every run too
+## (link_delay() in the test).  About 50 runs; the first that differs ends the
+## sweep.
+STRESS_LAYOUT	= $(STRESS_DIR)/layout
+STRESS_LAYOUTS	?=
+
+# Run the stress scenario once per link layout (the same objects at other origins: every table of the library across a page boundary), each trail vs the baseline (STRESS_LAYOUTS="<shift> ...": those origins only)
+zx-stress-layouts: $(BUILD_DIR)/test_stress_trail.tap
+	[ -f $(STRESS_REF) ] || { echo "STRESS LAYOUTS: FAIL - no baseline trail $(STRESS_REF) (make zx-stress STRESS_UPDATE=1 writes it)"; exit 1; }; \
+	perl tools/zx-stress-layouts.pl $(BUILD_DIR)/test_stress_trail.map $(STRESS_LAYOUTS) > $(STRESS_LAYOUT).list \
+		|| { echo "STRESS LAYOUTS: FAIL - no layout list"; exit 1; }; \
+	n=0; while read -r shift org what <&3; do \
+		$(ZCC) $(LDFLAGS) -zorg=$$org $(STRESS_DIR)/test_stress_trail.o $(STRESS_LIB_OBJS) -o $(STRESS_LAYOUT).bin -create-app </dev/null \
+			&& perl tools/zx-stress-layouts.pl --check $(STRESS_LAYOUT).map $$what \
+			|| { echo "STRESS LAYOUTS: FAIL - layout +$$shift ($$what) could not be built"; exit 1; }; \
+		$(call STRESS_RUN,$(STRESS_LAYOUT).tap,$(STRESS_LAYOUT).map,$(STRESS_LAYOUT)); \
+		if ! cmp -s $(STRESS_REF) $(STRESS_LAYOUT).trail; then \
+			$(call STRESS_WHY,$(STRESS_LAYOUT)); \
+			echo "STRESS LAYOUTS: FAIL - layout +$$shift ($$what): $$why"; exit 1; \
+		fi; \
+		printf "  +%-3s  %s\n" "$$shift" "$$what"; \
+		n=$$((n + 1)); \
+	done 3< $(STRESS_LAYOUT).list; \
+	sed -n 's/^STRESS steps=\(.*\) hash=\(.*\)$$/STRESS LAYOUTS: PASS ('$$n' layouts, \1 steps, hash \2)/p' $(STRESS_REF)
 
 # Build + run the JSP redraw benchmark headless in JNEXT
 zx-bench: $(BUILD_DIR)/test_redraw_bench.tap

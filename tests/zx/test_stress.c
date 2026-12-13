@@ -40,6 +40,11 @@
 //   make zx-stress                 build the -DSTRESS_TRAIL variant, run it and
 //                                  compare the trail with tests/refs/zx/test_stress.trail
 //   make zx-stress STRESS_UPDATE=1 rewrite that baseline (a deliberate change only)
+//   make zx-stress-layouts         the same run once per link layout: the same
+//                                  objects at other origins, so that the tables
+//                                  of the library lie across page boundaries
+//                                  (tools/zx-stress-layouts.pl) and the
+//                                  interrupts fall elsewhere (link_delay())
 //
 // -DSTRESS_STOP_AT=<n> stops right after step n with the screen left as
 // rendered, to look at the first step that differs.  Linked with the library
@@ -204,6 +209,9 @@ static uint8_t ints_enabled( void ) __naked {
 // damage shows in the frames that follow.
 // Where the interrupts fall depends on the speed of the library, so this part
 // of the anchor is a sample (thousands of interrupts per run), not a sweep.
+// Every layout of `make zx-stress-layouts` is another sample: link_delay()
+// makes every step begin later by a time that depends on where the program is
+// linked.
 //
 // The other steps run with the interrupts disabled.  A library call must
 // leave the interrupt state as it found it, whichever it was: chk_ints() looks
@@ -270,6 +278,27 @@ static void im2_init( void ) {
 static void chk_ints( void ) {
     if ( ints_enabled() != ints_on )
         int_bad = 1;
+}
+
+// A delay of 271 T-states per unit of the low byte of an address of the
+// program, a frame at most.  Every step begins with one, so that the frame
+// interrupts fall elsewhere in every link layout.  One delay at the start of
+// the run is not enough (measured: 91 T-states there, and from the 21st
+// interrupt on they all fall where they did): the stack and the display file
+// are in contended memory, where the ULA holds every access until its own 8
+// T-state slot, and two runs that are a little apart end up in step.
+static void link_delay( void ) __naked {
+    __asm
+    ld b,_stress_isr & 0xFF
+    inc b
+link_delay_loop:
+    ld a,16
+link_delay_unit:
+    dec a
+    jr nz,link_delay_unit
+    djnz link_delay_loop
+    ret
+    __endasm;
 }
 
 /////////////////////////////////////////////////////////////////////////
@@ -1767,8 +1796,9 @@ static void finale( void ) {
     jsp_invalidate_rect( &full_screen );
 }
 
-// the interrupt state of the step that begins
+// the interrupt state of the step that begins; call with the interrupts disabled
 static void next_ints( void ) {
+    link_delay();
     int_bad = 0;
     ints_on = INTS_ON( step + 1 );
     if ( ints_on )
