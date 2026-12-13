@@ -30,10 +30,17 @@ _jsp_draw_mask2lb:
 
 	push de		;; restore ret addr
 
-;  a = hor rot table
-; bc = graphic disp
-; hl = graphic def ptr
-; de = left graphic def ptr
+;; Register entries:
+;;   _JSP_DRAW_MASK2LB      A = rotation table page, HL = graphic,
+;;                          BC = destination (cc_scratch): needed only when
+;;                          A == jsp_rottbl/256 - 2 (x-aligned sprite), which
+;;                          goes to _JSP_DRAW_MASK2NR and writes THROUGH BC
+;;   _JSP_DRAW_MASK2LB_ALT  D = rotation table page (of a rotated sprite: no
+;;                          x-aligned test), HL = graphic.  Also draws a right
+;;                          border: next page, graphic of the last column.
+;;                          The entry lib/zx/jsp_covered.asm calls
+;; The rotated body writes to cc_scratch by address.  Destroys AF, BC, E, HL
+;; and B' (the border mask waits there).  No stack; IX and IY are not used.
 
 _JSP_DRAW_MASK2LB:
 

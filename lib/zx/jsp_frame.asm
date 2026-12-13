@@ -51,6 +51,8 @@
 ;;         struct jsp_sprite_s *sp = jsp_sprite_registry[ i ];
 ;;         struct jsp_zx_frame *fs;
 ;;         uint8_t xrot, yrot, ismask2, cs;
+;;         uint8_t r0, c0, r1, c1;             // footprint: first and last cell
+;;         uint8_t rmin, rmax, cmin, cmax;     // visible rectangle
 ;;
 ;;         if ( !sp->flags.initialized || !sp->flags.active )
 ;;             continue;

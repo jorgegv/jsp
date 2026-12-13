@@ -10,8 +10,8 @@
 //
 // The five JSP tables are packed into one contiguous block (ROTTBL + BTT
 // + DTT + FTT + BAT, 6080 bytes); the program area and free RAM sit
-// contiguously below that block.  ROTTBL stays 256-aligned
-// (jsp_current_rottbl_msb is derived from its high byte).
+// contiguously below that block.  ROTTBL stays 256-aligned (the code
+// handles a rotation table as one byte, the high byte of its address).
 //
 // The block's location is a compile-time choice; the names refer to the
 // Z80's 16K memory slots.  Both layouts are valid in 48K and 128K mode
@@ -100,7 +100,11 @@ __at( BAT_ADDR ) uint8_t jsp_bat[ JSP_GRID_CELLS ];
 
 // rottbl parameter does not change while drawing a full sprite, so better
 // to set it up in a global once at the beginning instead of passing it
-// around as a parameter
+// around as a parameter.
+// CPC only: lib/cpc/jsp_covered*.asm sets it for each composited sprite.  On
+// ZX nothing sets it any more (the redraw hands the rotation page to the
+// kernels in a register); only the __smallc entries of lib/zx/jsp_draw_*.asm,
+// which the library does not call, still read it.
 uint8_t jsp_current_rottbl_msb;
 
 // Sprite type tags.  In the recompositing model the compositing code is C

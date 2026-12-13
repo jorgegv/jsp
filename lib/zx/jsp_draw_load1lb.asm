@@ -29,9 +29,17 @@ _jsp_draw_load1lb:
 
 	push de		;; restore ret addr
 
-;  a = hor rot table
-; bc = graphic disp
-; hl = graphic def ptr
+;; Register entries:
+;;   _JSP_DRAW_LOAD1LB      A = rotation table page, HL = graphic,
+;;                          BC = destination (cc_scratch): needed only when
+;;                          A == jsp_rottbl/256 - 2 (x-aligned sprite), which
+;;                          goes to _JSP_DRAW_LOAD1NR and writes THROUGH BC
+;;   _JSP_DRAW_LOAD1LB_ALT  D = rotation table page (of a rotated sprite: no
+;;                          x-aligned test), HL = graphic.  Also draws a right
+;;                          border: next page, graphic of the last column.
+;;                          The entry lib/zx/jsp_covered.asm calls
+;; The rotated body writes to cc_scratch by address.  Destroys AF, E, HL.
+;; No stack; BC, IX, IY and the alternate set are not used.
 
 _JSP_DRAW_LOAD1LB:
 

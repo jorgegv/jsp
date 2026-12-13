@@ -20,9 +20,13 @@ _jsp_draw_mask2nr:
 
 	push de		;; restore ret addr
 
-;  a = hor rot table
-; bc = graphic disp
-; hl = graphic def ptr
+;; Register entry:
+;;   HL = graphic, (mask, graph) pairs
+;;   BC = destination: its 8 bytes are read and written THROUGH BC.  The
+;;        rotated kernels destroy BC, so lib/zx/jsp_covered.asm loads it with
+;;        cc_scratch right before every call
+;; Destroys AF, E, HL; BC stays.  IX is saved on the stack; IY and the
+;; alternate set are not used.
 
 _JSP_DRAW_MASK2NR:
 

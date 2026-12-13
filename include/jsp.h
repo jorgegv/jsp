@@ -244,8 +244,9 @@ void jsp_registry_reset( void );
 
 // ZX: per-sprite per-frame precomputed compositing data.  jsp_redraw_begin()
 // (lib/zx/jsp_frame.asm) fills one entry, in registry order, for each sprite
-// that is initialized, active and visible.  The field offsets are fixed:
-// the assembly reads them (lib/zx/jsp_redraw.asm, lib/zx/jsp_covered.asm).
+// that is initialized, active and visible.  The field offsets are fixed
+// (asserted in lib/jsp_composite.c): lib/zx/jsp_frame.asm writes them,
+// lib/zx/jsp_redraw.asm, jsp_draw_direct.asm and jsp_covered.asm read them.
 struct jsp_zx_frame {
     // visible rectangle: the footprint cut to the screen and to the sprite's
     // clip rectangle (never empty)
