@@ -21,6 +21,10 @@ from cpco import (Config, STRUCT_LO, STRUCT_HI, DATA_LO, DATA_HI, BTT, DTT, FTT,
 KINDS = ['default', 'alldirty', 'sparse', 'nosprites', 'regfull', 'clipall', 'fg',
          'piled', 'aligned', 'edges', 'tall', 'wide', 'onecol', 'samerow', 'types',
          'clipdegen', 'huge']
+# kinds for the deferred operations only: 'samefp' starts sprites on cell
+# boundaries and makes most moves small (diff.setup_defer), so that a move
+# keeps or just changes the cell footprint
+DEFER_KINDS = ['samefp']
 
 
 class Knobs:
@@ -79,6 +83,8 @@ class Knobs:
             self.clip, self.clip_weird = 1.0, 0.9
         elif k == 'huge':
             self.huge, self.edges = 0.5, 0.5
+        elif k == 'samefp':
+            self.xaligned, self.cellaligned, self.yaligned = 0.5, 0.5, 0.5
 
 
 class Scenario:

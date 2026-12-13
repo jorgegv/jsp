@@ -229,7 +229,13 @@ class Pair:
                     m[cl:cl + 4] = sc.mem[cl:cl + 4]
         x = rng.choice([rng.randint(0, c.width + 32), rng.randint(0, 0xFFFF), c.width - rng.randint(0, 24)])
         y = rng.choice([rng.randint(0, 215), rng.randint(0, 255), rng.randint(0, 24) * 8])
-        if rng.random() < 0.3:      # a small move: the footprint may stay
+        if sc.k.kind == 'samefp' and rng.random() < 0.85:
+            # a move within about a cell: the footprint stays or just changes
+            # (first byte or cell column, the y alignment class, the cell row)
+            cw = 8 if c.cm == 'pixel' else c.ppb
+            x = (w16(sc.mem, sp + 2) + rng.randint(-cw - 1, cw + 1)) & 0xFFFF
+            y = (sc.mem[sp + 4] + rng.choice([0, 0, rng.randint(-9, 9)])) & 0xFF
+        elif rng.random() < 0.3:    # a small move: the footprint may stay
             x = (w16(sc.mem, sp + 2) + rng.randint(-3, 3)) & 0xFFFF
             y = (sc.mem[sp + 4] + rng.randint(-3, 3)) & 0xFF
         cl = w16(sc.mem, sp + 12)
@@ -270,7 +276,7 @@ def main():
     ap.add_argument('--new', required=True)
     ap.add_argument('--cfg', required=True)
     ap.add_argument('--op', default='redraw', choices=['redraw', 'chain', 'defer'])
-    ap.add_argument('--kind', default='default', choices=gen.KINDS)
+    ap.add_argument('--kind', default='default', choices=gen.KINDS + gen.DEFER_KINDS)
     ap.add_argument('--n', type=int, default=200)
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--ints', action='store_true')
