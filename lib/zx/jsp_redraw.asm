@@ -9,14 +9,17 @@
 ;;   - foreground cell, or no sprite of the row's list covers it  -> blit
 ;;     the BTT tile and the BAT attribute straight to the screen (the
 ;;     common case: the whole initial redraw and every sprite trail)
-;;   - covered by a sprite -> composited and drawn by the sprite loop of
-;;     lib/zx/jsp_covered.asm
+;;   - covered by one sprite -> drawn straight to the screen by the kernels
+;;     of lib/zx/jsp_draw_direct.asm
+;;   - covered by two or more -> composited in a scratch buffer and copied
+;;     to the screen (lib/zx/jsp_covered.asm)
 ;;
-;; One store per cell => flicker-free.  See jsp_composite.c / ENGINE.md.
+;; Each byte of a cell is written once => flicker-free.  See ENGINE.md.
 ;;
 ;; The walk state lives in registers and, around the cell code, on the
-;; stack.  IX is not used; IY is (the row list build and the compositor),
-;; and JSP does not preserve it.
+;; stack.  IX is saved at entry and restored at exit (the cells with one
+;; sprite use it); IY is used (the row list build and the cell code), and
+;; JSP does not preserve it.
 ;;
 ;; C reference of what the routine computes:
 ;;
@@ -39,9 +42,9 @@
 ;;                       background_cell( row, 8 * k + b );
 ;;               for ( b = 0; b < 8; b++ )   // then the other ones
 ;;                   if ( dirty & ~fg & ( 1 << b ) )
-;;                       // rd_spr_bits, lib/zx/jsp_covered.asm: composites
-;;                       // the cell, or background_cell() if no record of
-;;                       // the list holds its column
+;;                       // rd_spr_bits, lib/zx/jsp_covered.asm: draws the
+;;                       // sprites on the cell, or background_cell() if no
+;;                       // record of the list holds its column
 ;;                       sprite_row_cell( row, 8 * k + b );
 ;;           }
 ;;       }
@@ -108,6 +111,8 @@
 
 ; void jsp_redraw( void );
 _jsp_redraw:
+	ld (rd_saved_ix),ix		; IX is used by the cells with one sprite
+					; (lib/zx/jsp_draw_direct.asm)
 	call _jsp_redraw_begin		; fill jsp_zx_frames[], set _jsp_frame_count
 
 	;; A row that no sprite crosses runs the background loop for every dirty
@@ -140,6 +145,7 @@ rd_walk_next:
 	jp nz,rd_walk
 
 	;; the DTT is all 0 again: every dirty byte was cleared when it was read
+	ld ix,(rd_saved_ix)
 	ret
 
 ;; ---- dirty row: its 4 DTT bytes of 8 cells ----
@@ -470,3 +476,6 @@ rd_split_fg:
 	push bc				; where the second loop starts; popped by the loop's exit
 	ld c,e				; C = the dirty foreground cells (not 0)
 	jp rd_bg_bits
+
+	section bss_compiler
+rd_saved_ix:	ds 2			; the caller's IX

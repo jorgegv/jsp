@@ -5,7 +5,9 @@
 ;; lib/zx/jsp_redraw.asm): the dirty cells of a DTT byte that are not
 ;; foreground are looked up in the row's sprite list (jsp_zx_row_list, built
 ;; by jsp_redraw for the row).  A cell that no record of the list holds is a
-;; background cell (rd_bg_cell, in jsp_redraw.asm).  A covered cell is
+;; background cell (rd_bg_cell, in jsp_redraw.asm).  A cell that exactly one
+;; record holds is drawn straight to the screen (dc_single_ixl, in
+;; lib/zx/jsp_draw_direct.asm).  A cell that two or more records hold is
 ;; composited here:
 ;;
 ;;   - seed an 8-byte scratch with the BTT background tile
@@ -34,6 +36,12 @@
 ;;       uint8_t L0 = L0_BASE( row ) | col;      // ( row & 7 ) << 5 | col
 ;;       uint8_t *rec = jsp_zx_row_list;
 ;;       uint8_t attr, covered = 0;
+;;       n = number of records of the list, end marker aside, with
+;;           (uint8_t)( L0 - rec[ 0 ] ) < rec[ 1 ];
+;;       if ( n == 1 ) {                         // dc_single_ixl: the same cell,
+;;           single_sprite_cell( row, col, f, L0 - rec[ 0 ] );  // without the
+;;           return;                             // scratch
+;;       }
 ;;       for ( ;; rec += 4 ) {
 ;;           if ( (uint8_t)( L0 - rec[ 0 ] ) >= rec[ 1 ] )
 ;;               continue;                       // column not in the record
@@ -88,6 +96,7 @@
 	extern rd_smc_scr_hi
 	extern rd_smc_attr_hi
 	extern rd_smc_bat_hi
+	extern dc_single_ixl		; cell with one sprite (lib/zx/jsp_draw_direct.asm)
 
 	public rd_spr_bits
 	public cc_scratch		; compositing buffer; the jsp_draw_* kernels
@@ -127,7 +136,46 @@ cc_first:
 	dec d
 	jp z,rd_bg_cell			; end marker: no sprite covers the cell
 
-	;; ---- covered cell ----
+	;; ---- covered cell: is there a second sprite on it? ----
+	ld ixl,a			; col - cmin of the first covering record
+	inc hl
+	ld e,(hl)			; DE -> the cell part of its frame entry
+cc_second_next:
+	inc hl
+	ld a,b
+	sub (hl)
+	inc hl
+	cp (hl)
+	jr c,cc_second
+	inc hl
+	inc hl
+	jp cc_second_next
+cc_second:
+	ld a,(hl)
+	inc a				; 0xFF columns: the end marker
+	jp z,dc_single_ixl		; one sprite: straight to the screen
+					; (lib/zx/jsp_draw_direct.asm)
+
+	;; ---- cell covered by two or more sprites: composited in the scratch ----
+	;; Back to the first covering record (there is one: no end marker test).
+	ld hl,_jsp_zx_row_list
+	ld a,b
+	sub (hl)
+	inc hl
+	cp (hl)
+	jr c,cc_multi
+cc_multi_next:
+	inc hl
+	inc hl
+	inc hl
+	ld a,b
+	sub (hl)
+	inc hl
+	cp (hl)
+	jr nc,cc_multi_next
+cc_multi:
+	inc hl
+	ld d,(hl)			; high byte of the record's pointer
 	;; The kernels destroy BC: the loop's B and C wait on the stack.  The
 	;; cell's attribute is kept in IYL, which the kernels do not touch.
 	push bc
