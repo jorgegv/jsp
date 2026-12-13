@@ -1,8 +1,9 @@
 ;; jsp_redraw — flicker-free single-pass recompositing (assembly)
 ;;
-;; Reuses the byte-skip DTT-walk pattern of the original jsp_redraw.asm.
-;; jsp_redraw_begin() (C) first precomputes jsp_frame_sprites[] for the
-;; frame.  Then, for every dirty cell:
+;; jsp_redraw_begin() first precomputes jsp_frame_sprites[] for the frame.
+;; The dirty table (DTT, 4 bytes per character row) is then walked a row at
+;; a time: a row with no dirty cell is skipped with one test of its 4 bytes.
+;; For every dirty cell:
 ;;
 ;;   - foreground cell, or no active sprite covers it  -> blit the BTT
 ;;     tile and the BAT attribute straight to the screen (the common
@@ -40,10 +41,46 @@ _jsp_redraw:
 					; preserve the C caller's frame pointer
 	call _jsp_redraw_begin		; fill jsp_frame_sprites[], set _jsp_frame_count
 
-	xor a
-	ld (rd_g),a			; g = 0
+	ld hl,_jsp_dtt
 
-;; ---- per-group loop: 96 groups of 8 cells ----
+;; ---- per-row loop: 24 rows of 4 DTT bytes ----
+;; The DTT is 96 bytes that end at the last byte of their page (asserted in
+;; lib/jsp_data.c): HL is stepped with INC L, and the INC L that leaves the
+;; last row wraps L to 0, which ends the walk.
+rd_walk:
+	ld a,(hl)
+	inc l
+	or (hl)
+	inc l
+	or (hl)
+	inc l
+	or (hl)
+	jr nz,rd_walk_dirty		; some cell of this row is dirty
+rd_walk_next:
+	inc l
+	jp nz,rd_walk
+
+	;; clear the DTT (96 bytes) for the next frame
+	ld hl,_jsp_dtt
+	ld d,h
+	ld e,l
+	inc de
+	ld (hl),0
+	ld bc,95
+	ldir
+	pop ix				; restore the C caller's frame pointer
+	ret
+
+;; ---- dirty row: its 4 groups of 8 cells ----
+;; HL -> the row's last DTT byte, so L - low(_jsp_dtt + 3) = 4 * row = the
+;; index of the row's first group.
+rd_walk_dirty:
+	push hl				; DTT pointer: the cell code destroys every register
+	ld a,l
+	sub (_jsp_dtt + 3) % 256
+	ld (rd_g),a			; g = 4 * row
+
+;; ---- per-group loop: the 4 groups of 8 cells of a dirty row ----
 ;; The per-bit loop holds its state in the MAIN register set:
 ;;   B = bit counter (8 -> 0, djnz)   C = dtt byte (rrc per bit, CY=dirty)
 ;;   D = ftt byte (rrc per bit, CY=fg) HL = cell index (inc per bit)
@@ -125,19 +162,10 @@ rd_group_next:
 	ld a,(rd_g)
 	inc a
 	ld (rd_g),a
-	cp 96
-	jp c,rd_group
-
-	;; clear the DTT (96 bytes) for the next frame
-	ld hl,_jsp_dtt
-	ld d,h
-	ld e,l
-	inc de
-	ld (hl),0
-	ld bc,95
-	ldir
-	pop ix				; restore the C caller's frame pointer
-	ret
+	and 3
+	jp nz,rd_group			; next group of the same row
+	pop hl				; HL -> the row's last DTT byte
+	jp rd_walk_next
 
 ;; ---- dirty cell (out-of-line; loop state in MAIN) ------------------
 rd_dirty:

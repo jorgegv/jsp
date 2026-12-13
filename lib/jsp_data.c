@@ -51,6 +51,16 @@
     #define BAT_ADDR		0xE840
 #endif
 
+// Layout facts the ZX assembly relies on.  It sees the tables only as
+// link-time symbols and cannot check them, so they are checked here: a
+// false one stops the build (negative array size).
+#ifdef JSP_TARGET_ZX
+// lib/zx/jsp_redraw.asm walks the DTT with INC L and ends the walk when L
+// wraps to 0: the 96 bytes must be the last 96 bytes of a page
+typedef char jsp_layout_dtt_is_the_last_96_bytes_of_a_page[
+    ( JSP_DTT_BYTES == 96 && ( DTT_ADDR & 0xFF ) == 0xA0 ) ? 1 : -1 ];
+#endif
+
 // rotation tables (one (in-byte,carry) page-pair per shift phase)
 __at( ROTTBL_ADDR ) uint8_t jsp_rottbl[ JSP_SHIFT_PHASES * 2 * 256 ];
 
