@@ -340,14 +340,24 @@ mark_mask_tbl:
 ;;         return sp->flags.registered;
 ;;     if ( !sp->flags.registered )
 ;;         jsp_register_sprite( sp );
-;;     if ( sp->flags.active )
+;;     same = 0;
+;;     if ( sp->flags.active ) {
 ;;         mark_footprint_dirty( sp, 0 );      // old position, unclipped
+;;         same = ( xpos >> 3 ) == ( sp->xpos >> 3 ) &&
+;;                ( ypos >> 3 ) == ( sp->ypos >> 3 ) &&
+;;                ( ( ypos & 7 ) != 0 ) == ( ( sp->ypos & 7 ) != 0 );
+;;     }
 ;;     sp->xpos = xpos;
 ;;     sp->ypos = ypos;
 ;;     sp->flags.active = 1;
-;;     mark_footprint_dirty( sp, sp->clip );   // new position, clipped
+;;     if ( !same )
+;;         mark_footprint_dirty( sp, sp->clip );   // new position, clipped
 ;;     return sp->flags.registered;     // 0: registry full, sprite not composited
 ;; }
+;;
+;; 'same': the footprint depends on the position only through xpos >> 3,
+;; ypos >> 3 and ( ypos & 7 ) != 0, so the old mark, which is unclipped,
+;; already holds every cell that the clipped new mark would set.
 ;;
 ;; The assembly stores the new position before it marks the old footprint,
 ;; which it computes from the old position, kept in registers.
@@ -386,10 +396,28 @@ defer_common:
 	ld a,e
 	ld e,(hl)			; E = old xpos
 	ld (hl),a			; sp->xpos = xpos
-	inc hl
+	xor e
+	and 0xF8			; NZ: xpos >> 3 changes
+	inc hl				; (INC HL and LD keep the flags)
 	ld a,d
 	ld d,(hl)			; D = old ypos
 	ld (hl),a			; sp->ypos = ypos
+	jr nz,defer_two
+	xor d
+	and 0xF8
+	jr nz,defer_two			; ypos >> 3 changes
+	dec d				; with the same ypos >> 3, ( ypos & 7 ) != 0
+	ld a,(hl)			; changes if and only if ( ypos - 1 ) >> 3 does
+	dec a
+	xor d
+	inc d
+	and 0xF8
+	jr nz,defer_two
+	inc hl				; same footprint: mark it once, unclipped
+	push hl				; (&sp->flags, for the return value)
+	ld hl,0
+	jr defer_mark
+defer_two:
 	inc hl				; HL = &sp->flags
 	push hl
 	push bc
@@ -413,7 +441,8 @@ defer_clip:				; HL = &sp->clip
 	inc hl
 	ld h,(hl)
 	ld l,a				; HL = sp->clip
-	call mark_fp			; mark the NEW footprint (clipped)
+defer_mark:
+	call mark_fp			; mark the NEW footprint (clipped), or the only one
 	pop hl				; HL = &sp->flags
 defer_return:
 	ld a,(hl)			; return sp->flags.registered (bit 2)
