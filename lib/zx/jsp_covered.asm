@@ -15,11 +15,14 @@
 ;; and resets jsp_cc_row_active_row so the first covered cell rebuilds the
 ;; row-sweep set.
 ;;
-;; struct jsp_sprite_frame layout (16 bytes), offsets used here:
-;;   +0 r0  +1 c0  +2 r1  +3 c1  +4 cs  +5 ismask2  +6 rottbl_msb
+;; struct jsp_sprite_frame layout (16 bytes), as the ZX code uses it (see
+;; lib/zx/jsp_frame.asm), offsets used here:
+;;   +0 rmin  +1 cmin  +2 rmax  +3 cmax  +4 cs  +5 ismask2  +6 rottbl_msb
 ;;   +7 cols  +8 color  +9 color_mask  +10 base(w)  +12 rowstride(w)
-;;   +14 clip(w)
-;; struct jsp_rect: +0 row  +1 col  +2 width  +3 height
+;;   +14 r0  +15 c0
+;; [rmin,rmax] x [cmin,cmax] is the sprite's visible rectangle (footprint
+;; cut to the screen and to its clip rectangle); (r0,c0) is the footprint
+;; origin.
 
 	section code_compiler
 
@@ -131,16 +134,8 @@ cc_comp_loop:
 	jp c,cc_col_ok
 	jp nz,cc_comp_next		; col > c1
 cc_col_ok:
-
-	;; clip rectangle test (if fs->clip != NULL)
-	ld l,(ix+14)
-	ld h,(ix+15)			; HL = clip pointer
-	ld a,h
-	or l
-	jr z,cc_clip_ok
-	call cc_clip_check		; Z = inside, NZ = outside
-	jp nz,cc_comp_next
-cc_clip_ok:
+	;; no clip test: [cmin,cmax] and the row set are already cut to the
+	;; sprite's clip rectangle (jsp_redraw_begin)
 
 	;; seed scratch with the BTT tile on the first covering sprite
 	ld a,(cc_covered)
@@ -174,12 +169,12 @@ cc_seeded:
 	ld a,(ix+9)
 	ld (cc_cmask),a			; color_mask
 
-	;; i = row - r0 ; j = col - c0
+	;; i = row - r0 ; j = col - c0  (footprint origin, not the visible one)
 	ld a,(cc_row)
-	sub (ix+0)
+	sub (ix+14)
 	ld (cc_i),a
 	ld a,(cc_col)
-	sub (ix+1)
+	sub (ix+15)
 	ld (cc_j),a
 
 	;; pdc = (j==0) ? 0 : (j>=cols) ? cols-1 : j
@@ -331,42 +326,6 @@ cc_do_draw:
 	add hl,de
 	ld a,(cc_attr)
 	ld (hl),a
-	ret
-
-;; ---- cc_clip_check ------------------------------------------------
-;; HL = struct jsp_rect* (row,col,width,height).  Returns Z if cell
-;; (cc_row,cc_col) is inside the rectangle, NZ otherwise.
-;; Trashes A,DE,HL.
-cc_clip_check:
-	ld a,(cc_col)
-	inc hl				; HL -> rect->col
-	cp (hl)				; CF if col < rect->col
-	jr c,cc_clip_out
-	ld a,(hl)			; rect->col
-	inc hl				; HL -> rect->width
-	add a,(hl)			; A = rect->col + width
-	ld d,a
-	ld a,(cc_col)
-	cp d				; CF if col < col+width (inside)
-	jr nc,cc_clip_out
-	dec hl
-	dec hl				; HL -> rect->row
-	ld a,(cc_row)
-	cp (hl)				; CF if row < rect->row
-	jr c,cc_clip_out
-	ld a,(hl)			; rect->row
-	inc hl
-	inc hl
-	inc hl				; HL -> rect->height
-	add a,(hl)			; A = rect->row + height
-	ld d,a
-	ld a,(cc_row)
-	cp d				; CF if row < row+height (inside)
-	jr nc,cc_clip_out
-	xor a				; Z = inside
-	ret
-cc_clip_out:
-	or 1				; NZ = outside
 	ret
 
 	section data_compiler
