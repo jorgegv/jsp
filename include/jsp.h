@@ -251,16 +251,19 @@ struct jsp_zx_frame {
     // clip rectangle (never empty)
     uint8_t  rmin, nrows;       // ofs +0,+1  rows rmin .. rmin + nrows - 1
     uint8_t  cmin, ncols;       // ofs +2,+3  columns cmin .. cmin + ncols - 1
-    // what the cell code reads (the row list records point here)
-    uint8_t  cs;                // ofs +4     cell graphic size (8 or 16)
-    uint8_t  ismask2;           // ofs +5
-    uint8_t  rottbl_msb;        // ofs +6
-    uint8_t  cols;              // ofs +7
-    uint8_t  color;             // ofs +8
-    uint8_t  color_mask;        // ofs +9
-    uint8_t *base;              // ofs +10    pixel base (pixels - yrot*cs/8)
-    uint16_t rowstride;         // ofs +12    (rows+1)*cs  (8-line col pad)
-    uint8_t  r0, c0;            // ofs +14,+15  footprint origin cell
+    // pixels - ypos * (bytes per pixel line: 1 LOAD1, 2 MASK2).  The graphic
+    // of screen row r of the sprite's column 0 is gv + r * cs, cs = cell
+    // graphic size (8 LOAD1, 16 MASK2), for any row r, clipped or not
+    uint8_t *gv;                // ofs +4
+    // what the cell code reads, in the order it reads it (the row list
+    // records point here)
+    uint8_t  kind;              // ofs +6     bit 7: MASK2 (else LOAD1); bit 6: xpos & 7 != 0
+    uint8_t *rowgraph;          // ofs +7     gv + row * cs: set by jsp_redraw for the row it is redrawing
+    uint8_t  dj;                // ofs +9     cmin - c0: sprite column of a cell = col - cmin + dj
+    uint8_t  cm, pre;           // ofs +10,+11  colour: attr = ( attr & cm ) | pre
+    uint8_t  page;              // ofs +12    rotation table page of xpos & 7 (not a table page if that is 0)
+    uint8_t  cols;              // ofs +13
+    uint16_t rowstride;         // ofs +14    (rows+1)*cs  (8-line col pad)
 };
 
 extern struct jsp_zx_frame jsp_zx_frames[ JSP_SPRITE_REGISTRY_SIZE ];

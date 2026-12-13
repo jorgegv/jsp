@@ -15,7 +15,8 @@
 ;; One store per cell => flicker-free.  See jsp_composite.c / ENGINE.md.
 ;;
 ;; The walk state lives in registers and, around the cell code, on the
-;; stack; nothing relies on IX/IY here.
+;; stack.  IX is not used; IY is (the row list build and the compositor),
+;; and JSP does not preserve it.
 ;;
 ;; C reference of what the routine computes:
 ;;
@@ -49,6 +50,7 @@
 ;;   // The sprites that cross a row, in registry order (= z-order): one
 ;;   // 4-byte record each, then an end marker.  L0_BASE( row ) is
 ;;   // ( row & 7 ) << 5, the screen low byte of the row's column 0.
+;;   // Each listed entry also gets its graphic pointer for this row.
 ;;   uint8_t build_row_list( row ) {
 ;;       uint8_t *rec = jsp_zx_row_list, n = 0;
 ;;       for ( i = 0; i < jsp_frame_count; i++ ) {
@@ -56,9 +58,11 @@
 ;;           if ( (uint8_t)( row - f->rmin ) < f->nrows ) {
 ;;               rec[ 0 ] = f->cmin | L0_BASE( row );
 ;;               rec[ 1 ] = f->ncols;
-;;               rec[ 2 ] = (uint16_t)&f->cs >> 8;       // the entry's
-;;               rec[ 3 ] = (uint16_t)&f->cs & 0xFF;     // cell part
+;;               rec[ 2 ] = (uint16_t)&f->kind >> 8;     // the entry's
+;;               rec[ 3 ] = (uint16_t)&f->kind & 0xFF;   // cell part
 ;;               rec += 4; n++;
+;;               // cs = 16 for MASK2 (kind bit 7), 8 for LOAD1
+;;               f->rowgraph = f->gv + row * ( f->kind & 0x80 ? 16 : 8 );
 ;;           }
 ;;       }
 ;;       // end marker: its column test passes for every cell of the row
@@ -85,7 +89,6 @@
 	extern _jsp_btt
 	extern _jsp_bat
 	extern rd_spr_bits		; sprite loop of a dirty byte (lib/zx/jsp_covered.asm)
-	extern cc_row			; row being walked, for the compositor
 
 	public _jsp_redraw
 	;; for the sprite loop: the background cell and its per-row operands
@@ -105,10 +108,6 @@
 
 ; void jsp_redraw( void );
 _jsp_redraw:
-	;; the covered-cell compositor clobbers IX: preserve the C caller's
-	;; frame pointer.  In memory, not on the stack: the compositor takes
-	;; 10 bytes of stack below the 4 this walk holds when it runs.
-	ld (rd_ix),ix
 	call _jsp_redraw_begin		; fill jsp_zx_frames[], set _jsp_frame_count
 
 	;; A row that no sprite crosses runs the background loop for every dirty
@@ -141,7 +140,6 @@ rd_walk_next:
 	jp nz,rd_walk
 
 	;; the DTT is all 0 again: every dirty byte was cleared when it was read
-	ld ix,(rd_ix)			; restore the C caller's frame pointer
 	ret
 
 ;; ---- dirty row: its 4 DTT bytes of 8 cells ----
@@ -192,31 +190,39 @@ rd_walk_dirty:
 
 	;; ---- the row's sprite list (frame with entries only) ----
 	;; The registers of the main set keep HL (the DTT pointer), DE = where
-	;; the next record goes and C = the row's L0 base; the frame entries
-	;; are walked in the alternate set: HL' = entry, B' = entries left,
-	;; C' = row, DE' = ZXF_SIZE - 1.
+	;; the next record goes, C = the row's L0 base and B = 8 * row; IY is
+	;; 16 * row.  The frame entries are walked in the alternate set:
+	;; HL' = entry, B' = entries left, C' = row, DE' = ZXF_SIZE - 1.
 	ld a,(_jsp_frame_count)
 	or a
-	jr z,rd_row_bytes		; no entries: background mode, set once per redraw
+	jp z,rd_row_bytes		; no entries: background mode, set once per redraw
 	exx
 	ld b,a				; B' = entries left
 	exx
 	ld a,l
 	sub RD_DTT_LO + 3		; A = 4 * row
 	ld d,a
-	add a,a
-	add a,a
-	add a,a
-	ld c,a				; C = L0 base = (32 * row) & 0xFF
-	ld a,d
 	rrca
 	rrca				; A = row
-	ld (cc_row),a
-	ld de,_jsp_zx_row_list
 	exx
 	ld c,a				; C' = row
 	ld hl,_jsp_zx_frames
 	ld de,ZXF_SIZE - 1
+	exx
+	ld a,d
+	add a,a
+	ld b,a				; B = 8 * row (184 at most)
+	add a,a				; 16 * row: low byte, and bit 8 in the carry
+	ld iyl,a
+	ld c,a
+	ld a,0
+	rla
+	ld iyh,a			; IY = 16 * row
+	ld a,c
+	add a,a
+	ld c,a				; C = L0 base = (32 * row) & 0xFF
+	ld de,_jsp_zx_row_list
+	exx
 rd_list_entry:
 	ld a,c
 	sub (hl)			; row - rmin
@@ -237,11 +243,15 @@ rd_list_add:
 	exx
 	inc hl
 	ld a,(hl)			; ncols
-	inc hl				; HL' -> the entry's cell part
+	inc hl
 	exx
 	ld (de),a
 	inc de
 	exx
+	ld e,(hl)
+	inc hl
+	ld d,(hl)			; DE' = gv
+	inc hl				; HL' -> the entry's cell part
 	ld a,h
 	exx
 	ld (de),a
@@ -252,8 +262,31 @@ rd_list_add:
 	ld (de),a
 	inc de
 	exx
+	;; rowgraph = gv + row * cs, cs = 16 for MASK2 and 8 for LOAD1
+	ld a,(hl)			; kind
+	inc hl				; HL' -> rowgraph
+	add a,a				; carry = MASK2
+	ld a,e
+	jr c,rd_list_mask2
+	exx
+	add a,b				; + 8 * row
+	exx
+	ld (hl),a
+	inc hl
+	ld a,d
+	adc a,0
+	jp rd_list_rowgraph
+rd_list_mask2:
+	add a,iyl			; + 16 * row
+	ld (hl),a
+	inc hl
+	ld a,d
+	adc a,iyh
+rd_list_rowgraph:
+	ld (hl),a
+	ld de,ZXF_SIZE - 1		; DE' again the step of an entry off the row
 	ld a,l				; next entry.  16-bit step: the entries are a
-	add a,ZXF_SIZE - 4		; C array, of any alignment
+	add a,ZXF_SIZE - 8		; C array, of any alignment
 	ld l,a
 	jr nc,rd_list_step
 	inc h
@@ -435,6 +468,3 @@ rd_split_fg:
 	push bc				; where the second loop starts; popped by the loop's exit
 	ld c,e				; C = the dirty foreground cells (not 0)
 	jp rd_bg_bits
-
-	section data_compiler
-rd_ix:		dw 0

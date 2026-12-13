@@ -2,27 +2,27 @@
 ;;
 ;; Assembly rewrite of the C jsp_redraw_begin() formerly in
 ;; lib/jsp_composite.c.  Run once per frame at the start of jsp_redraw():
-;; for every active registered sprite it fills one jsp_frame_sprites[]
-;; entry with the constants the per-cell compositor needs, so that path
-;; never recomputes per-sprite values.
+;; for every active registered sprite it fills one jsp_zx_frames[] entry
+;; with the constants the row list build and the per-cell compositor need,
+;; so those paths never recompute per-sprite values.
 ;;
 ;; The two 16-bit multiplies the C version compiled to __mulint calls are
 ;; gone: cs is a power of two (8 for load1, 16 for mask2), so
 ;;   rowstride = (rows+1)*cs  ->  (rows+1)<<3, or (rows+1)<<4 for mask2
-;;   base disp = yrot*(cs>>3)  ->  yrot, or yrot<<1 for mask2
+;;   gv = pixels - ypos*(cs>>3)  ->  pixels - ypos, or - (ypos<<1) for mask2
 ;;
 ;; struct jsp_sprite_s (13 bytes):
 ;;   +0 rows  +1 cols  +2 xpos  +3 ypos  +4 flags  +5 pixels(w)
 ;;   +7 type_ptr(w)  +9 color  +10 color_mask  +11 clip(w)
 ;; struct jsp_zx_frame (16 bytes, include/jsp.h):
-;;   +0 rmin  +1 nrows  +2 cmin  +3 ncols  +4 cs  +5 ismask2  +6 rottbl_msb
-;;   +7 cols  +8 color  +9 color_mask  +10 base(w)  +12 rowstride(w)
-;;   +14 r0  +15 c0
+;;   +0 rmin  +1 nrows  +2 cmin  +3 ncols  +4 gv(w)  +6 kind
+;;   +7 rowgraph(w)  +9 dj  +10 cm  +11 pre  +12 page  +13 cols
+;;   +14 rowstride(w)
 ;; Rows rmin .. rmin+nrows-1 and columns cmin .. cmin+ncols-1 are the VISIBLE
 ;; rectangle: the footprint [r0,r1] x [c0,c1] cut to the screen and to the
-;; sprite's clip rectangle, so no per-cell clip test is left.  (r0,c0) is the
-;; footprint origin (the compositor needs it for the sprite-relative cell
-;; coordinates).  A sprite with nothing visible gets no entry.
+;; sprite's clip rectangle, so no per-cell clip test is left.  A sprite with
+;; nothing visible gets no entry.  rowgraph is not written here: jsp_redraw
+;; sets it for each row it redraws.
 
 	section code_compiler
 
@@ -45,7 +45,7 @@
 ;;     for ( i = 0; i < jsp_sprite_registry_count; i++ ) {
 ;;         struct jsp_sprite_s *sp = jsp_sprite_registry[ i ];
 ;;         struct jsp_zx_frame *fs;
-;;         uint8_t xrot, yrot, cs;
+;;         uint8_t xrot, yrot, ismask2, cs;
 ;;
 ;;         if ( !sp->flags.initialized || !sp->flags.active )
 ;;             continue;
@@ -86,20 +86,28 @@
 ;;         n++;
 ;;         fs->rmin = rmin; fs->nrows = rmax - rmin + 1;
 ;;         fs->cmin = cmin; fs->ncols = cmax - cmin + 1;
-;;         fs->r0 = r0; fs->c0 = c0;
+;;         fs->dj = cmin - c0;     // sprite column of a cell: col - cmin + dj
 ;;
-;;         fs->ismask2 = ( sp->type_ptr == JSP_TYPE_MASK2 );
-;;         cs          = fs->ismask2 ? 16 : 8;
-;;         fs->cs      = cs;
-;;         fs->cols    = sp->cols;
+;;         ismask2  = ( sp->type_ptr == JSP_TYPE_MASK2 );
+;;         cs       = ismask2 ? 16 : 8;
+;;         fs->kind = ( ismask2 ? 0x80 : 0 ) | ( xrot ? 0x40 : 0 );
+;;         fs->cols = sp->cols;
 ;;
-;;         fs->rottbl_msb =
+;;         // for xrot == 0 this is not a table page: never used for a lookup
+;;         fs->page =
 ;;             (uint8_t)( ( (uint16_t)jsp_rottbl >> 8 ) + 2 * xrot - 2 );
-;;         fs->base      = sp->pixels - (uint16_t)yrot * ( cs >> 3 );
-;;         fs->rowstride = (uint16_t)( sp->rows + 1 ) * cs;
+;;         // graphic of screen row r, sprite column 0: gv + r * cs
+;;         fs->gv        = sp->pixels - (uint16_t)sp->ypos * ( cs >> 3 );
+;;         fs->rowstride = (uint16_t)(uint8_t)( sp->rows + 1 ) * cs;
 ;;
-;;         fs->color      = sp->color;
-;;         fs->color_mask = sp->color_mask;
+;;         // colour, merged once: attr = ( attr & cm ) | pre.  color == 0
+;;         // leaves the attribute alone
+;;         if ( sp->color ) {
+;;             fs->cm  = sp->color_mask;
+;;             fs->pre = sp->color & ~sp->color_mask;
+;;         } else {
+;;             fs->cm = 0xFF; fs->pre = 0;
+;;         }
 ;;     }
 ;;     jsp_frame_count = n;
 ;; }
@@ -268,48 +276,66 @@ rb_cols_screen:
 	inc a
 	ld (hl),a
 	inc hl
-	ld a,(rb_ismask2)		; +4 cs = ismask2 ? 16 : 8
-	or a
-	ld a,8
-	jr z,rb_cs
-	ld a,16
-rb_cs:
-	ld (hl),a
-	inc hl
-	ld a,(rb_ismask2)		; +5 ismask2
-	ld (hl),a
-	inc hl
-	ld a,(rb_xrot)			; +6 rottbl_msb = jsp_rottbl>>8 + 2*xrot - 2
-	add a,a
-	add a,_jsp_rottbl/256
-	sub 2
-	ld (hl),a
-	inc hl
-	ld a,(rb_cols)			; +7 cols
-	ld (hl),a
-	inc hl
-	ld a,(ix+9)			; +8 color
-	ld (hl),a
-	inc hl
-	ld a,(ix+10)			; +9 color_mask
-	ld (hl),a
-	inc hl
-	ld a,(rb_yrot)			; +10/11 base = pixels - yrot*(cs>>3)
-	ld c,a				; C = disp = yrot (load1)
+	ld e,(ix+3)			; +4/5 gv = pixels - ypos*(cs>>3)
+	ld d,0				; DE = disp = ypos (load1)
 	ld a,(rb_ismask2)
 	or a
-	jr z,rb_base
-	sla c				; mask2: disp = yrot * 2
-rb_base:
-	ld a,(ix+5)			; pixels lo - disp
-	sub c
+	jr z,rb_gv
+	sla e
+	rl d				; mask2: disp = ypos * 2
+rb_gv:
+	ld a,(ix+5)			; pixels lo - disp lo
+	sub e
 	ld (hl),a
 	inc hl
-	ld a,(ix+6)			; pixels hi - borrow
-	sbc a,0
+	ld a,(ix+6)			; pixels hi - disp hi - borrow
+	sbc a,d
 	ld (hl),a
 	inc hl
-	ld a,(ix+0)			; +12/13 rowstride = (rows+1)*cs
+	ld a,(rb_ismask2)		; +6 kind: bit 7 = mask2, bit 6 = xrot != 0
+	rrca				; 0 or 0x80
+	ld e,a
+	ld a,(rb_xrot)
+	or a
+	jr z,rb_kind
+	set 6,e
+rb_kind:
+	ld (hl),e
+	inc hl
+	inc hl				; +7/8 rowgraph: set by jsp_redraw, row by row
+	inc hl
+	ld a,(rb_c0)			; +9 dj = cmin - c0
+	ld e,a
+	ld a,b
+	sub e
+	ld (hl),a
+	inc hl
+	ld a,(ix+9)			; +10 cm, +11 pre: the sprite's colour, merged
+	or a
+	jr nz,rb_color
+	ld (hl),0xFF			; color == 0: the attribute stays as it is
+	inc hl
+	ld (hl),a
+	jr rb_colored
+rb_color:
+	ld e,a				; E = color
+	ld a,(ix+10)
+	ld (hl),a			; cm = color_mask
+	inc hl
+	cpl
+	and e
+	ld (hl),a			; pre = color & ~color_mask
+rb_colored:
+	inc hl
+	ld a,(rb_xrot)			; +12 page = jsp_rottbl>>8 + 2*xrot - 2
+	add a,a
+	add a,_jsp_rottbl/256 - 2
+	ld (hl),a
+	inc hl
+	ld a,(rb_cols)			; +13 cols
+	ld (hl),a
+	inc hl
+	ld a,(ix+0)			; +14/15 rowstride = (rows+1)*cs
 	inc a				; rows + 1
 	ld c,a
 	ld b,0				; BC = rows + 1
@@ -331,12 +357,6 @@ rb_rowstride:
 	ld (hl),c
 	inc hl
 	ld (hl),b
-	inc hl
-	ld a,(rb_r0)			; +14 r0
-	ld (hl),a
-	inc hl
-	ld a,(rb_c0)			; +15 c0
-	ld (hl),a
 	inc hl				; HL now -> next frame entry
 
 	ld a,(rb_n)			; n++

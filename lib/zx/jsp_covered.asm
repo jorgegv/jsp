@@ -22,12 +22,10 @@
 ;; and the list ends with [L0 base][0xFF][0]: a record that holds every
 ;; column of the row and has no frame entry.
 ;;
-;; The cell part of a struct jsp_zx_frame (include/jsp.h), offsets from the
-;; address in the record:
-;;   +0 cs  +1 ismask2  +2 rottbl_msb  +3 cols  +4 color  +5 color_mask
-;;   +6 base(w)  +8 rowstride(w)  +10 r0  +11 c0
-;; (r0,c0) is the footprint origin; the visible rectangle of the entry is
-;; already cut to the screen and to the sprite's clip rectangle.
+;; The cell part of a struct jsp_zx_frame (include/jsp.h), read here in this
+;; order through the address of the record:
+;;   +0 kind  +1 rowgraph(w)  +3 dj  +4 cm  +5 pre  +6 page  +7 cols
+;;   +8 rowstride(w)
 ;;
 ;; C reference of what the loop computes (B = L0 of the cell, C = the dirty
 ;; bits not yet looked at, bit 0 = cell B; never entered with C == 0):
@@ -47,14 +45,23 @@
 ;;               attr = jsp_bat[ cell ];
 ;;               memcpy( cc_scratch, jsp_btt[ cell ], 8 );
 ;;           }
-;;           i = row - f->r0; j = col - f->c0;   // cell of the sprite
-;;           pdc = ( j == 0 ) ? 0 : ( j >= f->cols ) ? f->cols - 1 : j;
-;;           graph = f->base + pdc * f->rowstride + i * f->cs;
-;;           if ( j == 0 )            draw_lb( cc_scratch, graph );
-;;           else if ( j >= f->cols ) draw_rb( cc_scratch, graph );
-;;           else                     draw( cc_scratch, graph, graph - f->rowstride );
-;;           if ( f->color )
-;;               attr = ( attr & f->color_mask ) | ( f->color & ~f->color_mask );
+;;           j = (uint8_t)( L0 - rec[ 0 ] ) + f->dj;     // sprite column of the cell
+;;           // every covering sprite, in z-order: a lower sprite's colour
+;;           // survives under an upper one with colour 0 or a partial mask
+;;           attr = ( attr & f->cm ) | f->pre;
+;;           mask2 = f->kind & 0x80;             // else LOAD1
+;;           if ( !( f->kind & 0x40 ) )          // x-aligned: no rotation
+;;               draw_nr( cc_scratch, f->rowgraph + j * f->rowstride );
+;;           else if ( j == 0 )                  // left border
+;;               draw_lb( cc_scratch, f->rowgraph, f->page );
+;;           else if ( j == f->cols )            // right border: last column,
+;;               draw_lb( cc_scratch,            // next rotation page
+;;                        f->rowgraph + ( f->cols - 1 ) * f->rowstride,
+;;                        f->page + 1 );
+;;           else {                              // middle
+;;               left = f->rowgraph + ( j - 1 ) * f->rowstride;
+;;               draw( cc_scratch, left + f->rowstride, left, f->page );
+;;           }
 ;;       }
 ;;       if ( !covered ) {
 ;;           background_cell( row, col );        // rd_bg_cell
@@ -69,11 +76,11 @@
 
 	extern _jsp_zx_row_list
 	extern _JSP_DRAW_LOAD1
-	extern _JSP_DRAW_LOAD1LB
-	extern _JSP_DRAW_LOAD1RB
+	extern _JSP_DRAW_LOAD1LB_ALT
+	extern _JSP_DRAW_LOAD1NR
 	extern _JSP_DRAW_MASK2
-	extern _JSP_DRAW_MASK2LB
-	extern _JSP_DRAW_MASK2RB
+	extern _JSP_DRAW_MASK2LB_ALT
+	extern _JSP_DRAW_MASK2NR
 	;; lib/zx/jsp_redraw.asm: the background cell, and the row-dependent
 	;; address high bytes it has as operands (patched per dirty row)
 	extern rd_bg_cell
@@ -83,7 +90,6 @@
 	extern rd_smc_bat_hi
 
 	public rd_spr_bits
-	public cc_row			; row being walked, written by jsp_redraw
 	public cc_scratch		; compositing buffer; the jsp_draw_* kernels
 					; address it absolutely (see those files)
 
@@ -122,26 +128,26 @@ cc_first:
 	jp z,rd_bg_cell			; end marker: no sprite covers the cell
 
 	;; ---- covered cell ----
-	;; The kernels destroy BC: the loop's B and C wait on the stack.
+	;; The kernels destroy BC: the loop's B and C wait on the stack.  The
+	;; cell's attribute is kept in IYL, which the kernels do not touch.
 	push bc
-	push hl				; -> the record's pointer high byte
-	ld a,b
-	and 31
-	ld (cc_col),a
+	ld c,a				; C = col - cmin
+	ld a,b				; L0
+	exx
 	;; attribute: starts as the BAT one
-	ld a,(rd_smc_bat_hi+1)
-	ld h,a
-	ld a,b
+	ld c,a
 	add a,CC_BAT_LO
-	ld l,a				; HL = &jsp_bat[cell]
+	ld l,a
+	ld a,(rd_smc_bat_hi+1)
+	ld h,a				; HL = &jsp_bat[cell]
 	ld a,(hl)
-	ld (cc_attr),a
+	ld iyl,a
 	;; scratch: starts as the BTT tile
-	ld a,(rd_smc_btt_hi+1)
-	ld h,a
-	ld a,b
+	ld a,c
 	add a,a
-	ld l,a				; HL = &jsp_btt[cell]
+	ld l,a
+	ld a,(rd_smc_btt_hi+1)
+	ld h,a				; HL = &jsp_btt[cell]
 	ld e,(hl)
 	inc l				; no carry: the BTT is 256-aligned
 	ld d,(hl)			; DE = tile
@@ -156,150 +162,191 @@ cc_first:
 	ldi
 	ldi
 	ldi
-	pop hl
-	ld d,(hl)
+	exx				; nothing stays in the alternate set
+	ld a,c
 
 ;; ---- one covering record: composite its sprite's slice into cc_scratch ----
-;; HL -> the record's pointer high byte, D = that byte
+;; In: A = col - cmin, D = high byte of the record's pointer, HL -> that
+;; byte in the record.
+;;
+;; The kernels are entered at their register entry points.  What they need
+;; (lib/zx/jsp_draw_*.asm):
+;;   _JSP_DRAW_x       A = rotation page, HL = graphic of this column,
+;;                     DE = graphic of the column on its left
+;;   _JSP_DRAW_xLB_ALT D = rotation page, HL = graphic (also the right border:
+;;                     next page, last column)
+;;   _JSP_DRAW_xNR     HL = graphic, BC = destination (cc_scratch)
+;; The rotated kernels write to cc_scratch by themselves and destroy BC, the
+;; no-rotation ones write through BC, and MASK2 LB destroys B': BC is loaded
+;; right before the call that needs it, and nothing is kept in BC or in the
+;; alternate set across a call.  IX and IY survive every kernel.  The first
+;; two are only called for a rotated sprite (kind bit 6), so they never
+;; branch to the no-rotation code.
 cc_record:
 	inc hl
 	ld e,(hl)
+	inc hl				; HL -> the next record
+	push hl
+	ex de,hl			; HL -> the cell part of the frame entry
+	ld b,(hl)			; kind
 	inc hl
-	push hl				; the next record
-	push de
-	pop ix				; IX = the cell part of the frame entry
+	ld e,(hl)
+	inc hl
+	ld d,(hl)			; DE = rowgraph: the graphic of the sprite's
+	inc hl				; column 0 for this screen row
+	add a,(hl)			; + dj
+	inc hl
+	ld c,a				; C = j, the sprite column of the cell
+	ld a,iyl
+	and (hl)			; cm
+	inc hl
+	or (hl)				; pre
+	inc hl
+	ld iyl,a			; attr = (attr & cm) | pre
+	ld a,b
+	add a,a				; carry = MASK2, sign = rotated
+	jp c,cc_mask2
+	jp p,cc_load1_nr
 
-	ld a,(ix+4)
-	ld (cc_color),a			; color
-	ld a,(ix+5)
-	ld (cc_cmask),a			; color_mask
-
-	;; i = row - r0 ; j = col - c0  (footprint origin, not the visible one)
-	ld a,(cc_row)
-	sub (ix+10)
-	ld (cc_i),a
-	ld a,(cc_col)
-	sub (ix+11)
-	ld (cc_j),a
-
-	;; pdc = (j==0) ? 0 : (j>=cols) ? cols-1 : j
-	or a				; A = j
-	jr z,cc_pdc_done		; j==0 -> pdc 0
-	cp (ix+3)			; j vs cols: CF if j<cols
-	jr c,cc_pdc_done		; pdc = j
-	ld a,(ix+3)
-	dec a				; pdc = cols-1
-cc_pdc_done:
-	;; pdc is now in A; the ld r,(ix+d) below do not touch A, so it
-	;; stays live straight into the rowstride-add count.
-
-	;; graph = base + pdc*rowstride + i*cs  (repeated addition)
-	ld l,(ix+6)
-	ld h,(ix+7)			; HL = base
-	ld e,(ix+8)
-	ld d,(ix+9)			; DE = rowstride
-	or a				; A = pdc
-	jr z,cc_no_pdc
-	ld b,a
-cc_pdc_add:
+	;; ---- LOAD1, rotated.  HL -> page, DE = rowgraph, C = j ----
+	ld b,(hl)			; B = rotation page
+	inc hl
+	ld a,c
+	or a
+	jr z,cc_load1_lb		; j == 0: left border
+	sub (hl)			; Z: j == cols, right border
+	inc hl
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a				; HL = rowstride (the flags stay)
+	ld a,b				; A = rotation page
+	jr z,cc_load1_rb
+	;; middle: left = rowgraph + (j - 1) * rowstride, this = left + rowstride
+	dec c
+	jr z,cc_load1_mid
+	ex de,hl
+cc_load1_mid_mul:
 	add hl,de
-	djnz cc_pdc_add
-cc_no_pdc:
-	ld a,(cc_i)
-	or a
-	jr z,cc_no_i
-	ld b,a
-	ld d,0
-	ld e,(ix+0)			; DE = cs
-cc_i_add:
-	add hl,de
-	djnz cc_i_add
-cc_no_i:
-	ld (cc_graph),hl
-
-	;; dispatch: j==0 left border, j>=cols right border, else middle
-	;;
-	;; The kernels are entered at their register entry points:
-	;;     A  = rotation table page (rottbl_msb)
-	;;     HL = graphic of this column, DE = graphic of the left column
-	;;     BC = destination (cc_scratch)
-	;; BC is loaded before EVERY call: the no-rotation kernels write through
-	;; it, the rotated ones destroy it.  MASK2 LB/RB also destroy B'.  IX
-	;; (the frame entry) survives every kernel.
-	ld a,(cc_j)
-	or a
-	jp z,cc_draw_lb
-	cp (ix+3)			; j vs cols
-	jp nc,cc_draw_rb		; j >= cols
-
-;; ---- middle column: graph_left = graph - rowstride ----
-	ld hl,(cc_graph)
-	ld e,(ix+8)
-	ld d,(ix+9)
-	or a				; clear carry
-	sbc hl,de			; HL = graph_left
-	ex de,hl			; DE = graph_left
-	ld hl,(cc_graph)		; HL = graph
-	ld bc,cc_scratch		; BC = dst
-	ld a,(ix+1)			; ismask2
-	or a
-	ld a,(ix+2)			; A = rottbl_msb (flags stay)
-	jr nz,cc_mid_mask
+	dec c
+	jr nz,cc_load1_mid_mul
+	ex de,hl
+cc_load1_mid:
+	add hl,de			; HL = this column, DE = the one on its left
 	call _JSP_DRAW_LOAD1
-	jr cc_after_draw
-cc_mid_mask:
+	jp cc_next
+cc_load1_lb:
+	ex de,hl			; HL = rowgraph
+	ld d,b				; D = rotation page
+	call _JSP_DRAW_LOAD1LB_ALT
+	jp cc_next
+cc_load1_rb:
+	inc a				; the next rotation page
+	ex de,hl			; HL = rowgraph, DE = rowstride
+	dec c
+	jr z,cc_load1_rb_last
+cc_load1_rb_mul:
+	add hl,de
+	dec c
+	jr nz,cc_load1_rb_mul
+cc_load1_rb_last:
+	ld d,a				; HL = rowgraph + (cols - 1) * rowstride
+	call _JSP_DRAW_LOAD1LB_ALT
+	jp cc_next
+	;; ---- LOAD1, x-aligned: graphic = rowgraph + j * rowstride ----
+cc_load1_nr:
+	inc hl
+	inc hl				; (page and cols are not needed)
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a				; HL = rowstride
+	ex de,hl			; HL = rowgraph, DE = rowstride
+	ld a,c
+	or a
+	jr z,cc_load1_nr_col
+cc_load1_nr_mul:
+	add hl,de
+	dec c
+	jr nz,cc_load1_nr_mul
+cc_load1_nr_col:
+	ld bc,cc_scratch
+	call _JSP_DRAW_LOAD1NR
+	jp cc_next
+
+	;; ---- MASK2: the same with its kernels.  Sign = rotated ----
+cc_mask2:
+	jp p,cc_mask2_nr
+	ld b,(hl)			; B = rotation page
+	inc hl
+	ld a,c
+	or a
+	jr z,cc_mask2_lb		; j == 0: left border
+	sub (hl)			; Z: j == cols, right border
+	inc hl
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a				; HL = rowstride (the flags stay)
+	ld a,b				; A = rotation page
+	jr z,cc_mask2_rb
+	dec c
+	jr z,cc_mask2_mid
+	ex de,hl
+cc_mask2_mid_mul:
+	add hl,de
+	dec c
+	jr nz,cc_mask2_mid_mul
+	ex de,hl
+cc_mask2_mid:
+	add hl,de			; HL = this column, DE = the one on its left
 	call _JSP_DRAW_MASK2
-	jr cc_after_draw
-
-;; ---- left border ----
-cc_draw_lb:
-	ld hl,(cc_graph)		; HL = graph
-	ld bc,cc_scratch		; BC = dst
-	ld a,(ix+1)
+	jp cc_next
+cc_mask2_lb:
+	ex de,hl			; HL = rowgraph
+	ld d,b				; D = rotation page
+	call _JSP_DRAW_MASK2LB_ALT
+	jp cc_next
+cc_mask2_rb:
+	inc a				; the next rotation page
+	ex de,hl			; HL = rowgraph, DE = rowstride
+	dec c
+	jr z,cc_mask2_rb_last
+cc_mask2_rb_mul:
+	add hl,de
+	dec c
+	jr nz,cc_mask2_rb_mul
+cc_mask2_rb_last:
+	ld d,a				; HL = rowgraph + (cols - 1) * rowstride
+	call _JSP_DRAW_MASK2LB_ALT
+	jp cc_next
+cc_mask2_nr:
+	inc hl
+	inc hl				; (page and cols are not needed)
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a				; HL = rowstride
+	ex de,hl			; HL = rowgraph, DE = rowstride
+	ld a,c
 	or a
-	ld a,(ix+2)			; A = rottbl_msb (flags stay)
-	jr nz,cc_lb_mask
-	call _JSP_DRAW_LOAD1LB
-	jr cc_after_draw
-cc_lb_mask:
-	call _JSP_DRAW_MASK2LB
-	jr cc_after_draw
-
-;; ---- right border ----
-cc_draw_rb:
-	ld hl,(cc_graph)		; HL = graph (last column)
-	ld bc,cc_scratch		; BC = dst
-	ld a,(ix+1)
-	or a
-	ld a,(ix+2)			; A = rottbl_msb (flags stay)
-	jr nz,cc_rb_mask
-	call _JSP_DRAW_LOAD1RB
-	jr cc_after_draw
-cc_rb_mask:
-	call _JSP_DRAW_MASK2RB
-
-;; ---- apply sprite colour (skipped when color == 0) ----
-;; SEAM (ZX, doc/CPC-TARGET-PLAN.md §6): ZX attribute colour merge — no-op on CPC (colour is in the pixels).
-cc_after_draw:
-	ld a,(cc_color)
-	or a
-	jr z,cc_comp_next
-	;; attr = (attr & cmask) | (color & ~cmask)
-	ld hl,cc_attr
-	ld a,(cc_cmask)
-	and (hl)
-	ld c,a				; C = attr & cmask
-	ld a,(cc_cmask)
-	cpl
-	ld b,a				; B = ~cmask
-	ld a,(cc_color)
-	and b
-	or c
-	ld (hl),a
+	jr z,cc_mask2_nr_col
+cc_mask2_nr_mul:
+	add hl,de
+	dec c
+	jr nz,cc_mask2_nr_mul
+cc_mask2_nr_col:
+	ld bc,cc_scratch
+	call _JSP_DRAW_MASK2NR
 
 	;; ---- the other records of the list that hold the cell's column ----
-cc_comp_next:
+cc_next:
 	pop hl				; the next record
+	inc hl
+	ld a,(hl)			; 0xFF columns: it is the end marker (the
+	inc a				; usual case: the cell has no other sprite)
+	jr z,cc_blit
+	dec hl
 	pop bc
 	push bc				; B = L0 of the cell
 	jp cc_more
@@ -320,6 +367,7 @@ cc_more:
 	jp nz,cc_record
 
 	;; ---- end marker: blit the cell + write its attribute ----
+cc_blit:
 	pop bc				; the loop's B and C
 	ld a,(rd_smc_scr_hi+1)
 	ld h,a
@@ -345,7 +393,7 @@ cc_more:
 	ld (hl),d
 	ld a,(rd_smc_attr_hi+1)
 	ld h,a				; HL = attribute address
-	ld a,(cc_attr)
+	ld a,iyl
 	ld (hl),a
 
 	inc b				; next cell
@@ -356,12 +404,4 @@ cc_more:
 	ret
 
 	section data_compiler
-cc_row:			db 0
-cc_col:			db 0
-cc_attr:		db 0
-cc_i:			db 0
-cc_j:			db 0
-cc_color:		db 0
-cc_cmask:		db 0
-cc_graph:		dw 0
 cc_scratch:		ds 8
