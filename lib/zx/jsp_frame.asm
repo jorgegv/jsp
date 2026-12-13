@@ -14,44 +14,43 @@
 ;; struct jsp_sprite_s (13 bytes):
 ;;   +0 rows  +1 cols  +2 xpos  +3 ypos  +4 flags  +5 pixels(w)
 ;;   +7 type_ptr(w)  +9 color  +10 color_mask  +11 clip(w)
-;; struct jsp_sprite_frame (16 bytes), as the ZX code uses it:
-;;   +0 rmin  +1 cmin  +2 rmax  +3 cmax  +4 cs  +5 ismask2  +6 rottbl_msb
+;; struct jsp_zx_frame (16 bytes, include/jsp.h):
+;;   +0 rmin  +1 nrows  +2 cmin  +3 ncols  +4 cs  +5 ismask2  +6 rottbl_msb
 ;;   +7 cols  +8 color  +9 color_mask  +10 base(w)  +12 rowstride(w)
 ;;   +14 r0  +15 c0
-;; [rmin,rmax] x [cmin,cmax] is the VISIBLE rectangle: the footprint
-;; [r0,r1] x [c0,c1] cut to the screen and to the sprite's clip rectangle.
-;; The two bytes the C struct calls "clip" hold the footprint origin instead
-;; (the compositor needs it for the sprite-relative cell coordinates): no
-;; per-cell clip test is left.  A sprite with nothing visible gets no entry.
+;; Rows rmin .. rmin+nrows-1 and columns cmin .. cmin+ncols-1 are the VISIBLE
+;; rectangle: the footprint [r0,r1] x [c0,c1] cut to the screen and to the
+;; sprite's clip rectangle, so no per-cell clip test is left.  (r0,c0) is the
+;; footprint origin (the compositor needs it for the sprite-relative cell
+;; coordinates).  A sprite with nothing visible gets no entry.
 
 	section code_compiler
 
 	extern _jsp_sprite_registry
 	extern _jsp_sprite_registry_count
-	extern _jsp_frame_sprites
+	extern _jsp_zx_frames
 	extern _jsp_frame_count
 	extern _jsp_rottbl
 	extern _JSP_TYPE_MASK2
-	extern _jsp_cc_row_active_row
 
 	public _jsp_redraw_begin
 
 ;; ====================================================================
-;; jsp_redraw_begin — fill jsp_frame_sprites[] for the frame
+;; jsp_redraw_begin — fill jsp_zx_frames[] for the frame
 ;; ====================================================================
 ;;
 ;; void jsp_redraw_begin( void ) {
 ;;     uint8_t i, n = 0;
 ;;
 ;;     for ( i = 0; i < jsp_sprite_registry_count; i++ ) {
-;;         struct jsp_sprite_s     *sp = jsp_sprite_registry[ i ];
-;;         struct jsp_sprite_frame *fs;
+;;         struct jsp_sprite_s *sp = jsp_sprite_registry[ i ];
+;;         struct jsp_zx_frame *fs;
 ;;         uint8_t xrot, yrot, cs;
 ;;
 ;;         if ( !sp->flags.initialized || !sp->flags.active )
 ;;             continue;
 ;;
-;;         fs = &jsp_frame_sprites[ n ];
+;;         fs = &jsp_zx_frames[ n ];
 ;;
 ;;         r0 = sp->ypos >> 3;
 ;;         c0 = sp->xpos >> 3;
@@ -85,7 +84,8 @@
 ;;         if ( rmax < rmin || cmax < cmin )
 ;;             continue;                           // nothing visible: no entry
 ;;         n++;
-;;         fs->rmin = rmin; fs->cmin = cmin; fs->rmax = rmax; fs->cmax = cmax;
+;;         fs->rmin = rmin; fs->nrows = rmax - rmin + 1;
+;;         fs->cmin = cmin; fs->ncols = cmax - cmin + 1;
 ;;         fs->r0 = r0; fs->c0 = c0;
 ;;
 ;;         fs->ismask2 = ( sp->type_ptr == JSP_TYPE_MASK2 );
@@ -102,9 +102,6 @@
 ;;         fs->color_mask = sp->color_mask;
 ;;     }
 ;;     jsp_frame_count = n;
-;;
-;;     // invalidate the row-sweep set so the first covered cell rebuilds it
-;;     jsp_cc_row_active_row = 0xFF;
 ;; }
 
 _jsp_redraw_begin:
@@ -120,7 +117,7 @@ _jsp_redraw_begin:
 
 	ld hl,_jsp_sprite_registry
 	ld (rb_regptr),hl
-	ld hl,_jsp_frame_sprites	; HL = running frame-entry write pointer
+	ld hl,_jsp_zx_frames		; HL = running frame-entry write pointer
 
 rb_loop:
 	;; sp = *rb_regptr ; advance rb_regptr
@@ -258,12 +255,18 @@ rb_cols_screen:
 	ld a,(rb_rmin)			; +0 rmin
 	ld (hl),a
 	inc hl
-	ld (hl),b			; +1 cmin
-	inc hl
-	ld a,(rb_rmax)			; +2 rmax
+	ld e,a
+	ld a,(rb_rmax)			; +1 nrows = rmax - rmin + 1
+	sub e
+	inc a
 	ld (hl),a
 	inc hl
-	ld (hl),c			; +3 cmax
+	ld (hl),b			; +2 cmin
+	inc hl
+	ld a,c				; +3 ncols = cmax - cmin + 1
+	sub b
+	inc a
+	ld (hl),a
 	inc hl
 	ld a,(rb_ismask2)		; +4 cs = ismask2 ? 16 : 8
 	or a
@@ -349,8 +352,6 @@ rb_skip:
 rb_finish:
 	ld a,(rb_n)			; jsp_frame_count = n
 	ld (_jsp_frame_count),a
-	ld a,0xFF			; jsp_cc_row_active_row = 0xFF
-	ld (_jsp_cc_row_active_row),a
 	pop ix
 	ret
 

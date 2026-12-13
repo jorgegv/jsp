@@ -1,15 +1,16 @@
 ;; jsp_redraw — flicker-free single-pass recompositing (assembly)
 ;;
-;; jsp_redraw_begin() first precomputes jsp_frame_sprites[] for the frame.
+;; jsp_redraw_begin() first precomputes jsp_zx_frames[] for the frame.
 ;; The dirty table (DTT, 4 bytes per character row) is then walked a row at
 ;; a time: a row with no dirty cell is skipped with one test of its 4 bytes.
-;; For every dirty cell:
+;; For a dirty row, the frame entries that cross it are first collected in
+;; the row's sprite list (jsp_zx_row_list).  Then, for every dirty cell:
 ;;
-;;   - foreground cell, or no active sprite covers it  -> blit the BTT
-;;     tile and the BAT attribute straight to the screen (the common
-;;     case: the whole initial redraw and every sprite trail)
-;;   - covered by a sprite -> hand the cell to the helper
-;;     jsp_redraw_covered_cell(), which composites and draws it
+;;   - foreground cell, or no sprite of the row's list covers it  -> blit
+;;     the BTT tile and the BAT attribute straight to the screen (the
+;;     common case: the whole initial redraw and every sprite trail)
+;;   - covered by a sprite -> composited and drawn by the sprite loop of
+;;     lib/zx/jsp_covered.asm
 ;;
 ;; One store per cell => flicker-free.  See jsp_composite.c / ENGINE.md.
 ;;
@@ -19,30 +20,51 @@
 ;; C reference of what the routine computes:
 ;;
 ;;   void jsp_redraw( void ) {
-;;       jsp_redraw_begin();                 // jsp_frame_sprites[], jsp_frame_count
+;;       jsp_redraw_begin();                 // jsp_zx_frames[], jsp_frame_count
 ;;       for ( row = 0; row < 24; row++ ) {
 ;;           uint8_t *d = &jsp_dtt[ 4 * row ];
 ;;           if ( !( d[ 0 ] | d[ 1 ] | d[ 2 ] | d[ 3 ] ) )
 ;;               continue;                   // clean row
+;;           nrec = build_row_list( row );   // rd_list
 ;;           for ( k = 0; k < 4; k++ ) {
 ;;               dirty = d[ k ];
 ;;               if ( !dirty )
 ;;                   continue;
 ;;               d[ k ] = 0;                 // consumed: the DTT ends all 0
-;;               // the FTT is not read in a frame without sprites
-;;               fg = jsp_frame_count ? jsp_ftt[ 4 * row + k ] : 0xFF;
+;;               // the FTT is not read in a row that no sprite crosses
+;;               fg = nrec ? jsp_ftt[ 4 * row + k ] : 0xFF;
 ;;               for ( b = 0; b < 8; b++ )   // the foreground cells first
 ;;                   if ( dirty & fg & ( 1 << b ) )
 ;;                       background_cell( row, 8 * k + b );
 ;;               for ( b = 0; b < 8; b++ )   // then the other ones
-;;                   if ( dirty & ~fg & ( 1 << b ) ) {
-;;                       if ( is_covered( row, 8 * k + b ) )   // rd_is_covered
-;;                           jsp_redraw_covered_cell( row, 8 * k + b );
-;;                       else
-;;                           background_cell( row, 8 * k + b );
-;;                   }
+;;                   if ( dirty & ~fg & ( 1 << b ) )
+;;                       // rd_spr_bits, lib/zx/jsp_covered.asm: composites
+;;                       // the cell, or background_cell() if no record of
+;;                       // the list holds its column
+;;                       sprite_row_cell( row, 8 * k + b );
 ;;           }
 ;;       }
+;;   }
+;;
+;;   // The sprites that cross a row, in registry order (= z-order): one
+;;   // 4-byte record each, then an end marker.  L0_BASE( row ) is
+;;   // ( row & 7 ) << 5, the screen low byte of the row's column 0.
+;;   uint8_t build_row_list( row ) {
+;;       uint8_t *rec = jsp_zx_row_list, n = 0;
+;;       for ( i = 0; i < jsp_frame_count; i++ ) {
+;;           struct jsp_zx_frame *f = &jsp_zx_frames[ i ];
+;;           if ( (uint8_t)( row - f->rmin ) < f->nrows ) {
+;;               rec[ 0 ] = f->cmin | L0_BASE( row );
+;;               rec[ 1 ] = f->ncols;
+;;               rec[ 2 ] = (uint16_t)&f->cs >> 8;       // the entry's
+;;               rec[ 3 ] = (uint16_t)&f->cs & 0xFF;     // cell part
+;;               rec += 4; n++;
+;;           }
+;;       }
+;;       // end marker: its column test passes for every cell of the row
+;;       // (never 0xFF columns), and no frame entry lies in page 0
+;;       rec[ 0 ] = L0_BASE( row ); rec[ 1 ] = 0xFF; rec[ 2 ] = 0;
+;;       return n;
 ;;   }
 ;;
 ;;   void background_cell( row, col ) {      // rd_bg_cell
@@ -56,15 +78,24 @@
 
 	extern _jsp_redraw_begin
 	extern _jsp_frame_count
-	extern _jsp_frame_sprites
+	extern _jsp_zx_frames
+	extern _jsp_zx_row_list
 	extern _jsp_dtt
 	extern _jsp_ftt
 	extern _jsp_btt
 	extern _jsp_bat
-	extern _jsp_redraw_covered_cell
-	extern cc_cell			; cell-index input to jsp_redraw_covered_cell
+	extern rd_spr_bits		; sprite loop of a dirty byte (lib/zx/jsp_covered.asm)
+	extern cc_row			; row being walked, for the compositor
 
 	public _jsp_redraw
+	;; for the sprite loop: the background cell and its per-row operands
+	public rd_bg_cell
+	public rd_smc_btt_hi
+	public rd_smc_scr_hi
+	public rd_smc_attr_hi
+	public rd_smc_bat_hi
+
+	defc ZXF_SIZE = 16		; sizeof( struct jsp_zx_frame ), asserted in lib/jsp_composite.c
 
 ;; Layout facts this file relies on, asserted at compile time in
 ;; lib/jsp_data.c (the table addresses themselves are link-time symbols):
@@ -74,27 +105,21 @@
 
 ; void jsp_redraw( void );
 _jsp_redraw:
-	;; jsp_redraw_covered_cell clobbers IX: preserve the C caller's frame
-	;; pointer.  In memory, not on the stack: the covered-cell path takes
-	;; 8 bytes of stack below the 8 this walk holds when it calls it.
+	;; the covered-cell compositor clobbers IX: preserve the C caller's
+	;; frame pointer.  In memory, not on the stack: the compositor takes
+	;; 10 bytes of stack below the 4 this walk holds when it runs.
 	ld (rd_ix),ix
-	call _jsp_redraw_begin		; fill jsp_frame_sprites[], set _jsp_frame_count
+	call _jsp_redraw_begin		; fill jsp_zx_frames[], set _jsp_frame_count
 
-	;; A frame without sprites runs the background loop for every dirty
-	;; cell and never reads the FTT; with sprites, every dirty byte is split
-	;; with its FTT byte (rd_split).  The choice is patched into the code
-	;; that starts a dirty byte and into the jump that ends a background cell.
+	;; A row that no sprite crosses runs the background loop for every dirty
+	;; cell and never reads the FTT; in a row with sprites, every dirty byte
+	;; is split with its FTT byte (rd_split).  The choice is patched into the
+	;; code that starts a dirty byte and into the jump that ends a background
+	;; cell: here for a frame without entries (no row has a list), and by
+	;; rd_list for each dirty row of a frame with entries.
 	ld hl,rd_bg_bits
-	ld d,h
-	ld e,l
-	ld a,(_jsp_frame_count)
-	or a
-	jr z,rd_set_mode
-	ld hl,rd_split
-	ld de,rd_spr_bits
-rd_set_mode:
 	ld (rd_byte_mode+1),hl
-	ld (rd_bg_tail+1),de
+	ld (rd_bg_tail+1),hl
 
 	ld hl,_jsp_dtt
 
@@ -165,12 +190,104 @@ rd_walk_dirty:
 	add a,_jsp_bat/256
 	ld (rd_smc_bat_hi+1),a		; BAT_HI
 
+	;; ---- the row's sprite list (frame with entries only) ----
+	;; The registers of the main set keep HL (the DTT pointer), DE = where
+	;; the next record goes and C = the row's L0 base; the frame entries
+	;; are walked in the alternate set: HL' = entry, B' = entries left,
+	;; C' = row, DE' = ZXF_SIZE - 1.
+	ld a,(_jsp_frame_count)
+	or a
+	jr z,rd_row_bytes		; no entries: background mode, set once per redraw
+	exx
+	ld b,a				; B' = entries left
+	exx
 	ld a,l
 	sub RD_DTT_LO + 3		; A = 4 * row
+	ld d,a
+	add a,a
+	add a,a
+	add a,a
+	ld c,a				; C = L0 base = (32 * row) & 0xFF
+	ld a,d
 	rrca
-	rrca
-	ld (rd_row),a			; row, for the cells that may be under a sprite
+	rrca				; A = row
+	ld (cc_row),a
+	ld de,_jsp_zx_row_list
+	exx
+	ld c,a				; C' = row
+	ld hl,_jsp_zx_frames
+	ld de,ZXF_SIZE - 1
+rd_list_entry:
+	ld a,c
+	sub (hl)			; row - rmin
+	inc hl
+	cp (hl)				; below nrows?
+	jr c,rd_list_add
+	add hl,de			; no: next entry (55 T per entry off the row)
+	djnz rd_list_entry
+	jp rd_list_end
+rd_list_add:
+	;; record: [cmin | L0 base][ncols][cell part high][cell part low]
+	inc hl
+	ld a,(hl)			; cmin
+	exx
+	or c
+	ld (de),a
+	inc de
+	exx
+	inc hl
+	ld a,(hl)			; ncols
+	inc hl				; HL' -> the entry's cell part
+	exx
+	ld (de),a
+	inc de
+	exx
+	ld a,h
+	exx
+	ld (de),a
+	inc de
+	exx
+	ld a,l
+	exx
+	ld (de),a
+	inc de
+	exx
+	ld a,l				; next entry.  16-bit step: the entries are a
+	add a,ZXF_SIZE - 4		; C array, of any alignment
+	ld l,a
+	jr nc,rd_list_step
+	inc h
+rd_list_step:
+	djnz rd_list_entry
+rd_list_end:
+	exx
+	;; end marker: [L0 base][0xFF][0].  Its first byte must be the row's L0
+	;; base: the sprite loop tests (L0 - first byte) < second byte, which
+	;; then passes for every cell of the row.
+	ld a,c
+	ld (de),a
+	inc de
+	ld a,0xFF
+	ld (de),a
+	inc de
+	xor a
+	ld (de),a
+	;; mode of the row's dirty bytes: background if the list is just its end
+	;; marker, split with the FTT otherwise
+	ld a,(_jsp_zx_row_list + 1)
+	inc a				; 0xFF: the end marker comes first
+	ld de,rd_bg_bits
+	jr z,rd_list_mode
+	ld de,rd_split
+	ld (rd_byte_mode+1),de
+	ld de,rd_spr_bits
+	ld (rd_bg_tail+1),de
+	jp rd_row_bytes
+rd_list_mode:
+	ld (rd_byte_mode+1),de
+	ld (rd_bg_tail+1),de
 
+rd_row_bytes:
 	;; the row's 4 DTT bytes; a clean one costs 25 T
 	dec l
 	dec l
@@ -204,11 +321,12 @@ rd_walk_dirty:
 ;; nothing.  It must never be entered with C == 0 (it would not end).
 ;;
 ;; Self-modifying code (section smc_user), each patch is one store:
-;;   - rd_byte_mode: where a dirty byte goes (patched once per redraw)
+;;   - rd_byte_mode: where a dirty byte goes (patched once per redraw in a
+;;     frame without entries, else per dirty row)
 ;;   - the four row-dependent address high bytes of the background cell
 ;;     (patched by rd_walk_dirty)
 ;;   - rd_bg_tail: the loop a finished background cell goes back to
-;;     (per redraw, and by rd_split around its foreground cells)
+;;     (as rd_byte_mode, and by rd_split around its foreground cells)
 	section smc_user
 rd_byte:
 	ld (hl),0			; consumed: the DTT is cleared as it is walked
@@ -276,7 +394,7 @@ rd_bg_tail:
 
 	section code_compiler
 
-;; ---- one dirty DTT byte of a frame with sprites ----
+;; ---- one dirty DTT byte of a row with sprites ----
 ;; In: B = L0 of the byte's first cell, C = the dirty bits (not 0),
 ;; HL -> the DTT byte, which is also on the stack.
 ;;
@@ -318,105 +436,5 @@ rd_split_fg:
 	ld c,e				; C = the dirty foreground cells (not 0)
 	jp rd_bg_bits
 
-;; ---- sprite loop: dirty cells that are not foreground, frame with sprites ----
-;; Same B and C as the background loop.  A cell inside the rectangle of some
-;; frame sprite is composited by jsp_redraw_covered_cell; any other one is a
-;; background cell (rd_bg_cell comes back here: rd_bg_tail).
-rd_spr_next:
-	inc b
-rd_spr_bits:
-	srl c				; CY = dirty?
-	jp nc,rd_spr_next
-
-	;; is this cell inside some sprite's footprint rectangle?
-	;; rd_is_covered uses A/BC/DE/HL as scratch: exx parks the loop state
-	;; in the alternate set around the call.  exx does not affect flags, so
-	;; the returned Z survives.
-	ld a,b
-	and 31
-	ld (rd_col),a			; col = L0 & 31 (rd_row is set per row)
-	exx
-	call rd_is_covered		; Z = not covered
-	exx
-	jp z,rd_bg_cell
-
-	;; covered cell: jsp_redraw_covered_cell clobbers every register (both
-	;; sets), so the loop state waits on the stack
-	push bc
-	ld a,(rd_smc_attr_hi+1)		; ATTR_HI = 0x58 | (row >> 3)
-	and 0x03
-	ld h,a
-	ld l,b				; HL = cell index = ((row >> 3) << 8) | L0
-	ld (cc_cell),hl			; pass cell index to jsp_redraw_covered_cell
-	ld a,(rd_row)
-	ld h,a
-	ld a,(rd_col)
-	ld l,a				; HL = (row << 8) | col
-	call _jsp_redraw_covered_cell	; __z88dk_fastcall
-	pop bc
-
-	inc b				; next cell
-	ld a,c
-	or a
-	jp nz,rd_spr_bits		; dirty cells left in this byte
-	pop hl				; HL -> the DTT byte
-	ret
-
-;; ---- rd_is_covered -------------------------------------------------
-;; Returns NZ if cell (rd_row,rd_col) lies inside some frame sprite's
-;; [r0,r1] x [c0,c1] rectangle, Z otherwise.  Caller guarantees
-;; _jsp_frame_count > 0.  Each jsp_sprite_frame is 16 bytes; the
-;; rectangle is at offsets +0 r0, +1 c0, +2 r1, +3 c1.
-;; Trashes A,BC,DE,HL.
-rd_is_covered:
-	ld a,(_jsp_frame_count)
-	ld b,a				; B = sprite counter
-	ld hl,_jsp_frame_sprites
-rd_cov_loop:
-	;; row >= r0 ?
-	ld a,(rd_row)
-	cp (hl)				; CF if row < r0
-	jr c,rd_cov_skip
-	;; row <= r1 ?
-	inc hl
-	inc hl				; HL -> r1
-	cp (hl)				; A=row ; CF if row<r1, Z if row==r1
-	dec hl
-	dec hl				; HL -> base (dec hl does not touch flags)
-	jr c,rd_cov_row_ok		; row < r1
-	jr nz,rd_cov_skip		; row > r1
-rd_cov_row_ok:
-	;; col >= c0 ?
-	inc hl				; HL -> c0
-	ld a,(rd_col)
-	cp (hl)				; CF if col < c0
-	dec hl				; HL -> base
-	jr c,rd_cov_skip
-	;; col <= c1 ?
-	inc hl
-	inc hl
-	inc hl				; HL -> c1
-	ld c,(hl)
-	dec hl
-	dec hl
-	dec hl				; HL -> base
-	ld a,(rd_col)
-	cp c				; CF if col<c1, Z if col==c1
-	jr c,rd_cov_hit
-	jr z,rd_cov_hit
-	jr rd_cov_skip			; col > c1
-rd_cov_hit:
-	ld a,1
-	or a				; NZ: covered
-	ret
-rd_cov_skip:
-	ld de,16			; sizeof(struct jsp_sprite_frame)
-	add hl,de			; next frame sprite
-	djnz rd_cov_loop
-	xor a				; Z: not covered
-	ret
-
 	section data_compiler
 rd_ix:		dw 0
-rd_row:		db 0
-rd_col:		db 0
