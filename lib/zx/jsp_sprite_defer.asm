@@ -357,7 +357,8 @@ mf_empty:
 ;; uint8_t jsp_draw_sprite( struct jsp_sprite_s *sp, uint8_t xpos, uint8_t ypos ) {
 ;;     if ( !sp->flags.initialized )
 ;;         return sp->flags.registered;
-;;     jsp_register_sprite( sp );
+;;     if ( !sp->flags.registered )         // (jsp_register_sprite() tests it too:
+;;         jsp_register_sprite( sp );       //  the call is skipped, nothing else)
 ;;     sp->xpos = xpos;
 ;;     sp->ypos = ypos;
 ;;     sp->flags.active = 1;
@@ -368,7 +369,8 @@ mf_empty:
 ;; uint8_t jsp_move_sprite( struct jsp_sprite_s *sp, uint8_t xpos, uint8_t ypos ) {
 ;;     if ( !sp->flags.initialized )
 ;;         return sp->flags.registered;
-;;     jsp_register_sprite( sp );
+;;     if ( !sp->flags.registered )
+;;         jsp_register_sprite( sp );
 ;;     if ( sp->flags.active )
 ;;         mark_footprint_dirty( sp, 0 );      // old position, unclipped
 ;;     sp->xpos = xpos;
@@ -419,8 +421,11 @@ defer_body:
 	ld ix,(defer_sp)
 	bit 0,(ix+4)			; initialized?
 	jr z,defer_done
+	bit 2,(ix+4)			; registered already?
+	jr nz,defer_registered
 	ld hl,(defer_sp)		; jsp_register_sprite(sp)
-	call _jsp_register_sprite	; C (__z88dk_fastcall); preserves IX
+	call _jsp_register_sprite	; C (__z88dk_fastcall); preserves IX only
+defer_registered:
 	ld a,(defer_ismove)
 	or a
 	jr z,defer_reposition		; draw: no old footprint
