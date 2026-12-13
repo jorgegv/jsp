@@ -90,7 +90,8 @@
 	public dc_smc_attr_hi
 	public dc_smc_scr_hi
 
-	defc DC_BAT_LO = 0x40		; low byte of _jsp_bat, asserted in lib/jsp_data.c
+	extern RD_BAT_LO		; low byte of _jsp_bat (lib/zx/jsp_redraw.asm;
+					; asserted in lib/jsp_data.c)
 
 ;; Self-modifying code (section smc_user): the three address high bytes of
 ;; the cell prologue are operands, patched by rd_walk_dirty
@@ -144,7 +145,7 @@ dc_single_ixl:
 	push bc				; the loop's B and C
 	ld c,b				; C = L0: low byte of the cell's screen addresses
 	ld a,b
-	add a,DC_BAT_LO
+	add a,RD_BAT_LO
 	ld l,a
 dc_smc_bat_hi:
 	ld h,0				; BAT_HI: HL = &jsp_bat[cell]

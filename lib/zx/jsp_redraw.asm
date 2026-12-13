@@ -119,6 +119,7 @@
 	defc RD_DTT_LO = 0xA0		; low byte of _jsp_dtt: its 96 bytes end their page
 	defc RD_BAT_LO = 0x40		; low byte of _jsp_bat
 					; and _jsp_btt is 256-aligned
+	public RD_BAT_LO		; (jsp_draw_direct.asm and jsp_covered.asm use it)
 
 ; void jsp_redraw( void );
 _jsp_redraw:

@@ -102,7 +102,8 @@
 	public cc_scratch		; compositing buffer; the jsp_draw_* kernels
 					; address it absolutely (see those files)
 
-	defc CC_BAT_LO = 0x40		; low byte of _jsp_bat, asserted in lib/jsp_data.c
+	extern RD_BAT_LO		; low byte of _jsp_bat (lib/zx/jsp_redraw.asm;
+					; asserted in lib/jsp_data.c)
 
 ;; ---- sprite loop: dirty cells that are not foreground, row with two or
 ;; more records in its list (rd_spr1_bits, in lib/zx/jsp_draw_direct.asm, is
@@ -186,7 +187,7 @@ cc_multi:
 	exx
 	;; attribute: starts as the BAT one
 	ld c,a
-	add a,CC_BAT_LO
+	add a,RD_BAT_LO
 	ld l,a
 	ld a,(rd_smc_bat_hi+1)
 	ld h,a				; HL = &jsp_bat[cell]
