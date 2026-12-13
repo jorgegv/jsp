@@ -29,6 +29,17 @@ make test_sprite_mask2.asm
 make test_sprite_load1.asm
 ```
 
+Showcase demos (ZX): four builds of `demos/zx/demo_sprites.c` — MASK2 or LOAD1
+sprites at 50 or 25 fps, each with the most 16x16 sprites that never miss a
+frame (`DEMO_N_*` in the Makefile; see `doc/SPEED-OPTIMIZATION.md`).
+```bash
+make zx-demos                    # build/demo_{mask2,load1}_{50,25}.tap
+make zx-run-demo DEMO=load1_25   # build one demo and launch it in FUSE
+make zx-demos-max                # measure the counts headless; fails if a demo's count is not the measured one or a demo misses frames
+make zx-demos-max-sp1            # the same measurement on SP1 (comparison only)
+```
+After a change in library speed, run `make zx-demos-max` and update `DEMO_N_*`.
+
 ## Running Tests
 
 Tests are integration tests run on the emulator. Both platforms have an
@@ -77,6 +88,7 @@ byte/pixel `.dsk` archive).
 - `lib/` — Library source files (C and Z80 ASM)
 - `include/jsp.h` — Public API (single header)
 - `main.c` — Test harness
+- `demos/zx/` — ZX showcase demo (most sprites at a locked frame rate)
 - `doc/ENGINE.md` — Core algorithm reference (read this before modifying rendering)
 - `assets/` — PNG source images for sprites/tiles
 

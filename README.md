@@ -50,6 +50,7 @@ JSP is released under the MIT License: see [LICENSE](LICENSE).
 - `lib/zx/` — ZX Spectrum platform layer.
 - `lib/cpc/` — Amstrad CPC platform layer.
 - `tests/` — shared generated sprite assets; `tests/zx/` and `tests/cpc/` test programs.
+- `demos/zx/` — ZX showcase demo (the most sprites at a locked frame rate).
 - `tools/` — vendored asset generators (PNG → ASM).
 - `main.c` — ZX test harness.
 
@@ -102,6 +103,23 @@ Available ZX tests: `test_dtt`, `test_btt_contents`, `test_btt_redraw`,
 
 A headless T-state profiler and a JSP-vs-SP1 redraw benchmark are available
 (ZX only): `make zx-profile`, `make zx-bench`, `make zx-bench-sp1`.
+
+## Demos
+
+Four showcase demos, all builds of `demos/zx/demo_sprites.c`, put on screen the
+most 16x16 sprites that the library moves, all of them on every update, without
+ever missing a frame: MASK2 or LOAD1 sprites, at 50 or 25 updates per second.
+An update that misses its frame turns the border red.
+
+```bash
+make zx-demos                    # build/demo_{mask2,load1}_{50,25}.tap
+make zx-run-demo DEMO=load1_25   # build one demo and launch it in FUSE
+make zx-demos-max                # measure the sprite counts headless, check the four demos
+make zx-demos-max-sp1            # the same measurement with SP1 in place of JSP
+```
+
+How the sprite counts are defined and measured, and the counts themselves, are
+in [doc/SPEED-OPTIMIZATION.md](doc/SPEED-OPTIMIZATION.md).
 
 ## Memory layout
 
