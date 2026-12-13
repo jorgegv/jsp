@@ -581,6 +581,11 @@ static const struct jsp_rect clip_init[ 8 ] = {
     { 12, 16, 12,  8 },     // rows 12..19, cols 16..27
 };
 static const uint8_t clip_split[ 8 ] = { 0, 1, 2, 0, 0, 0, 0, 3 };
+// The order they are taken in.  The first take of the arena begins a page
+// (ARENA_START): the low byte of its address is 0, and code that tests one
+// byte of a pointer for NULL takes that rect for no clip at all.  So it goes
+// to a rect that cuts sprites (the top-left quarter), not to the whole screen.
+static const uint8_t clip_order[ 8 ] = { 6, 1, 2, 3, 4, 5, 0, 7 };
 static struct jsp_rect *clip_rects[ 8 ];
 
 static struct jsp_rect *put_rect( const struct jsp_rect *r, uint8_t before ) {
@@ -593,11 +598,13 @@ static struct jsp_rect *put_rect( const struct jsp_rect *r, uint8_t before ) {
 }
 
 static void gen_clips( void ) {
+    uint8_t i;
     for ( gg_i = 0; gg_i < 8; gg_i++ ) {
-        gg_k = clip_split[ gg_i ];
+        i = clip_order[ gg_i ];
+        gg_k = clip_split[ i ];
         if ( gg_k )         // three takes in a row with the same split are 256 bytes apart
             put_rect( &clip_init[ 0 ], gg_k );
-        clip_rects[ gg_i ] = put_rect( &clip_init[ gg_i ], gg_k );
+        clip_rects[ i ] = put_rect( &clip_init[ i ], gg_k );
         if ( gg_k )
             put_rect( &clip_init[ 0 ], gg_k );
     }
