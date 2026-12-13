@@ -12,6 +12,9 @@
 #   zx-bench[-mask2]         JSP redraw benchmarks (headless JNEXT)
 #   zx-bench-sp1[-mask2]     SP1 comparison benchmarks
 #   zx-bench[-sp1]-profile   T-state profile of a benchmark's sprite phase
+#   zx-demos                 build the four showcase demos (most sprites at 50/25 fps)
+#   zx-run-demo  DEMO=…      build + launch one showcase demo in FUSE
+#   zx-demos-max             measure the sprite counts the showcase demos can hold
 #   cpc-tests                build every CPC test + run the CPC regressions
 #   cpc-run-test TEST=… [MODE=…]   build + screenshot ONE CPC test
 #
@@ -76,7 +79,7 @@ MAKEFLAGS 	+= --no-print-directory -j4
 
 .PHONY: help default build build-zx clean zx-run zx-run-jnext zx-profile \
 	zx-tests zx-run-test zx-bench zx-bench-mask2 zx-bench-sp1 zx-bench-sp1-mask2 \
-	zx-bench-profile zx-bench-sp1-profile \
+	zx-bench-profile zx-bench-sp1-profile zx-demos zx-run-demo zx-demos-max \
 	cpc-tests cpc-run-test cpc-artifact-check cpc-clip-check cpc-perf-matrix cpc-cell-model-archive
 
 ## Self-documenting help — `make` with no target lists every target that has a
@@ -139,6 +142,7 @@ clean:
 	-rm -f lib/zx/*.{map,lst,o,lis,sym,bin} lib/cpc/*.{map,lst,o,lis,sym,bin} 2>/dev/null
 	-rm -f $(TESTS_DIR)/*.{map,lst,o,lis,sym,bin} 2>/dev/null
 	-rm -f $(ZXTEST_DIR)/*.{map,lst,o,lis,sym,bin} $(CPCTEST_DIR)/*.{map,lst,o,lis,sym,bin} 2>/dev/null
+	-rm -f $(DEMO_DIR)/*.{map,lst,o,lis,sym,bin} 2>/dev/null
 
 $(BUILD_DIR)/$(BIN): $(ASM_OBJS) $(C_OBJS) $(BIN_ASSET_OBJS) | $(BUILD_STAMP)
 	echo Linking $@...
@@ -333,6 +337,72 @@ zx-bench-sp1-profile: | $(BUILD_STAMP)
 		$(PROF_DEFS) $(ZXTEST_DIR)/bench_sp1.c \
 		-o $(BUILD_DIR)/prof_sp1.bin -create-app
 	$(call prof_run,prof_sp1)
+
+## ============================================================================
+## ZX showcase demos (doc/SPEED-OPTIMIZATION.md): the most 16x16 sprites, all
+## moving, that hold the frame rate.  One source, four builds: MASK2 or LOAD1
+## sprites, at 50 or 25 fps.
+## ============================================================================
+
+DEMO_DIR	= demos/zx
+DEMO_SRC	= $(DEMO_DIR)/demo_sprites.c
+DEMOS		= mask2_50 mask2_25 load1_50 load1_25
+DEMO		?= mask2_50
+## Sprites in each demo: the most that never miss a frame, as measured by
+## `make zx-demos-max` (which fails when one of these no longer matches).
+DEMO_N_mask2_50	= 1
+DEMO_N_mask2_25	= 2
+DEMO_N_load1_50	= 1
+DEMO_N_load1_25	= 3
+## the demo source places up to 35 sprites (DEMO_MAX)
+DEMO_CFLAGS	= -DJSP_SPRITE_REGISTRY_SIZE=35 $(if $(findstring load1,$*),-DDEMO_LOAD1) \
+		  -DDEMO_FPS=$(lastword $(subst _, ,$*))
+
+## (the Makefile is a prerequisite because the sprite counts are set in it)
+$(BUILD_DIR)/demo_%.tap: $(DEMO_SRC) $(LIB_SRCS) $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM) Makefile | $(BUILD_STAMP)
+	echo Building $@...
+	$(ZCC) $(CFLAGS) $(LDFLAGS) $(DEMO_CFLAGS) -DDEMO_SPRITES=$(DEMO_N_$*) \
+		$(filter-out Makefile,$^) -o $(@:.tap=.bin) -create-app
+
+## the same demo, searching for its largest sprite count (zx-demos-max)
+$(BUILD_DIR)/democal_%.tap: $(DEMO_SRC) $(LIB_SRCS) $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM) | $(BUILD_STAMP)
+	echo Building $@...
+	$(ZCC) $(CFLAGS) $(LDFLAGS) $(DEMO_CFLAGS) -DDEMO_CALIBRATE \
+		$^ -o $(@:.tap=.bin) -create-app
+
+# Build the four showcase demos: the most MASK2 / LOAD1 sprites at 50 and 25 fps (build/demo_*.tap)
+zx-demos: $(DEMOS:%=$(BUILD_DIR)/demo_%.tap)
+
+# Build + launch one showcase demo in FUSE (usage: make zx-run-demo DEMO=mask2_50)
+zx-run-demo: $(BUILD_DIR)/demo_$(DEMO).tap
+	$(FUSE) $(BUILD_DIR)/demo_$(DEMO).tap
+
+## zx-demos-max runs two things per demo.  The -DDEMO_CALIBRATE build tries 1,
+## 2, 3... sprites, each for one whole repeat of the movement, until an update
+## misses its frame (tools/zx-demo-max.jds prints the longest update of every
+## count).  Then the demo itself runs 3000 updates (tools/zx-demo-check.jds).
+DEMO_RUN	= $(JNEXT) --headless --machine $(JNEXT_MACHINE) $(JNEXT_SDARG) \
+		  --delayed-automatic-exit-frames 40000
+DEMO_GREP	= grep -o 'DEMO [a-z_]*=[0-9]*\( [a-z_]*=[0-9]*\)*'
+
+# Measure headless the most sprites each showcase demo can hold, and check the four demos hold theirs
+zx-demos-max: $(DEMOS:%=$(BUILD_DIR)/democal_%.tap) $(DEMOS:%=$(BUILD_DIR)/demo_%.tap)
+	@echo "== ZX showcase demos: longest update in T-states (a frame is 69888), updates that missed their frame =="
+	@fail=0; for d in $(DEMOS); do \
+		out=$$($(DEMO_RUN) --load $(BUILD_DIR)/democal_$$d.tap --map $(BUILD_DIR)/democal_$$d.map \
+			--script tools/zx-demo-max.jds 2>&1 | $(DEMO_GREP)); \
+		echo "$$out" | sed -n "s/^DEMO sprites=/  $$d  search: sprites=/p"; \
+		max=$$(echo "$$out" | sed -n 's/^DEMO max=//p'); \
+		chk=$$($(DEMO_RUN) --load $(BUILD_DIR)/demo_$$d.tap --map $(BUILD_DIR)/demo_$$d.map \
+			--script tools/zx-demo-check.jds 2>&1 | $(DEMO_GREP)); \
+		echo "  $$d  demo:   $${chk#DEMO }"; \
+		case "$$chk" in *" late=0") ;; *) echo "  $$d  FAIL: the demo missed frames (or did not run)"; fail=1 ;; esac; \
+		has=$$(echo "$$chk" | sed -n 's/^DEMO sprites=\([0-9]*\) .*/\1/p'); \
+		if [ -n "$$max" ] && [ "$$max" = "$$has" ]; then echo "  $$d  most sprites: $$max"; \
+		else echo "  $$d  FAIL: most sprites: $${max:-unknown (the search did not run)}, the demo has $${has:-?}"; fail=1; fi; \
+	done; \
+	if [ $$fail -eq 0 ]; then echo "ZX showcase demos: all four hold their frame rate with the most sprites they can"; \
+	else echo "ZX showcase demos: FAILURES — see DEMO_N_* in the Makefile"; exit 1; fi
 
 ## ============================================================================
 ## CPC compile configuration
