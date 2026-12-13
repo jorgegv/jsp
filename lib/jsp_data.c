@@ -10,8 +10,8 @@
 //
 // The five JSP tables are packed into one contiguous block (ROTTBL + BTT
 // + DTT + FTT + BAT, 6080 bytes); the program area and free RAM sit
-// contiguously below that block.  ROTTBL stays 256-aligned
-// (jsp_current_rottbl_msb is derived from its high byte).
+// contiguously below that block.  ROTTBL stays 256-aligned (the code
+// handles a rotation table as one byte, the high byte of its address).
 //
 // The block's location is a compile-time choice; the names refer to the
 // Z80's 16K memory slots.  Both layouts are valid in 48K and 128K mode
@@ -51,6 +51,28 @@
     #define BAT_ADDR		0xE840
 #endif
 
+// Layout facts the ZX assembly relies on.  It sees the tables only as
+// link-time symbols and cannot check them, so they are checked here: a
+// false one stops the build (negative array size).
+#ifdef JSP_TARGET_ZX
+// lib/zx/jsp_redraw.asm walks the DTT with INC L and ends the walk when L
+// wraps to 0: the 96 bytes must be the last 96 bytes of a page
+typedef char jsp_layout_dtt_is_the_last_96_bytes_of_a_page[
+    ( JSP_DTT_BYTES == 96 && ( DTT_ADDR & 0xFF ) == 0xA0 ) ? 1 : -1 ];
+// its background cell code forms the address of a BTT entry and of a BAT
+// entry from one per-row high byte and the cell's screen low byte
+typedef char jsp_layout_btt_is_256_aligned[ ( BTT_ADDR & 0xFF ) == 0 ? 1 : -1 ];
+typedef char jsp_layout_bat_low_byte_is_0x40[ ( BAT_ADDR & 0xFF ) == 0x40 ? 1 : -1 ];
+// it finds the FTT byte of 8 cells from the address of their DTT byte with
+// an 8-bit subtraction: both tables must be in the same page
+typedef char jsp_layout_ftt_is_in_the_page_of_the_dtt[
+    ( JSP_FTT_BYTES == 96 && FTT_ADDR < DTT_ADDR &&
+      ( FTT_ADDR >> 8 ) == ( DTT_ADDR >> 8 ) ) ? 1 : -1 ];
+// lib/zx/jsp_frame.asm keeps a sprite's rotation table as one byte, the high
+// byte of its address (as the jsp_draw_* kernels take it)
+typedef char jsp_layout_rottbl_is_256_aligned[ ( ROTTBL_ADDR & 0xFF ) == 0 ? 1 : -1 ];
+#endif
+
 // rotation tables (one (in-byte,carry) page-pair per shift phase)
 __at( ROTTBL_ADDR ) uint8_t jsp_rottbl[ JSP_SHIFT_PHASES * 2 * 256 ];
 
@@ -78,7 +100,11 @@ __at( BAT_ADDR ) uint8_t jsp_bat[ JSP_GRID_CELLS ];
 
 // rottbl parameter does not change while drawing a full sprite, so better
 // to set it up in a global once at the beginning instead of passing it
-// around as a parameter
+// around as a parameter.
+// CPC only: lib/cpc/jsp_covered*.asm sets it for each composited sprite.  On
+// ZX nothing sets it any more (the redraw hands the rotation page to the
+// kernels in a register); only the __smallc entries of lib/zx/jsp_draw_*.asm,
+// which the library does not call, still read it.
 uint8_t jsp_current_rottbl_msb;
 
 // Sprite type tags.  In the recompositing model the compositing code is C

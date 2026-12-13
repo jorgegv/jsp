@@ -19,9 +19,13 @@ _jsp_draw_load1nr:
 
 	push de		;; restore ret addr
 
-;  a = hor rot table
-; bc = graphic disp
-; hl = graphic def ptr
+;; Register entry:
+;;   HL = graphic
+;;   BC = destination: its 8 bytes are written THROUGH BC.  The rotated
+;;        kernels destroy BC, so lib/zx/jsp_covered.asm loads it with
+;;        cc_scratch right before every call
+;; Destroys F, BC, DE, HL (8 x LDI: BC - 8, DE = destination + 8, HL + 8).
+;; No stack; IX, IY and the alternate set are not used.
 
 _JSP_DRAW_LOAD1NR:
 

@@ -48,7 +48,8 @@ while ( my $line = <$mfh> ) {
     next unless $line =~ /^\s*(\S+)\s*=\s*\$([0-9A-Fa-f]+)\s*;\s*(.*)$/;
     my ( $name, $hex, $rest ) = ( $1, $2, $3 );
     my @c = split /\s*,\s*/, $rest;
-    next unless @c >= 5 && $c[0] eq 'addr' && $c[4] =~ /^code/i;
+    # code_* sections, and smc_* (self-modifying code, linked into the DATA area)
+    next unless @c >= 5 && $c[0] eq 'addr' && $c[4] =~ /^(?:code|smc)/i;
     push @syms, {
         name   => $name,
         addr   => hex( $hex ),

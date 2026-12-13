@@ -2,19 +2,20 @@
 //
 // Built with -DJSP_SPRITE_REGISTRY_SIZE=20 (see the Makefile): draws 20
 // overlapping sprites whose footprints all span the same cell rows, so the
-// covered-cell row sweep collects 20 sprites at once.  Every table sized by
-// the registry must hold them all: a table still sized for 16 overflows.
+// sprite list of each of those rows holds 20 sprites at once.  Every table
+// sized by the registry must hold them all: a table still sized for 16
+// overflows.
 //
 // Then draws one sprite more than the registry holds: that draw must return
 // 0 (and every earlier one nonzero).  The verdict is printed on row 22:
 // "FULL REPORTED" passes, anything else fails the screenshot comparison.
 //
-// The row sweep must have used the registry-sized jsp_cc_row_active[] (#9):
-// after the redraw it holds the sweep set of the last covered row, which all
-// NSPRITES span, so entry i must point at jsp_frame_sprites[i].  If not (e.g.
-// the asm fills a fixed table of its own again), row 23 says "ROW SWEEP
-// TABLE SHORT" and the screenshot comparison fails.  A declared size smaller
-// than the registry fails the build.
+// The row list must be sized by the registry (#9): 4 bytes per sprite plus
+// its end marker.  A declared size smaller than that fails the build.  And
+// the redraw must stay inside it: a canary byte is planted right after the
+// list for the redraw (that byte belongs to whatever the linker put there,
+// so it is saved and restored) and must be intact after it.  If not, row 23
+// says "ROW LIST OVERRUN" and the screenshot comparison fails.
 
 #include <stdio.h>
 #include <stdint.h>
@@ -27,8 +28,21 @@ extern uint8_t test_sprite_mask2_pixels[];
 
 #define NSPRITES JSP_SPRITE_REGISTRY_SIZE
 
-typedef char row_sweep_table_size_check[
-    ( sizeof( jsp_cc_row_active ) / sizeof( jsp_cc_row_active[0] ) >= NSPRITES ) ? 1 : -1 ];
+typedef char row_list_size_check[
+    ( sizeof( jsp_zx_row_list ) >= 4 * ( NSPRITES + 1 ) ) ? 1 : -1 ];
+
+// (the end marker of a list with one record too many would put 0x40, 0x60
+// or 0x80 there in the rows of this test: the screen low byte of column 0)
+//
+// The canary sits in a byte that belongs to another object, the one the
+// linker placed after jsp_zx_row_list (build/test_registry_limit.map; today
+// jsp_current_rottbl_msb, which nothing reads or writes on ZX).  That only
+// works while jsp_redraw() neither reads nor writes that neighbour: a
+// neighbour it writes makes this test fail with nothing wrong, and one it
+// reads gets 0xA5 as input for that redraw (a garbage screen, not a verdict).
+// If this test starts failing after a change in what is linked, look at the
+// neighbour first.
+#define CANARY 0xA5
 
 static struct jsp_sprite_s test_pool[ NSPRITES + 1 ];
 static struct jsp_rect      text_area = { 22, 0, 32, 2 };
@@ -39,6 +53,8 @@ void main( void ) {
     uint16_t character = 0x3d80;
     struct jsp_sprite_s *sp;
     uint8_t all_in = 1;
+    uint8_t *canary = jsp_zx_row_list + sizeof( jsp_zx_row_list );
+    uint8_t saved, intact;
 
     intrinsic_di();     // the ROM IM 1 ISR needs IY = 0x5C3A, JSP changes IY (doc/ENGINE.md)
     zx_cls();
@@ -70,15 +86,19 @@ void main( void ) {
         jsp_print_string( &ctx, "FULL REPORTED" );
     else
         jsp_print_string( &ctx, "FULL NOT REPORTED" );
-    jsp_redraw();
 
-    for ( i = 0; i < NSPRITES; i++ )
-        if ( jsp_cc_row_active[ i ] != &jsp_frame_sprites[ i ] ) {
-            jsp_print_set_pos( &ctx, 23, 0 );
-            jsp_print_string( &ctx, "ROW SWEEP TABLE SHORT" );
-            jsp_redraw();
-            break;
-        }
+    // the redraw with NSPRITES sprites in the same rows, canary in place
+    saved = *canary;
+    *canary = CANARY;
+    jsp_redraw();
+    intact = ( *canary == CANARY );
+    *canary = saved;
+
+    if ( !intact ) {
+        jsp_print_set_pos( &ctx, 23, 0 );
+        jsp_print_string( &ctx, "ROW LIST OVERRUN" );
+        jsp_redraw();
+    }
 
     while ( 1 );
 }

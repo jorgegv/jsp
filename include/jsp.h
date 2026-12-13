@@ -68,7 +68,7 @@ struct jsp_rect {
 
 // sprite data structure
 struct jsp_sprite_s {
-    // sprite size in chars
+    // sprite size in chars (precondition, not checked: rows >= 1 and cols >= 1)
     uint8_t rows;	// ofs: +0
     uint8_t cols;	// ofs: +1
 
@@ -240,6 +240,44 @@ void jsp_register_sprite( struct jsp_sprite_s *sp ) __z88dk_fastcall;
 void jsp_unregister_sprite( struct jsp_sprite_s *sp ) __z88dk_fastcall;
 void jsp_registry_reset( void );
 
+#ifdef JSP_TARGET_ZX
+
+// ZX: per-sprite per-frame precomputed compositing data.  jsp_redraw_begin()
+// (lib/zx/jsp_frame.asm) fills one entry, in registry order, for each sprite
+// that is initialized, active and visible.  The field offsets are fixed
+// (asserted in lib/jsp_composite.c): lib/zx/jsp_frame.asm writes them,
+// lib/zx/jsp_redraw.asm, jsp_draw_direct.asm and jsp_covered.asm read them.
+struct jsp_zx_frame {
+    // visible rectangle: the footprint cut to the screen and to the sprite's
+    // clip rectangle (never empty)
+    uint8_t  rmin, nrows;       // ofs +0,+1  rows rmin .. rmin + nrows - 1
+    uint8_t  cmin, ncols;       // ofs +2,+3  columns cmin .. cmin + ncols - 1
+    // pixels - ypos * (bytes per pixel line: 1 LOAD1, 2 MASK2).  The graphic
+    // of screen row r of the sprite's column 0 is gv + r * cs, cs = cell
+    // graphic size (8 LOAD1, 16 MASK2), for any row r, clipped or not
+    uint8_t *gv;                // ofs +4
+    // what the cell code reads, in the order it reads it (the row list
+    // records point here)
+    uint8_t  cm, pre;           // ofs +6,+7  colour: attr = ( attr & cm ) | pre
+    uint8_t  kind;              // ofs +8     bit 7: MASK2 (else LOAD1); bit 6: xpos & 7 != 0
+    uint8_t *rowgraph;          // ofs +9     gv + row * cs: set by jsp_redraw for the row it is redrawing
+    uint8_t  dj;                // ofs +11    cmin - c0: sprite column of a cell = col - cmin + dj
+    uint8_t  cols;              // ofs +12
+    uint8_t  page;              // ofs +13    rotation table page of xpos & 7 (not a table page if that is 0)
+    uint16_t rowstride;         // ofs +14    (rows+1)*cs  (8-line col pad)
+};
+
+extern struct jsp_zx_frame jsp_zx_frames[ JSP_SPRITE_REGISTRY_SIZE ];
+extern uint8_t             jsp_frame_count;
+
+// ZX: sprite list of the row being redrawn, rebuilt by jsp_redraw for each
+// dirty row: one 4-byte record per frame entry that crosses the row, then
+// an end marker (see lib/zx/jsp_redraw.asm)
+#define JSP_ZX_ROW_LIST_BYTES	( 4 * ( JSP_SPRITE_REGISTRY_SIZE + 1 ) )
+extern uint8_t jsp_zx_row_list[ JSP_ZX_ROW_LIST_BYTES ];
+
+#else   // CPC
+
 // Per-sprite per-frame precomputed compositing data.  jsp_redraw_begin()
 // fills one entry for each active sprite once per frame, so the per-cell
 // composite path does not recompute per-sprite constants.  Field offsets
@@ -264,14 +302,18 @@ extern uint8_t                 jsp_frame_count;
 // by the asm jsp_redraw_covered_cell.
 extern struct jsp_sprite_frame *jsp_cc_row_active[ JSP_SPRITE_REGISTRY_SIZE ];
 
-// Precompute jsp_frame_sprites[] / jsp_frame_count for every active
+#endif  // JSP_TARGET_ZX
+
+// Precompute the frame entries / jsp_frame_count for every active
 // registered sprite. Called once per frame at the start of jsp_redraw.
 void jsp_redraw_begin( void );
 
+#ifndef JSP_TARGET_ZX
 // Render one sprite-covered cell (composite + draw). Implemented in
 // jsp_composite.asm; called by the asm jsp_redraw with rowcol =
 // (row << 8) | col.
 void jsp_redraw_covered_cell( uint16_t rowcol ) __z88dk_fastcall;
+#endif
 
 // 1 if cell (row,col) is inside rect (cell coordinates), else 0
 uint8_t jsp_cell_in_rect( uint8_t row, uint8_t col, struct jsp_rect *rect );
