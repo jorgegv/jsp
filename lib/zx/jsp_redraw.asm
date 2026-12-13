@@ -98,6 +98,10 @@
 	;; (lib/zx/jsp_draw_direct.asm) and with more (lib/zx/jsp_covered.asm)
 	extern rd_spr1_bits
 	extern rd_sprn_bits
+	;; the per-row operands of the cell with one sprite (lib/zx/jsp_draw_direct.asm)
+	extern dc_smc_bat_hi
+	extern dc_smc_attr_hi
+	extern dc_smc_scr_hi
 
 	public _jsp_redraw
 	;; for the sprite loop: the background cell and its per-row operands
@@ -164,7 +168,8 @@ rd_walk_next:
 ;; A cell's addresses all share the low byte L0 = ((row & 7) << 5) | col (the
 ;; BTT entry: 2 * L0, the BAT entry: L0 + RD_BAT_LO), and their high bytes
 ;; depend on the row only.  They are computed here, once per dirty row, and
-;; patched into the operands of the background cell code (rd_bg_cell):
+;; patched into the operands of the background cell code (rd_bg_cell) and of
+;; the cell with one sprite (dc_single, lib/zx/jsp_draw_direct.asm):
 ;;
 ;;     ATTR_HI = 0x58 | ( row >> 3 )                // attribute RAM
 ;;     SCR_HI  = 0x40 | ( row & 0x18 )              // pixel line 0
@@ -182,11 +187,13 @@ rd_walk_dirty:
 	and 0x07			; A = L >> 5 = 5 + (row >> 3)
 	add a,0x58 - ( RD_DTT_LO >> 5 )
 	ld (rd_smc_attr_hi+1),a		; ATTR_HI = 0x58 | (row >> 3)
+	ld (dc_smc_attr_hi+1),a
 	add a,a
 	add a,a
 	add a,a				; low byte of ATTR_HI * 8 = 0xC0 | (row & 0x18)
 	xor 0x80
 	ld (rd_smc_scr_hi+1),a		; SCR_HI = 0x40 | (row & 0x18)
+	ld (dc_smc_scr_hi+1),a
 	ld a,l
 	rrca
 	rrca
@@ -203,6 +210,7 @@ rd_walk_dirty:
 	and 0x03			; A = (row + 2) >> 3
 	add a,_jsp_bat/256
 	ld (rd_smc_bat_hi+1),a		; BAT_HI
+	ld (dc_smc_bat_hi+1),a
 
 	;; ---- the row's sprite list (frame with entries only) ----
 	;; The registers of the main set keep HL (the DTT pointer), DE = where

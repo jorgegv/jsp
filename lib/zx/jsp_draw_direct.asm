@@ -74,22 +74,29 @@
 ;; more.
 
 	IFNDEF JSP_TARGET_CPC		; ZX-only platform layer (seam, doc/CPC-TARGET-PLAN.md §5); CPC provides its own
-	section code_compiler
 
-	;; lib/zx/jsp_redraw.asm: the row-dependent address high bytes that the
-	;; background cell has as operands (patched per dirty row)
+	;; lib/zx/jsp_redraw.asm: the BTT high byte of the row, an operand of
+	;; the background cell (patched per dirty row)
 	extern rd_smc_btt_hi
-	extern rd_smc_scr_hi
-	extern rd_smc_attr_hi
-	extern rd_smc_bat_hi
 	extern rd_bg_cell		; the background cell (lib/zx/jsp_redraw.asm)
 	extern rd_bg_tail		; and its patched jump back to the row's loop
 	extern _jsp_zx_row_list
 
 	public rd_spr1_bits
 	public dc_single_ixl
+	;; the row-dependent address high bytes of the cell code below,
+	;; patched by jsp_redraw for each dirty row
+	public dc_smc_bat_hi
+	public dc_smc_attr_hi
+	public dc_smc_scr_hi
 
 	defc DC_BAT_LO = 0x40		; low byte of _jsp_bat, asserted in lib/jsp_data.c
+
+;; Self-modifying code (section smc_user): the three address high bytes of
+;; the cell prologue are operands, patched by rd_walk_dirty
+;; (lib/zx/jsp_redraw.asm) with one store each, together with the ones of
+;; the background cell.  The handlers and the kernels are plain code.
+	section smc_user
 
 ;; ---- sprite loop of a row with ONE record in its list ----
 ;; The loop of the dirty cells that are not foreground, as rd_sprn_bits
@@ -138,26 +145,27 @@ dc_single_ixl:
 	ld a,b
 	add a,DC_BAT_LO
 	ld l,a
-	ld a,(rd_smc_bat_hi+1)
-	ld h,a				; HL = &jsp_bat[cell]
+dc_smc_bat_hi:
+	ld h,0				; BAT_HI: HL = &jsp_bat[cell]
 	ld a,(de)			; cm
 	and (hl)
 	inc de
 	ex de,hl			; HL -> pre
 	or (hl)				; attr = (jsp_bat[cell] & cm) | pre
 	inc hl				; HL -> kind
-	ld e,a
-	ld a,(rd_smc_attr_hi+1)
-	ld b,a				; BC = attribute address
-	ld a,e
+dc_smc_attr_hi:
+	ld b,0				; ATTR_HI: BC = attribute address
 	ld (bc),a
-	ld a,(rd_smc_scr_hi+1)
-	ld b,a				; BC = pixel address of line 0
+dc_smc_scr_hi:
+	ld b,0				; SCR_HI: BC = pixel address of line 0
 	ld a,(hl)			; kind
 	inc hl				; HL -> rowgraph
 	add a,a				; carry = MASK2, sign = rotated
 	jp c,dc_mask2
-	jp p,dc_load1_nr
+	jp m,dc_load1_rot
+	jp dc_load1_nr
+
+	section code_compiler
 
 ;; ==== handlers ====
 ;; In: HL -> rowgraph in the cell part, IXL = col - cmin, BC = pixel address
