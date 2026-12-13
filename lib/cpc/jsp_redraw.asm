@@ -25,6 +25,8 @@
 ;;       jsp_redraw_begin();                 // jsp_frame_sprites[], jsp_frame_count
 ;;       for ( row = 0; row < 25; row++ ) {
 ;;           uint8_t *d = &jsp_dtt[ ROWBYTES * row ];
+;;           if ( !( d[ 0 ] | d[ 1 ] | ... | d[ ROWBYTES - 1 ] ) )
+;;               continue;                   // clean row
 ;;           for ( k = 0; k < ROWBYTES; k++ ) {
 ;;               dirty = d[ k ];
 ;;               if ( !dirty )
@@ -84,46 +86,28 @@ _jsp_redraw:
 	call _jsp_redraw_begin		; fill frame data, set _jsp_frame_count
 
 	ld hl,_jsp_dtt
-	xor a				; A = row 0
+	ld b,25				; B = rows left
+	jp rd_walk
+
+;; The walk, the dirty row and the dirty byte code are in section smc_user:
+;; they hold the self-modified operands (each patch is one store), and the
+;; relative jumps between them stay in one section.
+	section smc_user
 
 ;; ---- per-row loop: 25 rows of JSP_GEOM_DTT_ROWBYTES DTT bytes ----
-;; HL -> the row's first DTT byte, A = row.  The row's constants (its
-;; number, its first DTT byte, its first cell index) are kept in the
-;; operands of the code that uses them.
-rd_row:
-	ld (rd_smc_row+1),a		; row, for the next iteration
-	ld (cc_row),a
-	ld c,a
-	ld a,l
-	ld (rd_smc_rowl+1),a		; the row's first DTT byte (low)
-	ld a,c
-	add a,a
-	add a,a
-	add a,c				; A = 5 * row (120 at most)
-	ld e,a
-	ld d,0
-	ex de,hl
-	REPT RD_COLS_SHIFT
-	add hl,hl
-	ENDR				; HL = row * COLS = the row's first cell
-	ld (rd_smc_cell+1),hl
-	ex de,hl			; HL -> the row's first DTT byte
-
-	REPT JSP_GEOM_DTT_ROWBYTES
+;; HL -> the row's first DTT byte, B = rows left (25 - row).  A row with no
+;; dirty cell costs one OR of its bytes.  The DTT lies in one page (asserted
+;; in lib/jsp_data.c): HL is stepped with INC L.
+rd_walk:
 	ld a,(hl)
-	or a
-	call nz,rd_byte			; 8 cells
-	inc l				; the DTT lies in one page
+	REPT JSP_GEOM_DTT_ROWBYTES-1
+	inc l
+	or (hl)
 	ENDR
-	jp rd_row_next
-
-	section smc_user
-rd_row_next:
-rd_smc_row:
-	ld a,0				; patched: the row just walked
-	inc a
-	cp 25
-	jp c,rd_row
+	jr nz,rd_walk_dirty		; some cell of this row is dirty
+rd_walk_next:
+	inc l				; HL -> the next row's first DTT byte
+	djnz rd_walk
 
 	;; clear the DTT (JSP_GEOM_DTT_BYTES) for the next frame
 	ld hl,_jsp_dtt
@@ -136,6 +120,45 @@ rd_smc_row:
 	ld ix,(rd_saved_ix)
 	ret
 
+;; ---- dirty row: HL -> its last DTT byte, B = rows left ----
+;; The row's constants (its first DTT byte, its first cell index, and the
+;; rows left) are kept in the operands of the code that uses them.
+rd_walk_dirty:
+	ld a,b
+	ld (rd_smc_rows+1),a		; rows left, to resume the walk
+	ld a,l
+	sub JSP_GEOM_DTT_ROWBYTES-1
+	ld l,a				; HL -> the row's first DTT byte
+	ld (rd_smc_rowl+1),a
+	ld a,25
+	sub b				; A = row
+	ld (cc_row),a
+	ld c,a
+	add a,a
+	add a,a
+	add a,c				; A = 5 * row (120 at most)
+	ld e,a
+	ld d,0
+	ex de,hl
+	REPT RD_COLS_SHIFT
+	add hl,hl
+	ENDR				; HL = row * COLS = the row's first cell
+	ld (rd_smc_cell+1),hl
+	ex de,hl			; HL -> the row's first DTT byte
+
+	REPT JSP_GEOM_DTT_ROWBYTES-1
+	ld a,(hl)
+	or a
+	call nz,rd_byte			; 8 cells
+	inc l
+	ENDR
+	ld a,(hl)
+	or a
+	call nz,rd_byte			; the row's last 8 cells (HL stays on its last byte)
+rd_smc_rows:
+	ld b,0				; patched: rows left
+	jp rd_walk_next
+
 ;; ---- one dirty DTT byte ----
 ;; In: A = the dirty bits (not 0), HL -> the DTT byte.  Preserves HL.
 ;;
@@ -147,11 +170,11 @@ rd_smc_row:
 ;; It leaves as soon as C is 0: the cells above the last dirty one cost
 ;; nothing.  It must never be entered with C == 0 (it would not end).
 ;;
-;; Self-modifying code (section smc_user), each patch is one store:
-;;   rd_smc_rowl, rd_smc_cell: the row constants (patched by rd_row)
+;; Self-modified operands:
+;;   rd_smc_rows: the rows left (patched by rd_walk_dirty)
+;;   rd_smc_rowl, rd_smc_cell: the row constants (patched by rd_walk_dirty)
 ;;   rd_smc_l: the DTT byte's low address byte, to restore HL
 ;;   rd_smc_bc, rd_smc_d: B, C and D across the covered-cell call
-	section smc_user
 rd_byte:
 	ld c,a				; C = dirty bits
 	ld a,l
