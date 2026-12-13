@@ -59,6 +59,10 @@
 // wraps to 0: the 96 bytes must be the last 96 bytes of a page
 typedef char jsp_layout_dtt_is_the_last_96_bytes_of_a_page[
     ( JSP_DTT_BYTES == 96 && ( DTT_ADDR & 0xFF ) == 0xA0 ) ? 1 : -1 ];
+// its background cell code forms the address of a BTT entry and of a BAT
+// entry from one per-row high byte and the cell's screen low byte
+typedef char jsp_layout_btt_is_256_aligned[ ( BTT_ADDR & 0xFF ) == 0 ? 1 : -1 ];
+typedef char jsp_layout_bat_low_byte_is_0x40[ ( BAT_ADDR & 0xFF ) == 0x40 ? 1 : -1 ];
 #endif
 
 // rotation tables (one (in-byte,carry) page-pair per shift phase)

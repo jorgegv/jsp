@@ -31,9 +31,14 @@
 	extern _jsp_bat
 	extern _jsp_redraw_covered_cell
 	extern cc_cell			; cell-index input to jsp_redraw_covered_cell
-	extern jsp_draw_screen_tile_saddr
 
 	public _jsp_redraw
+
+;; Layout facts this file relies on, asserted at compile time in
+;; lib/jsp_data.c (the table addresses themselves are link-time symbols):
+	defc RD_DTT_LO = 0xA0		; low byte of _jsp_dtt: its 96 bytes end their page
+	defc RD_BAT_LO = 0x40		; low byte of _jsp_bat
+					; and _jsp_btt is 256-aligned
 
 ; void jsp_redraw( void );
 _jsp_redraw:
@@ -65,23 +70,68 @@ rd_walk_next:
 	ret
 
 ;; ---- dirty row: its 4 groups of 8 cells ----
-;; HL -> the row's last DTT byte, so L - low(_jsp_dtt + 3) = 4 * row = the
-;; index of the row's first group.
+;; HL -> the row's last DTT byte: L = RD_DTT_LO + 4 * row + 3.
+;;
+;; A cell's addresses all share the low byte L0 = ((row & 7) << 5) | col (the
+;; BTT entry: 2 * L0, the BAT entry: L0 + RD_BAT_LO), and their high bytes
+;; depend on the row only.  They are computed here, once per dirty row, and
+;; patched into the operands of the background cell code (rd_bg_cell):
+;;
+;;     ATTR_HI = 0x58 | ( row >> 3 )                // attribute RAM
+;;     SCR_HI  = 0x40 | ( row & 0x18 )              // pixel line 0
+;;     BTT_HI  = ( jsp_btt >> 8 ) + ( row >> 2 )
+;;     BAT_HI  = ( jsp_bat >> 8 ) + ( ( row + 2 ) >> 3 )
+;;
+;; Each one is derived straight from L (no row counter is kept), using
+;; L >> 5 = 5 + (row >> 3), L >> 4 = 10 + (row >> 2) and
+;; (L - 0x98) >> 5 = (4 * row + 11) >> 5 = (row + 2) >> 3.
 rd_walk_dirty:
 	push hl				; DTT pointer: the cell code destroys every register
+
 	ld a,l
-	sub (_jsp_dtt + 3) % 256
-	ld (rd_g),a			; g = 4 * row
+	rlca
+	rlca
+	rlca
+	and 0x07			; A = L >> 5 = 5 + (row >> 3)
+	add a,0x58 - ( RD_DTT_LO >> 5 )
+	ld (rd_smc_attr_hi+1),a		; ATTR_HI = 0x58 | (row >> 3)
+	add a,a
+	add a,a
+	add a,a				; low byte of ATTR_HI * 8 = 0xC0 | (row & 0x18)
+	xor 0x80
+	ld (rd_smc_scr_hi+1),a		; SCR_HI = 0x40 | (row & 0x18)
+	ld a,l
+	rrca
+	rrca
+	rrca
+	rrca
+	and 0x0F			; A = L >> 4 = 10 + (row >> 2)
+	add a,_jsp_btt/256 - ( RD_DTT_LO >> 4 )
+	ld (rd_smc_btt_hi+1),a		; BTT_HI
+	ld a,l
+	sub RD_DTT_LO - 8		; A = 4 * row + 11
+	rlca
+	rlca
+	rlca
+	and 0x03			; A = (row + 2) >> 3
+	add a,_jsp_bat/256
+	ld (rd_smc_bat_hi+1),a		; BAT_HI
+
+	ld a,l
+	sub RD_DTT_LO + 3
+	ld (rd_g),a			; g = 4 * row: the row's first group
+	rrca
+	rrca
+	ld (rd_row),a			; row (in memory for rd_is_covered)
 
 ;; ---- per-group loop: the 4 groups of 8 cells of a dirty row ----
 ;; The per-bit loop holds its state in the MAIN register set:
 ;;   B = bit counter (8 -> 0, djnz)   C = dtt byte (rrc per bit, CY=dirty)
 ;;   D = ftt byte (rrc per bit, CY=fg) HL = cell index (inc per bit)
-;; row is group-constant in memory; col = cell & 31.  The background path
+;; row is row-constant in memory; col = cell & 31.  The background path
 ;; and rd_is_covered would clobber these MAIN registers, so they exx to
-;; PARK the loop state in the alternate set (which jsp_draw_screen_tile_saddr
-;; preserves) while they run, then exx back.  The rare sprite-covered path
-;; spills to memory around the C helper instead.
+;; PARK the loop state in the alternate set while they run, then exx back.
+;; The rare sprite-covered path spills to memory around the C helper instead.
 rd_group:
 	ld a,(rd_g)
 	ld e,a
@@ -99,32 +149,6 @@ rd_group:
 	add hl,de
 	ld a,(hl)
 	ld d,a				; D = ftt (rrc per bit, CY = foreground)
-
-	;; row = g >> 2  (group-constant; kept in memory for rd_is_covered)
-	ld a,(rd_g)
-	srl a
-	srl a
-	ld (rd_row),a
-
-	;; All 8 cells of a group share one character row, so the screen
-	;; char-row base address (rd_rowtab[row]) is group-constant.  Compute
-	;; it once here instead of per cell — the screen is not linearly
-	;; addressed, so this table lookup is the only expensive per-cell
-	;; address (BTT/BAT are linear in cell and stay cell-indexed).
-	;; Index rd_rowtab with an A-into-HL add: C and D already hold the
-	;; dtt/ftt loop state here, so we must not touch BC/DE.
-	add a,a				; A = row * 2 (index into the dw table)
-	ld hl,rd_rowtab
-	add a,l
-	ld l,a
-	ld a,0
-	adc a,h
-	ld h,a				; HL = &rd_rowtab[row]
-	ld a,(hl)
-	inc hl
-	ld h,(hl)
-	ld l,a				; HL = char-row base screen address
-	ld (rd_pixbase),hl
 
 	;; cellbase = g << 3  (HL = cell index, inc per bit)
 	ld a,(rd_g)
@@ -208,42 +232,55 @@ rd_dirty:
 	ld hl,(rd_cell)
 	jp rd_advance
 
-;; ---- background-only cell: blit BTT tile + BAT attribute ----
+;; ---- background-only cell: BTT tile + BAT attribute, straight to the screen ----
+;; Self-modifying code (section smc_user): the four row-dependent address
+;; high bytes are operands patched by rd_walk_dirty, each with one store.
+;;
+;;     tile = jsp_btt[ cell ];                       // BTT entry: BTT_HI, 2 * L0
+;;     for ( n = 0; n < 8; n++ )
+;;         screen[ ( SCR_HI + n ) << 8 | L0 ] = tile[ n ];
+;;     attr_ram[ ATTR_HI << 8 | L0 ] = jsp_bat[ cell ];   // BAT_HI, L0 + RD_BAT_LO
+;;
+;; The cell itself uses A, DE and HL only; B = L0 on entry and stays.
+	section smc_user
 rd_bg_cell:				; loop state ACTIVE in MAIN, HL = cell
-	ld (rd_cell),hl			; cell -> bg-path scratch
+	ld a,l				; low byte of the cell index = L0
 	exx				; park loop state in alt set; MAIN = scratch
-	ld hl,(rd_cell)			; HL = cell index (0..767)
-	add hl,hl			; HL = cell * 2
-	ld de,_jsp_btt
-	add hl,de			; HL = &jsp_btt[cell]
+	ld b,a				; B = L0
+
+	ld a,b
+	add a,a
+	ld l,a				; BTT entries are 2 bytes: low byte 2 * L0 (even)
+rd_smc_btt_hi:
+	ld h,0				; BTT_HI
 	ld e,(hl)
-	inc hl
+	inc l				; no carry: the BTT is 256-aligned
 	ld d,(hl)			; DE = jsp_btt[cell] (tile gfx ptr)
-
-	;; HL = cell screen address = rd_pixbase (group-constant char-row
-	;; base, precomputed in rd_group) + col.  DE (the BTT tile pointer)
-	;; is preserved.
-	ld hl,(rd_pixbase)		; HL = char-row base screen address
-	ld a,(rd_cell)			; col = cell & 31 (low byte of cell)
-	and 31
-	ld c,a
-	ld b,0
-	add hl,bc			; HL = rowbase + col
-	call jsp_draw_screen_tile_saddr	; blit DE -> screen cell (loop state parked in alt set)
-
-	ld hl,(rd_cell)
-	ld de,_jsp_bat
-	add hl,de			; HL = &jsp_bat[cell]
-	ld a,(hl)			; A = jsp_bat[cell]
-
-	;; attribute address = 0x5800 + cell = &jsp_bat[cell] + (0x5800 -
-	;; jsp_bat); derive it from HL rather than reloading the cell index.
-;; SEAM (ZX, doc/CPC-TARGET-PLAN.md §6/§7): ZX attribute RAM @ 0x5800 — dropped on CPC (no attr RAM); CPC screen layer replaces this in Phase 2.
-	ld de,0x5800-_jsp_bat
-	add hl,de			; HL = 0x5800 + cell (attribute address)
+	ld l,b
+rd_smc_scr_hi:
+	ld h,0				; SCR_HI: HL = pixel address of line 0
+	REPT 7
+	ld a,(de)
+	ld (hl),a
+	inc de				; a tile may straddle a page
+	inc h				; next pixel line
+	ENDR
+	ld a,(de)
+	ld (hl),a
+rd_smc_attr_hi:
+	ld h,0				; ATTR_HI: HL = attribute address
+	ld a,b
+	add a,RD_BAT_LO
+	ld e,a
+rd_smc_bat_hi:
+	ld d,0				; BAT_HI: DE = &jsp_bat[cell]
+	ld a,(de)
 	ld (hl),a			; store attribute
+
 	exx				; restore loop state to MAIN
 	jp rd_advance
+
+	section code_compiler
 
 ;; ---- rd_is_covered -------------------------------------------------
 ;; Returns NZ if cell (rd_row,rd_col) lies inside some frame sprite's
@@ -307,13 +344,3 @@ rd_dtt:		db 0
 rd_ftt:		db 0
 rd_bitc:	db 0
 rd_cell:	dw 0
-rd_pixbase:	dw 0
-
-;; Screen address of the top pixel row of column 0 of each of the 24
-;; character rows.  Fixed by the ZX Spectrum display layout, so this is a
-;; constant table: a cell's screen address is rd_rowtab[row] + col.
-;; SEAM (ZX, doc/CPC-TARGET-PLAN.md §7): ZX 0x4000 thirds layout (24 rows). CPC uses 0xC000 + row*80 (25 rows), built in Phase 2.
-rd_rowtab:
-	dw 0x4000,0x4020,0x4040,0x4060,0x4080,0x40A0,0x40C0,0x40E0
-	dw 0x4800,0x4820,0x4840,0x4860,0x4880,0x48A0,0x48C0,0x48E0
-	dw 0x5000,0x5020,0x5040,0x5060,0x5080,0x50A0,0x50C0,0x50E0
