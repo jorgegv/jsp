@@ -13,12 +13,8 @@
 ;;
 ;; One store per cell => flicker-free.  See jsp_composite.c / ENGINE.md.
 ;;
-;; All loop state lives in memory, so the C calls (which trash the
-;; registers) are harmless; nothing relies on IX/IY here.
-;;
-;; Per-cell dispatch is kept lean: the per-bit mask is rotated (not
-;; recomputed with a shift loop), and the cell index / column are
-;; running counters advanced once per bit instead of recomputed.
+;; The walk state lives in registers and, around the cell code, on the
+;; stack; nothing relies on IX/IY here.
 
 	section code_compiler
 
@@ -42,8 +38,10 @@
 
 ; void jsp_redraw( void );
 _jsp_redraw:
-	push ix				; jsp_redraw_covered_cell clobbers IX;
-					; preserve the C caller's frame pointer
+	;; jsp_redraw_covered_cell clobbers IX: preserve the C caller's frame
+	;; pointer.  In memory, not on the stack: the old covered-cell path takes
+	;; 8 bytes of stack below the 8 this walk holds when it calls it.
+	ld (rd_ix),ix
 	call _jsp_redraw_begin		; fill jsp_frame_sprites[], set _jsp_frame_count
 
 	ld hl,_jsp_dtt
@@ -66,10 +64,10 @@ rd_walk_next:
 	jp nz,rd_walk
 
 	;; the DTT is all 0 again: every dirty byte was cleared when it was read
-	pop ix				; restore the C caller's frame pointer
+	ld ix,(rd_ix)			; restore the C caller's frame pointer
 	ret
 
-;; ---- dirty row: its 4 groups of 8 cells ----
+;; ---- dirty row: its 4 DTT bytes of 8 cells ----
 ;; HL -> the row's last DTT byte: L = RD_DTT_LO + 4 * row + 3.
 ;;
 ;; A cell's addresses all share the low byte L0 = ((row & 7) << 5) | col (the
@@ -86,8 +84,6 @@ rd_walk_next:
 ;; L >> 5 = 5 + (row >> 3), L >> 4 = 10 + (row >> 2) and
 ;; (L - 0x98) >> 5 = (4 * row + 11) >> 5 = (row + 2) >> 3.
 rd_walk_dirty:
-	push hl				; DTT pointer: the cell code destroys every register
-
 	ld a,l
 	rlca
 	rlca
@@ -118,75 +114,67 @@ rd_walk_dirty:
 	ld (rd_smc_bat_hi+1),a		; BAT_HI
 
 	ld a,l
-	sub RD_DTT_LO + 3
-	ld (rd_g),a			; g = 4 * row: the row's first group
+	sub RD_DTT_LO + 3		; A = 4 * row
 	rrca
 	rrca
 	ld (rd_row),a			; row (in memory for rd_is_covered)
 
-;; ---- per-group loop: the 4 groups of 8 cells of a dirty row ----
-;; The per-bit loop holds its state in the MAIN register set:
-;;   B = bit counter (8 -> 0, djnz)   C = dtt byte (rrc per bit, CY=dirty)
-;;   D = ftt byte (rrc per bit, CY=fg) HL = cell index (inc per bit)
-;; row is row-constant in memory; col = cell & 31.  The background path
-;; and rd_is_covered would clobber these MAIN registers, so they exx to
-;; PARK the loop state in the alternate set while they run, then exx back.
-;; The rare sprite-covered path spills to memory around the C helper instead.
-rd_group:
-	ld a,(rd_g)
-	ld e,a
-	ld d,0				; DE = g
-
-	ld hl,_jsp_dtt
-	add hl,de
-	ld a,(hl)			; A = jsp_dtt[g]
-	or a
-	jp z,rd_group_next		; clean group: skip fast
-	ld (hl),0			; consumed: the DTT is cleared as it is walked
-
-	ld c,a				; C = dtt (rrc per bit, CY = dirty)
-	ld hl,_jsp_ftt
-	add hl,de
+	;; the row's 4 DTT bytes; a clean one costs 25 T
+	dec l
+	dec l
+	dec l				; HL -> the row's first DTT byte
 	ld a,(hl)
-	ld d,a				; D = ftt (rrc per bit, CY = foreground)
-
-	;; cellbase = g << 3  (HL = cell index, inc per bit)
-	ld a,(rd_g)
-	ld l,a
-	ld h,0
-	add hl,hl
-	add hl,hl
-	add hl,hl			; HL = cellbase
-
-	ld b,8				; B = bit counter
-
-;; ---- per-bit loop: 8 cells in the group (loop state in MAIN) ----
-;; The hot loop is kept tight: the common clean/advance path falls
-;; straight through to rd_advance so the djnz back-branch stays in JR
-;; range.  Dirty-cell handling (foreground/covered/background) is
-;; out-of-line below the ret, reached by long jp.
-rd_bit_loop:
-	rrc d				; CY = ftt bit (foreground?)
-	sbc a,a				; A = 0xFF if fg else 0x00
-	rrc c				; CY = dtt bit (dirty?)
-	jp c,rd_dirty			; dirty cell -> out-of-line handler
-
-rd_advance:				; loop state in MAIN
-	inc hl				; cell++
-	djnz rd_bit_loop		; in JR range: rd_bit_loop is just above
-	;; fall through to rd_group_next
-
-rd_group_next:
-	ld a,(rd_g)
-	inc a
-	ld (rd_g),a
-	and 3
-	jp nz,rd_group			; next group of the same row
-	pop hl				; HL -> the row's last DTT byte
+	or a
+	call nz,rd_byte			; columns 0-7
+	inc l
+	ld a,(hl)
+	or a
+	call nz,rd_byte			; columns 8-15
+	inc l
+	ld a,(hl)
+	or a
+	call nz,rd_byte			; columns 16-23
+	inc l
+	ld a,(hl)
+	or a
+	call nz,rd_byte			; columns 24-31
 	jp rd_walk_next
 
-;; ---- dirty cell (out-of-line; loop state in MAIN) ------------------
-rd_dirty:
+;; ---- one dirty DTT byte: 8 cells ----
+;; In: A = the dirty bits (not 0), HL -> the DTT byte.  Preserves HL.
+;;
+;; The loop state lives in registers:
+;;   B = L0 of the cell being looked at.  For the byte's first cell that is
+;;       the low byte of the DTT byte's address times 8: RD_DTT_LO is a
+;;       multiple of 32, so (L << 3) & 0xFF = ((row & 7) << 5) | (8 * k)
+;;   C = dirty bits not yet looked at (SRL per cell, bit 0 = cell B)
+;;   D = the same bits of the FTT byte, shifted along with C
+;; The loop leaves as soon as C is 0: the cells above the last dirty one cost
+;; nothing.  It must never be entered with C == 0.
+rd_byte:
+	ld (hl),0			; consumed: the DTT is cleared as it is walked
+	push hl				; DTT pointer: the cell code uses HL
+	ld c,a
+	ld a,l
+	add a,a
+	add a,a
+	add a,a
+	ld b,a				; B = L0 of the byte's first cell
+	ld a,l
+	sub _jsp_dtt - _jsp_ftt		; the FTT byte of the same 8 cells (same page)
+	ld l,a
+	ld d,(hl)			; D = ftt bits
+	jp rd_bits
+
+rd_next:
+	inc b
+rd_bits:
+	srl d				; CY = ftt bit (foreground?)
+	sbc a,a				; A = 0xFF if fg else 0x00
+	srl c				; CY = dtt bit (dirty?)
+	jp nc,rd_next
+
+	;; dirty cell
 	or a				; A==0xFF -> foreground cell?
 	jp nz,rd_bg_cell		; foreground -> background path
 
@@ -200,37 +188,41 @@ rd_dirty:
 	;; registers, so exx to park the loop state in the alternate set around
 	;; the call (the alternate set is untouched while MAIN is active).  exx
 	;; does not affect flags, so the returned Z survives.
-	ld a,l				; col = cell & 31 -> rd_col
+	ld a,b				; col = L0 & 31 -> rd_col
 	and 31
-	ld (rd_col),a			; (rd_row already set per group)
+	ld (rd_col),a			; (rd_row already set per row)
 	exx				; park loop state in alt set
 	call rd_is_covered		; Z = not covered
 	exx				; restore loop state to MAIN
 	jp z,rd_bg_cell
 
-	;; covered cell: spill loop state to memory, composite via the C helper,
-	;; reload (the C helper clobbers all registers).
-	ld (rd_cell),hl			; spill cell
-	ld (cc_cell),hl			; pass cell index to jsp_redraw_covered_cell
-	ld a,c
-	ld (rd_dtt),a			; spill (rotated) dtt
+	;; covered cell: composite via jsp_redraw_covered_cell, which clobbers
+	;; every register (both sets): the loop state waits on the stack (B, C)
+	;; and in memory (D).
+	push bc
 	ld a,d
-	ld (rd_ftt),a			; spill (rotated) ftt
-	ld a,b
-	ld (rd_bitc),a			; spill bit counter
+	ld (rd_ftt),a
+	ld a,(rd_smc_attr_hi+1)		; ATTR_HI = 0x58 | (row >> 3)
+	and 0x03
+	ld h,a
+	ld l,b				; HL = cell index = ((row >> 3) << 8) | L0
+	ld (cc_cell),hl			; pass cell index to jsp_redraw_covered_cell
 	ld a,(rd_row)
 	ld h,a
 	ld a,(rd_col)
 	ld l,a				; HL = (row << 8) | col
-	call _jsp_redraw_covered_cell	; __z88dk_fastcall (clobbers MAIN; reloaded below)
-	ld a,(rd_bitc)
-	ld b,a
-	ld a,(rd_dtt)
-	ld c,a
+	call _jsp_redraw_covered_cell	; __z88dk_fastcall
 	ld a,(rd_ftt)
 	ld d,a
-	ld hl,(rd_cell)
-	jp rd_advance
+	pop bc
+
+rd_cell_done:				; loop state in MAIN
+	inc b				; next cell
+	ld a,c
+	or a
+	jp nz,rd_bits			; dirty cells left in this byte
+	pop hl				; HL -> the DTT byte
+	ret
 
 ;; ---- background-only cell: BTT tile + BAT attribute, straight to the screen ----
 ;; Self-modifying code (section smc_user): the four row-dependent address
@@ -243,8 +235,8 @@ rd_dirty:
 ;;
 ;; The cell itself uses A, DE and HL only; B = L0 on entry and stays.
 	section smc_user
-rd_bg_cell:				; loop state ACTIVE in MAIN, HL = cell
-	ld a,l				; low byte of the cell index = L0
+rd_bg_cell:				; loop state ACTIVE in MAIN
+	ld a,b
 	exx				; park loop state in alt set; MAIN = scratch
 	ld b,a				; B = L0
 
@@ -278,7 +270,7 @@ rd_smc_bat_hi:
 	ld (hl),a			; store attribute
 
 	exx				; restore loop state to MAIN
-	jp rd_advance
+	jp rd_cell_done
 
 	section code_compiler
 
@@ -337,10 +329,7 @@ rd_cov_skip:
 	ret
 
 	section data_compiler
-rd_g:		db 0
+rd_ix:		dw 0
 rd_row:		db 0
 rd_col:		db 0
-rd_dtt:		db 0
 rd_ftt:		db 0
-rd_bitc:	db 0
-rd_cell:	dw 0

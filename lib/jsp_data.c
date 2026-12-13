@@ -63,6 +63,11 @@ typedef char jsp_layout_dtt_is_the_last_96_bytes_of_a_page[
 // entry from one per-row high byte and the cell's screen low byte
 typedef char jsp_layout_btt_is_256_aligned[ ( BTT_ADDR & 0xFF ) == 0 ? 1 : -1 ];
 typedef char jsp_layout_bat_low_byte_is_0x40[ ( BAT_ADDR & 0xFF ) == 0x40 ? 1 : -1 ];
+// it finds the FTT byte of 8 cells from the address of their DTT byte with
+// an 8-bit subtraction: both tables must be in the same page
+typedef char jsp_layout_ftt_is_in_the_page_of_the_dtt[
+    ( JSP_FTT_BYTES == 96 && FTT_ADDR < DTT_ADDR &&
+      ( FTT_ADDR >> 8 ) == ( DTT_ADDR >> 8 ) ) ? 1 : -1 ];
 #endif
 
 // rotation tables (one (in-byte,carry) page-pair per shift phase)
