@@ -23,13 +23,13 @@ be filed once the ZX work is done and tested (stage 8).
 | 0     | Measurement tooling, baseline, analysis, plan                             | done        |
 | 0b    | Equivalence stress test (correctness anchor)                              | merged; review fixes in progress |
 | 0c    | Design review: two independent critiques, one with a working prototype    | done        |
-| 1     | Dirty-table walk + background-cell blit (T1-T5)                           | done on its branch |
-| 2     | Covered-cell path: row lists, folded clip, new frame entry (T6-T9, T14)   | done on its branch |
-| 3     | Direct-to-screen kernels for single-sprite cells (T10)                    | in progress |
+| 1     | Dirty-table walk + background-cell blit (T1-T5)                           | done, merged |
+| 2     | Covered-cell path: row lists, folded clip, new frame entry (T6-T9, T14)   | done, merged |
+| 3     | Direct-to-screen kernels for single-sprite cells (T10)                    | done, merged |
 | 4     | Deferred operations: move/draw/park, dirty marking (T12, T13, T13b)       | done, merged |
 | 5     | Multi-sprite cells and memory recovery (T11, T15)                         | planned     |
 | 6     | Sprite-major pass (T16) and small tunings (T17), decided on measurements  | planned     |
-| 7     | Showcase demos: maximum sprites at 25 and 50 fps, MASK2 and LOAD1         | demos done, baseline counts measured; final counts pending |
+| 7     | Showcase demos: maximum sprites at 25 and 50 fps, MASK2 and LOAD1         | demos done; counts measured after stages 1-4; final counts pending |
 | 8     | CPC: file an issue for porting these techniques to `lib/cpc/`             | waits for the ZX work to be done and tested |
 
 ## HOW SPEED IS MEASURED
@@ -475,12 +475,12 @@ LOAD1LB/LOAD1/LOAD1RB).
 
 Sprites each demo holds:
 
-| Demo            | SP1 | JSP, baseline library | JSP, optimized library |
-|-----------------|----:|----------------------:|-----------------------:|
-| MASK2 at 50 fps |   2 |                     1 |                        |
-| MASK2 at 25 fps |   5 |                     2 |                        |
-| LOAD1 at 50 fps |   3 |                     1 |                        |
-| LOAD1 at 25 fps |   6 |                     3 |                        |
+| Demo            | SP1 | JSP, baseline library | JSP, after stages 1-4 | JSP, optimized library |
+|-----------------|----:|----------------------:|----------------------:|-----------------------:|
+| MASK2 at 50 fps |   2 |                     1 |                     3 |                        |
+| MASK2 at 25 fps |   5 |                     2 |                     6 |                        |
+| LOAD1 at 50 fps |   3 |                     1 |                     4 |                        |
+| LOAD1 at 25 fps |   6 |                     3 |                     9 |                        |
 
 Longest update in T-states by number of sprites.  An update has 69,888
 T-states at 50 fps and 139,776 at 25 fps, less the roughly 300 that the
@@ -515,6 +515,8 @@ whether it was kept.
 | 2026-12-13 | baseline, as first measured (benchmark stack in contended memory) | 203,937 | 215,970 | 54% | 1375 | 9,167 B |
 | 2026-12-13 | baseline, benchmark stack at `0xE600` (`e1b368e`) | 201,019 | 213,018 | 54% | 1364 | 9,170 B |
 | 2026-12-13 | stage 4 merged: deferred operations, T12 + T13 + T13b (`d1370cf`) | 189,775 | 201,771 | 58% | 1364 | 9,060 B |
+| 2026-12-13 | stages 1-3 on their branch, without stage 4 (`opt-redraw`, `50fc6cb`) | 93,535 | 105,793 | 117% | 755 | 10,087 B |
+| 2026-12-13 | stages 1-3 merged with stage 4 (`2048549`) | 82,293 | 94,550 | 133% | 755 | 9,977 B |
 
 ### Stage 4: deferred operations (T12, T13, T13b)
 
@@ -556,3 +558,82 @@ reported.  Notes that apply to users of the library:
 
 Showcase demos after this stage: MASK2 at 25 fps holds 3 sprites (was 2);
 the other three are unchanged (1, 1, 3).
+
+### Stages 1-3: the redraw (T1-T10, T14)
+
+Done on branch `opt-redraw` in three stages, each technique committed and
+measured on top of the previous one (so the order below is the commit
+order, not the numbering).  Files: `lib/zx/jsp_redraw.asm`,
+`lib/zx/jsp_frame.asm`, `lib/zx/jsp_covered.asm`, the new
+`lib/zx/jsp_draw_direct.asm`, `lib/jsp_composite.c`, `lib/jsp_data.c`
+(compile-time layout checks), the internal part of `include/jsp.h`.
+T-states per benchmark iteration, mixed workload, without stage 4.
+
+| Technique | What changed | Iteration, T | Gain, T | Bytes | Kept |
+|-----------|--------------|-------------:|--------:|------:|------|
+| (baseline) |  | 201,019 |  | 9,170 |  |
+| T1 | The dirty-table walk tests the 4 bytes of a row at once; a clean row costs 61 T (was 113 per clean byte). No row counter: the walk ends when the pointer wraps past the last byte of its page | 197,778 | 3,241 | 9,193 | yes |
+| T3 | Each dirty byte is cleared when it is read; the 96-byte `LDIR` at the end of the redraw is gone | 195,913 | 1,865 | 9,182 | yes |
+| T4 | Background cell drawn inline (273 T): tile and attribute straight to the screen, the four row-dependent address high bytes patched once per dirty row | 194,294 | 1,619 | 9,165 | yes |
+| T2 | Walk state in registers; the loop over a dirty byte ends at its last set bit instead of running 8 times | 184,551 | 9,743 | 9,147 | yes |
+| T5 | Each dirty byte is split with its FTT byte: foreground cells take the background path, and a frame without sprites never reads the FTT | 180,172 | 4,379 | 9,191 | yes |
+| T9 | The compositor calls the drawing kernels at their register entry points instead of pushing `__smallc` arguments | 176,060 | 4,112 | 9,185 | yes |
+| T7 | `jsp_redraw_begin` folds the clip rectangle and the screen edges into each sprite's visible rectangle; no per-cell clip test | 175,586 | 474 | 9,206 | yes |
+| T6 | A list of the sprites on each dirty row; a dirty cell looks only at its row's list, and a row without sprites runs the background loop | 132,759 | 42,827 | 9,162 | yes |
+| T8 | The 16-byte frame entry laid out in the order the code reads it, read sequentially through HL (no IX); colour pre-merged | 116,356 | 16,403 | 9,173 | yes |
+| T14 | `jsp_redraw_begin` in one pass in registers, no memory temporaries, short path when there is no clip rectangle | 112,988 | 3,368 | 9,061 | yes |
+| T10 (prep) | Cell part of the frame entry reordered for the direct kernels; costs time alone, kept because T10 needs it | 113,472 | -484 | 9,069 | yes |
+| T10 | A cell covered by exactly one sprite is drawn straight to the screen by one of six new kernels (MASK2/LOAD1, rotated or not, borders); cells with two or more sprites still go through the 8-byte scratch | 96,642 | 16,830 | 9,996 | yes |
+| T10 (one record) | A row with one sprite gets its own loop: no end-marker scan, no search for a second sprite | 94,806 | 1,836 | 10,056 | yes |
+| T10 (patched rows) | The direct cell's row constants are patched once per dirty row, as in the background cell | 93,892 | 914 | 10,060 | yes |
+| T10 (inline tail) | The cell tail repeated at the end of each kernel instead of a jump to a shared copy | 93,535 | 357 | 10,087 | yes |
+
+The full-screen redraw (A - A0) went from 1364 to 755 frames: 1.81 times
+faster.  The biggest single gain is T6 (the per-row sprite list), then T10
+and T8.
+
+Merged with stage 4 the benchmark gives 82,293 T per iteration mixed
+(worst 96,165) and 94,550 all-MASK2 (worst 111,688): 133% and 127% of
+SP1's speed (109,317 and 119,929).  That is what the two branches' gains
+add up to (about 82,300): the two stages do not overlap.  The image is
+9,977 bytes, 807 more than the baseline: the direct kernels cost about 930
+bytes, which stage 5 is meant to recover.
+
+Review: two independent reviews (rendering equivalence; contracts, memory
+and comments), one fix round and an independent final verification.  No
+input was found on which the new redraw draws anything different from the
+baseline: about 600,000 old-against-new redraws under `z88dk-ticks` from
+random memory images and random entry registers, both table layouts,
+registry sizes 1 to 255, with periodic interrupts, plus 48 planted bugs all
+caught.  The fixes added compile-time checks of the frame entry's field
+offsets and corrected comments; no code byte changed.  Notes that apply to
+users of the library:
+
+- `jsp_redraw` now changes IY on every call with at least one registered
+  sprite (it already had to be treated as changed by any JSP call).  A
+  program that leaves the ROM's IM 1 interrupt routine enabled during JSP
+  calls, which was never supported, now gets sprite structs and tile data
+  corrupted, not just system variables.
+- The dirty table is cleared byte by byte as the redraw reads it, not at
+  the end: a cell an interrupt routine marks dirty during a redraw is now
+  drawn in the next frame instead of being lost.
+- The deepest stack use of `jsp_redraw` is 14 bytes below its caller (was
+  12).
+- A sprite must have at least one row and one column (always assumed, now
+  relied on).
+- The new code uses the undocumented `IXH`/`IXL`/`IYH`/`IYL` instructions,
+  which every Spectrum and emulator supports.
+- With a registry of 255 sprites, many of them sharing rows, a redraw can be
+  slower than the baseline (up to 1.38 times in the reviewer's sample): the
+  per-row lists grow with the number of sprites on a row.  With registries
+  of 16 or 20 no redraw was slower.
+- With `JSPDATA_SLOT2` (tables at `0xA840`) the program must end below the
+  tables: at the default origin `test_dtt` no longer fits, and `test_stress`
+  never did; with `-zorg=24576` 15 of the 16 tests pass.
+
+About 193 bytes linked into every ZX binary are no longer reached
+(`jsp_screen.asm`, the right-border kernels, the `__smallc` entries of the
+kernels and a few dead tests); they go in stage 5.
+
+Showcase demos after stages 1-4: MASK2 holds 3 sprites at 50 fps and 6 at
+25 fps; LOAD1 holds 4 and 9.  SP1 holds 2, 5, 3 and 6.

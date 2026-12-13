@@ -427,10 +427,10 @@ DEMOS		= mask2_50 mask2_25 load1_50 load1_25
 DEMO		?= mask2_50
 ## Sprites in each demo: the most that never miss a frame, as measured by
 ## `make zx-demos-max` (which fails when one of these no longer matches).
-DEMO_N_mask2_50	= 1
-DEMO_N_mask2_25	= 3
-DEMO_N_load1_50	= 1
-DEMO_N_load1_25	= 3
+DEMO_N_mask2_50	= 3
+DEMO_N_mask2_25	= 6
+DEMO_N_load1_50	= 4
+DEMO_N_load1_25	= 9
 ## sprite type and frame rate from the target's stem, e.g. load1_25
 DEMO_VARIANT	= $(if $(findstring load1,$*),-DDEMO_LOAD1) -DDEMO_FPS=$(lastword $(subst _, ,$*))
 ## the demo source places up to 35 sprites (DEMO_MAX)
