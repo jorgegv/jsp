@@ -93,3 +93,29 @@ make cpc-run-test TEST=clip MODE=0        # CPCCLIP0.dsk -> cpc/clip/CPCCLIP0.pn
 make cpc-run-test TEST=clip MODE=1_mono   # CPCCLIPM.dsk -> cpc/clip/CPCCLIPM.png
 make cpc-clip-check                       # build both models + screenshot + compare
 ```
+
+## Stress scenario (`zx/test_stress.trail`, `zx/test_stress.png`)
+
+`tests/zx/test_stress.c` drives the whole public API from a fixed-seed PRNG and
+hashes the display file (plus a guard zone just past the attributes) after every
+`jsp_redraw()`. Two references pin it:
+
+- `zx/test_stress.trail` — the hash of every step (`T <step> <hash>`), the final
+  `STRESS steps=<n> hash=<hex>` line and `END`, as the program writes them to
+  the emulator's magic port. `make zx-stress` compares a fresh run with it and
+  names the first step that differs.
+- `zx/test_stress.png` — the last frame, which shows the final hash; checked by
+  `make zx-tests` like every other ZX test.
+
+Both describe what the library renders, so they are regenerated only when a
+rendering change is intended, never to make a failing run pass:
+
+```sh
+make zx-stress STRESS_UPDATE=1    # rewrites zx/test_stress.trail
+```
+
+and the JNEXT capture above with `t=test_stress` for the PNG. Some cells of the
+last frame have the FLASH bit set, so the PNG also depends on the capture frame:
+take it at exactly `ZX_SHOT_FRAMES_test_stress`. If the scenario gets longer,
+raise `ZX_SHOT_FRAMES_test_stress` (at least twice the frame the run ends at)
+and `STRESS_MAX_FRAMES` in the Makefile.

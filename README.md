@@ -94,12 +94,19 @@ which guards the bottom cell-row over-render bug.
 make zx-tests                     # build + run every ZX test, diff vs tests/refs/zx
 make build/test_NAME.tap          # build a single ZX test
 make zx-run-test TEST=test_NAME   # build + launch a single ZX test in FUSE
+make zx-stress                    # stress scenario: per-step display hashes vs the baseline trail
 ```
 
 Available ZX tests: `test_dtt`, `test_btt_contents`, `test_btt_redraw`,
 `test_sprite_draw`, `test_sprite_move`, `test_pool_and_colour`,
 `test_tiles_and_print`, `test_foreground_tiles`, `test_redraw_bench`,
-`test_clear_rect_tiles`, `test_artifact`, `test_aligned_attr`, `test_sprite_clip`.
+`test_clear_rect_tiles`, `test_artifact`, `test_aligned_attr`, `test_sprite_clip`,
+`test_stress`.
+
+`test_stress` is a PRNG-driven scenario that hashes the display file after every
+`jsp_redraw()`. `make zx-tests` checks its last frame like any other test;
+`make zx-stress` compares the hash of every step with the committed
+`tests/refs/zx/test_stress.trail` and reports the first step that differs.
 
 A headless T-state profiler and a JSP-vs-SP1 redraw benchmark are available
 (ZX only): `make zx-profile`, `make zx-bench`, `make zx-bench-sp1`.
