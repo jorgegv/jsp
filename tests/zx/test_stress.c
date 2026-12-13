@@ -17,7 +17,11 @@
 //
 // Four steps out of five run with the interrupts enabled, and an interrupt
 // routine that writes below the stack pointer of whatever it interrupts and
-// leaves garbage in AF' ("Interrupts" below).
+// leaves garbage in AF' ("Interrupts" below).  In the last phases the display
+// file is filled with a pattern before the operations of every step ("Sentinel
+// steps" below): jsp_redraw() paints the dirty cells only, so the hash of those
+// steps pins which cells each operation marks dirty, none missing and none for
+// nothing.
 //
 // Only the public API is used (the part of include/jsp.h above "Internal JSP
 // Library functions and library data", plus JSP_TYPE_MASK2 / JSP_TYPE_LOAD1 and
@@ -55,7 +59,9 @@
 //
 // The scenario (phases[] below): a big-sprite sweep, a one-row sequence, a clip
 // sweep, two alignment sweeps and a colour sweep (big(), row(), clip_sweep(),
-// sweep(), paint()), all laid out by hand, and PRNG-driven phases (do_op()).
+// sweep(), paint()), all laid out by hand, and PRNG-driven phases (do_op());
+// then the sentinel steps: two more sequences laid out by hand (footprints(),
+// reject()), the big-sprite sweep once more and three PRNG-driven phases.
 // 20 sprites, 8 static and 12 from the pool, MASK2 and LOAD1, 1x1 / 2x2 / 3x2 /
 // 2x3 / 4x4 cells, plus two pairs of big ones (16x3 and 2x12 cells); the two
 // 16x16 ball assets, and sprite and tile graphics made from PRNG data at
@@ -1307,6 +1313,214 @@ static void paint( void ) {
 }
 
 /////////////////////////////////////////////////////////////////////////
+// Sentinel steps.  In the phases above a cell that is painted for nothing, or
+// that is not painted when the library paints it today, shows only where the
+// screen happens to hold something stale.  A phase with `sentinel` set fills
+// the whole display file, before the operations of each of its steps, with a
+// pattern that no cell of the scenario holds.  jsp_redraw() then paints the
+// dirty cells and leaves the pattern everywhere else, so the hash of the step
+// pins the set of cells its operations marked dirty, exactly.
+/////////////////////////////////////////////////////////////////////////
+
+#define SENT_PIXELS 0x99
+#define SENT_ATTR   0x5A
+
+static void sentinel_fill( void ) __naked {
+    __asm
+    ld hl,0x4000
+    ld de,0x4001
+    ld bc,0x17FF
+    ld (hl),SENT_PIXELS
+    ldir
+    ld hl,0x5800
+    ld de,0x5801
+    ld bc,0x02FF
+    ld (hl),SENT_ATTR
+    ldir
+    ret
+    __endasm;
+}
+
+// actor i is the one the next calls work on
+static void actor( uint8_t i ) __z88dk_fastcall {
+    ca  = i;
+    csp = a_sp[ i ];
+}
+
+// actor ca to (cx,cy) with a plain move
+static void move_to( void ) {
+    fold( jsp_move_sprite( csp, cx, cy ) );
+    a_x[ ca ]  = cx;
+    a_y[ ca ]  = cy;
+    a_on[ ca ] = 1;
+}
+
+// every pool actor is freed as it is: not parked, so no cell is marked
+static void drop_pool( void ) {
+    uint8_t i;
+    for ( i = NUM_STATIC; i < NUM_ACTORS; i++ )
+        if ( a_sp[ i ] ) {
+            jsp_sprite_free( a_sp[ i ] );
+            a_sp[ i ] = 0;
+            a_on[ i ] = 0;
+        }
+}
+
+/////////////////////////////////////////////////////////////////////////
+// Footprints (sentinel steps): the 8 static sprites jump back and forth
+// between their two places of the alignment sweeps, mid-screen and across
+// the right and bottom edges, with every x offset and y offsets 0, 3 and 6.
+// The two places of a sprite are apart, so each step shows the cells it left
+// and the cells it came to as two separate blocks.  Each sprite in turn is
+// moved (the cells it leaves, unclipped, and the ones it comes to, clipped),
+// moved again, drawn (the ones it comes to, only), moved, and parked where it
+// is (its cells, unclipped; the move that follows marks no cell behind it).
+// No clip rect in the first half; in the second half seven of them have one:
+// it cuts the sprite on the right, on the left, above or below, or contains
+// it, mid-screen, and leaves nothing of it at the edges (sprite 2: the other
+// way round).
+/////////////////////////////////////////////////////////////////////////
+
+#define FP_STEPS    64
+
+static struct jsp_rect fp_clip_top    = { 2, 18, 6, 4 };    // rows 2..5, cols 18..23
+static struct jsp_rect fp_clip_bottom = { 0,  0, 8, 2 };    // rows 0..1, cols 0..7
+
+static void footprints( void ) {
+    uint8_t spot = ph_step & 1, k = ph_step >> 1, yo;
+    yo = ( k & 8 ) ? ( ( k & 16 ) ? 6 : 3 ) : 0;
+    if ( ph_step == FP_STEPS / 2 ) {
+        jsp_sprite_set_clip( a_sp[ 0 ], &fp_clip_bottom );      // its first row only
+        jsp_sprite_set_clip( a_sp[ 1 ], clip_rects[ 6 ] );      // contains it
+        jsp_sprite_set_clip( a_sp[ 2 ], clip_rects[ 5 ] );      // the corner cell and beyond
+        jsp_sprite_set_clip( a_sp[ 4 ], clip_rects[ 6 ] );      // its first column only
+        jsp_sprite_set_clip( a_sp[ 5 ], &fp_clip_top );         // all but its first row
+        jsp_sprite_set_clip( a_sp[ 6 ], clip_rects[ 7 ] );      // all but its last column
+        jsp_sprite_set_clip( a_sp[ 7 ], clip_rects[ 1 ] );      // all but its first two columns
+    }
+    for ( ca = 0; ca < NUM_STATIC; ca++ ) {
+        csp = a_sp[ ca ];
+        switch ( (uint8_t)( ph_step + ca ) % 5 ) {
+            case 4:
+                jsp_sprite_park( csp );
+                a_on[ ca ] = 0;
+                break;
+            case 2:
+                a_x[ ca ]  = sweep_x[ spot ][ ca ] + ( k & 7 );
+                a_y[ ca ]  = sweep_y[ spot ][ ca ] + yo;
+                a_on[ ca ] = 1;
+                fold( jsp_draw_sprite( csp, a_x[ ca ], a_y[ ca ] ) );
+                break;
+            default:
+                cx = sweep_x[ spot ][ ca ] + ( k & 7 );
+                cy = sweep_y[ spot ][ ca ] + yo;
+                move_to();
+                break;
+        }
+    }
+}
+
+/////////////////////////////////////////////////////////////////////////
+// Rejected sprites (sentinel steps): the pool is full and the registry too,
+// with the 8 static sprites and the first 8 of the pool; the last 4 of the
+// pool were moved without getting in.  A rejected sprite is not drawn, but
+// its moves, draws and parks mark cells dirty like those of any other sprite,
+// and here that is all there is to see of them.  One gets in when a slot of
+// the registry is freed, and the sprite that takes the freed pool slot is
+// rejected in its turn.
+/////////////////////////////////////////////////////////////////////////
+
+#define REJECT_STEPS    10
+#define REJ0            16      // the first of the four rejected actors
+
+static struct jsp_rect rej_clip = { 18, 28, 3, 3 };     // rows 18..20, cols 28..30
+
+// a pool sprite for actor i; shape, type and frame follow from i
+static void alloc_actor( uint8_t i ) __z88dk_fastcall {
+    uint8_t s = i % NUM_SHAPES, g = (uint8_t)( s << 2 ) | ( i & 3 );
+    csp = jsp_sprite_alloc( shape_rows[ s ], shape_cols[ s ] );
+    fold( csp != 0 );
+    csp->pixels   = gfx[ g ];
+    csp->type_ptr = ( g & GFX_LOAD1 ) ? JSP_TYPE_LOAD1 : JSP_TYPE_MASK2;
+    a_sp[ i ]  = csp;
+    a_gfx[ i ] = g;
+    a_on[ i ]  = 0;
+    a_dx[ i ]  = a_dy[ i ] = 0;
+}
+
+static void reject( void ) {
+    switch ( ph_step ) {
+        case 0:     // no more than the setup: 20 sprites came to their places
+            break;
+        case 1:     // a rejected sprite moves far: the cells it leaves, the cells it comes to
+            actor( REJ0 );
+            cx = 20;
+            cy = 60;
+            move_to();
+            break;
+        case 2:     // another is drawn elsewhere: the cells it comes to, and no others
+            actor( REJ0 + 1 );
+            a_x[ ca ] = 200;
+            a_y[ ca ] = 20;
+            fold( jsp_draw_sprite( csp, 200, 20 ) );
+            break;
+        case 3:     // another is parked: its cells
+            actor( REJ0 + 2 );
+            jsp_sprite_park( csp );
+            a_on[ ca ] = 0;
+            break;
+        case 4:     // the last one (4x4) gets a clip rect inside its cells and moves a few
+                    // pixels: all the cells it leaves, and those it comes to inside the rect
+            actor( REJ0 + 3 );
+            jsp_sprite_set_clip( csp, &rej_clip );
+            cx = a_x[ ca ] + 3;
+            cy = a_y[ ca ] + 5;
+            move_to();
+            break;
+        case 5:     // and is parked: all its cells, whatever the rect
+            jsp_sprite_park( a_sp[ REJ0 + 3 ] );
+            a_on[ REJ0 + 3 ] = 0;
+            break;
+        case 6:     // the two parked ones come back, still rejected: the cells they come to
+            actor( REJ0 + 2 );
+            cx = 100;
+            cy = 170;                   // across the bottom edge
+            move_to();
+            actor( REJ0 + 3 );
+            cx = 216;
+            cy = 139;
+            move_to();
+            break;
+        case 7:     // a registered pool sprite is freed as it is (no cell marked); the first
+                    // rejected one moves two pixels and gets in
+            jsp_sprite_free( a_sp[ NUM_STATIC ] );
+            a_sp[ NUM_STATIC ] = 0;
+            a_on[ NUM_STATIC ] = 0;
+            actor( REJ0 );
+            cx = a_x[ ca ] + 2;
+            cy = a_y[ ca ] + 2;
+            move_to();
+            break;
+        case 8:     // the freed pool slot is taken again: the newcomer is rejected in its turn
+            alloc_actor( NUM_STATIC );
+            ca = NUM_STATIC;
+            cx = 130;
+            cy = 90;
+            move_to();
+            break;
+        default:    // a rejected sprite is freed as it is (no cell marked), another moves on
+            jsp_sprite_free( a_sp[ REJ0 + 1 ] );
+            a_sp[ REJ0 + 1 ] = 0;
+            a_on[ REJ0 + 1 ] = 0;
+            actor( REJ0 + 2 );
+            cx = a_x[ ca ] + 4;
+            cy = a_y[ ca ] - 4;
+            move_to();
+            break;
+    }
+}
+
+/////////////////////////////////////////////////////////////////////////
 // Operation menus and phases
 /////////////////////////////////////////////////////////////////////////
 
@@ -1376,7 +1590,7 @@ static const uint8_t menu_all[] = {
 // what a phase does before its first step
 enum { SETUP_NONE, SETUP_BIG, SETUP_ROW, SETUP_CLIP_SWEEP, SETUP_SWEEP, SETUP_SWEEP_EDGES,
        SETUP_PAINT, SETUP_WALL, SETUP_CLIPS, SETUP_UNCLIP, SETUP_CROWD, SETUP_REINIT,
-       SETUP_EMPTY_POOL };
+       SETUP_EMPTY_POOL, SETUP_FOOTPRINTS, SETUP_REJECT };
 
 struct phase {
     const uint8_t *menu;
@@ -1384,11 +1598,12 @@ struct phase {
     uint8_t        steps;
     uint8_t        setup;
     uint8_t        region;
+    uint8_t        sentinel;    // sentinel steps (sentinel_fill)
 };
 
 #define MENU( m )   m, sizeof( m )
 
-#define NUM_PHASES  18
+#define NUM_PHASES  24
 static const struct phase phases[ NUM_PHASES ] = {
     { 0, 0,   2 * BIG_STEPS + 1, SETUP_BIG,         REGION_FULL  }, // big-sprite sweep (no menu)
     { 0, 0,           ROW_STEPS, SETUP_ROW,         REGION_FULL  }, // one cell row (no menu)
@@ -1408,6 +1623,13 @@ static const struct phase phases[ NUM_PHASES ] = {
     { MENU( menu_clip ),     64, SETUP_NONE,        REGION_EDGES }, // clip rects at the screen edges
     { MENU( menu_pool ),     64, SETUP_EMPTY_POOL,  REGION_FULL  }, // the pool again, from empty
     { MENU( menu_all ),     128, SETUP_NONE,        REGION_FULL  },
+    // sentinel steps: the dirty cells of every step, and nothing else
+    { 0, 0,            FP_STEPS, SETUP_FOOTPRINTS,  REGION_FULL,  1 }, // footprints (no menu)
+    { MENU( menu_sprites ),  48, SETUP_UNCLIP,      REGION_FULL,  1 }, // few sprites, every kind of operation
+    { 0, 0,   2 * BIG_STEPS + 1, SETUP_BIG,         REGION_FULL,  1 }, // the big-sprite sweep again: its footprints
+    { 0, 0,        REJECT_STEPS, SETUP_REJECT,      REGION_FULL,  1 }, // rejected sprites (no menu)
+    { MENU( menu_all ),      64, SETUP_CROWD,       REGION_FULL,  1 }, // more sprites than the registry holds
+    { MENU( menu_clip ),     48, SETUP_CLIPS,       REGION_EDGES, 1 }, // every sprite clipped, at the screen edges
 };
 
 static const struct phase *ph;
@@ -1497,6 +1719,28 @@ static void setup_phase( void ) {
                 if ( a_sp[ i ] )
                     free_actor( i );
             new_pool( sizeof( struct jsp_sprite_s ) + 3 );      // its second sprite across the boundary
+            break;
+        case SETUP_BIG:         // room in the pool for the two pairs (the first time it is empty)
+            drop_pool();
+            break;
+        case SETUP_FOOTPRINTS:  // the static sprites unclipped; the pool ones stay as they are
+            for ( i = 0; i < NUM_STATIC; i++ )
+                jsp_sprite_set_clip( a_sp[ i ], 0 );
+            break;
+        case SETUP_REJECT:      // an empty registry but for the static sprites, then a full pool:
+                                // actors 0..15 fill the registry, 16..19 are rejected; all
+                                // unclipped and standing still, each at a place of its own
+            drop_pool();
+            for ( ca = 0; ca < NUM_ACTORS; ca++ ) {
+                if ( ca >= NUM_STATIC )
+                    alloc_actor( ca );
+                csp = a_sp[ ca ];
+                jsp_sprite_set_clip( csp, 0 );
+                a_dx[ ca ] = a_dy[ ca ] = 0;
+                cx = (uint8_t)( 8 + ( ca % 5 ) * 48 + ca );
+                cy = (uint8_t)( 4 + ( ca / 5 ) * 44 );
+                move_to();
+            }
             break;
     }
 }
@@ -1605,6 +1849,8 @@ void main( void ) {
         ph = &phases[ ph_i ];
         setup_phase();
         for ( ph_step = 0; ph_step < ph->steps; ph_step++ ) {
+            if ( ph->sentinel )
+                sentinel_fill();
             k = ph_step & 63;
             if ( ph->setup == SETUP_BIG ) {
                 big();
@@ -1616,6 +1862,10 @@ void main( void ) {
                 sweep( ph->setup == SETUP_SWEEP_EDGES );
             } else if ( ph->setup == SETUP_PAINT ) {
                 paint();
+            } else if ( ph->setup == SETUP_FOOTPRINTS ) {
+                footprints();
+            } else if ( ph->setup == SETUP_REJECT ) {
+                reject();
             } else if ( k == 1 ) {      // one dirty cell
                 rnd_rect( 0 );
                 wrect.height = wrect.width = 1;

@@ -216,9 +216,9 @@ ZX_SHOT_FRAMES_test_foreground_tiles = 1200
 # the bench's sprites stop after phase B (about frame 4500); before that the
 # screen is phase A's blank full redraws
 ZX_SHOT_FRAMES_test_redraw_bench     = 9000
-# the stress scenario ends at about frame 13100; its last frame shows the final
+# the stress scenario ends at about frame 16700; its last frame shows the final
 # hash, so this one screenshot stands for the whole run
-ZX_SHOT_FRAMES_test_stress           = 27000
+ZX_SHOT_FRAMES_test_stress           = 37000
 
 ## NOTE: --delayed-screenshot-frames and --delayed-automatic-exit-frames are both
 ## EMULATED frames; the exit must outlast the capture frame, else no PNG is written:
