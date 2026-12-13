@@ -60,14 +60,7 @@ rd_walk_next:
 	inc l
 	jp nz,rd_walk
 
-	;; clear the DTT (96 bytes) for the next frame
-	ld hl,_jsp_dtt
-	ld d,h
-	ld e,l
-	inc de
-	ld (hl),0
-	ld bc,95
-	ldir
+	;; the DTT is all 0 again: every dirty byte was cleared when it was read
 	pop ix				; restore the C caller's frame pointer
 	ret
 
@@ -99,6 +92,7 @@ rd_group:
 	ld a,(hl)			; A = jsp_dtt[g]
 	or a
 	jp z,rd_group_next		; clean group: skip fast
+	ld (hl),0			; consumed: the DTT is cleared as it is walked
 
 	ld c,a				; C = dtt (rrc per bit, CY = dirty)
 	ld hl,_jsp_ftt
