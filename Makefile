@@ -20,6 +20,7 @@
 #   cpc-tests                build every CPC test + run the CPC regressions
 #   cpc-run-test TEST=… [MODE=…]   build + screenshot ONE CPC test
 #   cpc-bench-profile / cpc-bench-all   CPC benchmark T-states + profile under z88dk-ticks
+#   cpc-stress[-layouts]     CPC stress scenario under z88dk-ticks, per-step hashes vs the baseline trails
 #
 # The whole CPC mode matrix is collapsed into cpc-run-test (parametrised by
 # TEST + MODE) and cpc-tests; per-mode lookup tables drive it (see "CPC matrix"
@@ -84,7 +85,7 @@ MAKEFLAGS 	+= --no-print-directory -j4
 	zx-tests zx-run-test zx-bench zx-bench-mask2 zx-bench-sp1 zx-bench-sp1-mask2 \
 	zx-bench-profile zx-bench-sp1-profile zx-demos zx-run-demo zx-demos-max zx-demos-max-sp1 \
 	cpc-tests cpc-run-test cpc-artifact-check cpc-clip-check cpc-perf-matrix cpc-cell-model-archive \
-	cpc-bench-profile cpc-bench-all
+	cpc-bench-profile cpc-bench-all cpc-stress cpc-stress-one cpc-stress-layouts
 
 ## Self-documenting help — `make` with no target lists every target that has a
 ## `#` comment on the line immediately above it (names print in bold red).
@@ -845,6 +846,37 @@ cpc-bench-all:
 		$(MAKE) cpc-bench-profile MODE=$$m JSP_CELL_MODEL=$$cm MASK2=$$w SUMMARY=1 2>/dev/null | grep '^CPCBENCH' \
 			|| { echo "CPCBENCH FAIL MODE=$$m $$cm MASK2=$$w"; exit 1; }; \
 	done; done
+
+## The CPC stress scenario (tests/cpc/test_cpc_stress.c) under z88dk-ticks: one
+## trail per configuration in tests/refs/cpc/stress/<mode>_<cell model>.trail.
+## CONFIGS="<mode>:<cell model> ..." restricts a run (default: all 18).  The
+## scenario is compiled without --max-allocs-per-node, as on the ZX.
+CONFIGS		?= $(CPC_CONFIGS)
+STRESS_UPDATE	?=
+## link layouts of cpc-stress-layouts: origin 0x1200 + shift
+CPC_STRESS_SHIFTS ?= 1 2 3 5 8 13 21 34 55 89 101 127 128 144 160 177 191 200 233 255
+
+## $(call CPC_STRESS_LOOP,<cpc-stress.sh options>): run the scenario for every
+## configuration of $(CONFIGS), with the flags that configuration builds with
+define CPC_STRESS_LOOP
+	@fail=0; for c in $(CONFIGS); do m=$${c%%:*}; cm=$${c##*:}; \
+		$(MAKE) cpc-stress-one MODE=$$m JSP_CELL_MODEL=$$cm STRESS_OPTS='$(1)' || fail=1; \
+	done; exit $$fail
+endef
+
+cpc-stress-one: CPC_MODE := $(m_def_$(MODE))
+cpc-stress-one: $(ALL_CPC_ASSETS)
+	[ -n "$(CPC_MODE)" ] || { echo "invalid MODE='$(MODE)'; pick: $(CPC_SPRITE_MODES)"; exit 1; }
+	CPC_CFLAGS='$(CPC_CFLAGS)' STRESS_CFLAGS='$(filter-out --max-allocs-per-node%,$(CPC_CFLAGS))' \
+		tools/cpc-stress.sh $(STRESS_OPTS) $(MODE) $(JSP_CELL_MODEL) $(m_mask_$(MODE)) $(m_load_$(MODE))
+
+# CPC stress scenario under z88dk-ticks, every configuration: per-step screen hashes vs the baseline trails (CONFIGS="2:pixel ...": some only; STRESS_UPDATE=1: rewrite the baselines)
+cpc-stress:
+	$(call CPC_STRESS_LOOP,$(if $(STRESS_UPDATE),-u))
+
+# The CPC stress scenario once per link layout (origin 0x1200 + each of CPC_STRESS_SHIFTS, another interrupt period each), every trail vs the baseline
+cpc-stress-layouts:
+	$(call CPC_STRESS_LOOP,-l "$(CPC_STRESS_SHIFTS)")
 
 ## ============================================================================
 ## Sprite assets (generated from assets/*.png via the unified vendored
