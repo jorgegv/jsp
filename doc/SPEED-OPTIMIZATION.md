@@ -27,8 +27,8 @@ be filed once the ZX work is done and tested (stage 8).
 | 2     | Covered-cell path: row lists, folded clip, new frame entry (T6-T9, T14)   | done, merged |
 | 3     | Direct-to-screen kernels for single-sprite cells (T10)                    | done, merged |
 | 4     | Deferred operations: move/draw/park, dirty marking (T12, T13, T13b)       | done, merged |
-| 5     | Multi-sprite cells and memory recovery (T11, T15)                         | planned     |
-| 6     | Sprite-major pass (T16) and small tunings (T17), decided on measurements  | planned     |
+| 5     | Multi-sprite cells and memory recovery (T11, T15)                         | in progress |
+| 6     | Sprite-major pass (T16) and small tunings (T17), decided on measurements  | in progress (in parallel with stage 5) |
 | 7     | Showcase demos: maximum sprites at 25 and 50 fps, MASK2 and LOAD1         | demos done; counts measured after stages 1-4; final counts pending |
 | 8     | CPC: file an issue for porting these techniques to `lib/cpc/`             | issue #27 filed; work started (stage C0: tooling, anchors, baseline, plan) |
 
