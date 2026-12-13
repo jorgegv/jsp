@@ -148,7 +148,7 @@ demo_sprite_t *demo_new_sprite( uint8_t ink ) __z88dk_fastcall {
 // the interrupt routine at 0xD1D1) and, below the table, the stack.
 #pragma output REGISTER_SP           = 0xD000
 #pragma output CRT_ORG_CODE          = 32768
-#pragma output CLIB_MALLOC_HEAP_SIZE = 9500     // an SP1 sprite of 3x3 cells takes about 250 bytes
+#pragma output CLIB_MALLOC_HEAP_SIZE = 10500    // an SP1 sprite of 3x3 cells takes 296 bytes; DEMO_MAX of them
 #pragma output CLIB_EXIT_STACK_SIZE  = 0
 #pragma output CLIB_STDIO_HEAP_SIZE  = 0
 #pragma output CLIB_FOPEN_MAX        = -1
@@ -208,8 +208,11 @@ static void demo_set_ink( uint16_t count, struct sp1_cs *c ) {
 
 demo_sprite_t *demo_new_sprite( uint8_t ink ) __z88dk_fastcall {
     struct sp1_ss *sp = sp1_CreateSpr( DEMO_SP1_LB, DEMO_SP1_TYPE, 3, 0, demo_i );
-    sp1_AddColSpr( sp, DEMO_SP1_MID, 0, DEMO_SP1_COL, demo_i );
-    sp1_AddColSpr( sp, DEMO_SP1_RB, 0, 0, demo_i );
+    if ( !sp || !sp1_AddColSpr( sp, DEMO_SP1_MID, 0, DEMO_SP1_COL, demo_i )
+             || !sp1_AddColSpr( sp, DEMO_SP1_RB, 0, 0, demo_i ) ) {
+        zx_border( INK_RED );           // out of heap: stop here
+        for ( ;; ) ;
+    }
     demo_ink = ink;
     sp1_IterateSprChar( sp, demo_set_ink );
     return sp;
@@ -343,6 +346,15 @@ void demo_sync( void ) {
     demo_t0 = demo_frames;
 }
 
+// Run n updates.  The search and the demo itself both run their updates here,
+// so an update has the same time in both.
+void demo_run( uint16_t n ) __z88dk_fastcall {
+    for ( demo_u = n; demo_u; demo_u-- ) {
+        demo_update();
+        demo_sync();
+    }
+}
+
 #ifdef DEMO_CALIBRATE
 uint8_t demo_max;       // the largest count that never missed a frame
 
@@ -355,10 +367,7 @@ void demo_done( void ) __naked { __asm nop __endasm; __asm ret __endasm; }
 uint8_t demo_calibrate( void ) {
     for ( demo_max = 1; demo_max <= DEMO_MAX; demo_max++ ) {
         demo_start( demo_max );
-        for ( demo_u = 2 * demo_travel / DEMO_STEP; demo_u; demo_u-- ) {
-            demo_update();
-            demo_sync();
-        }
+        demo_run( 2 * demo_travel / DEMO_STEP );
         if ( demo_late ) {
             DEMO_PARK( demo_balls[ demo_max - 1 ].sp );
             break;
@@ -386,8 +395,6 @@ void main( void ) {
 #else
     demo_start( DEMO_SPRITES );
 #endif
-    for ( ;; ) {
-        demo_update();
-        demo_sync();
-    }
+    for ( ;; )
+        demo_run( 0xFFFF );
 }

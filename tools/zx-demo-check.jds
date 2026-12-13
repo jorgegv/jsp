@@ -25,7 +25,10 @@ on execute @_demo_update do
 end
 
 ; demo_sync starts with its HALT, which executes over and over until the
-; interrupt: only the first time ends the update
+; interrupt: only the first time ends the update.  The figure leaves out the
+; rest of the period (interrupt routine, end of demo_sync, loop: about 300
+; T-states), and an update that the interrupt overtakes just before its HALT
+; reads as on time here: demo_late, which the program counts, is the verdict.
 on execute @_demo_sync when timing do
     set d = (CYCLE - t0) / 8
     if d > worst then set worst = d end

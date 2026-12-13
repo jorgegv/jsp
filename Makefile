@@ -359,17 +359,20 @@ DEMO_VARIANT	= $(if $(findstring load1,$*),-DDEMO_LOAD1) -DDEMO_FPS=$(lastword $
 ## the demo source places up to 35 sprites (DEMO_MAX)
 DEMO_CFLAGS	= -DJSP_SPRITE_REGISTRY_SIZE=35 $(DEMO_VARIANT)
 
-## (the Makefile is a prerequisite because the sprite counts are set in it)
-$(BUILD_DIR)/demo_%.tap: $(DEMO_SRC) $(LIB_SRCS) $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM) Makefile | $(BUILD_STAMP)
+## prerequisites that are not compiled: the headers, and the Makefile because
+## the sprite counts and the flags are set in it
+DEMO_DEPS	= Makefile $(wildcard $(INCLUDE_DIR)/*.h)
+
+$(BUILD_DIR)/demo_%.tap: $(DEMO_SRC) $(LIB_SRCS) $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM) $(DEMO_DEPS) | $(BUILD_STAMP)
 	echo Building $@...
 	$(ZCC) $(CFLAGS) $(LDFLAGS) $(DEMO_CFLAGS) -DDEMO_SPRITES=$(DEMO_N_$*) \
-		$(filter-out Makefile,$^) -o $(@:.tap=.bin) -create-app
+		$(filter-out $(DEMO_DEPS),$^) -o $(@:.tap=.bin) -create-app
 
 ## the same demo, searching for its largest sprite count (zx-demos-max)
-$(BUILD_DIR)/democal_%.tap: $(DEMO_SRC) $(LIB_SRCS) $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM) | $(BUILD_STAMP)
+$(BUILD_DIR)/democal_%.tap: $(DEMO_SRC) $(LIB_SRCS) $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM) $(DEMO_DEPS) | $(BUILD_STAMP)
 	echo Building $@...
 	$(ZCC) $(CFLAGS) $(LDFLAGS) $(DEMO_CFLAGS) -DDEMO_CALIBRATE \
-		$^ -o $(@:.tap=.bin) -create-app
+		$(filter-out $(DEMO_DEPS),$^) -o $(@:.tap=.bin) -create-app
 
 # Build the four showcase demos: the most MASK2 / LOAD1 sprites at 50 and 25 fps (build/demo_*.tap)
 zx-demos: $(DEMOS:%=$(BUILD_DIR)/demo_%.tap)
@@ -388,7 +391,7 @@ DEMO_GREP	= grep -o 'DEMO [a-z_]*=[0-9]*\( [a-z_]*=[0-9]*\)*'
 
 # Measure headless the most sprites each showcase demo can hold, and check the four demos hold theirs
 zx-demos-max: $(DEMOS:%=$(BUILD_DIR)/democal_%.tap) $(DEMOS:%=$(BUILD_DIR)/demo_%.tap)
-	@echo "== ZX showcase demos: longest update in T-states (a frame is 69888), updates that missed their frame =="
+	@echo "== ZX showcase demos: longest update in T-states (a frame is 69888, about 300 of them outside the update), updates that missed their frame =="
 	@fail=0; for d in $(DEMOS); do \
 		out=$$($(DEMO_RUN) --load $(BUILD_DIR)/democal_$$d.tap --map $(BUILD_DIR)/democal_$$d.map \
 			--script tools/zx-demo-max.jds 2>&1 | $(DEMO_GREP)); \
@@ -407,19 +410,22 @@ zx-demos-max: $(DEMOS:%=$(BUILD_DIR)/democal_%.tap) $(DEMOS:%=$(BUILD_DIR)/demo_
 
 ## The same demo on SP1 (-DDEMO_SP1; z88dk new C library, as the SP1 benchmark),
 ## searching for its largest sprite count.  No JSP sources.
-$(BUILD_DIR)/democal_sp1_%.tap: $(DEMO_SRC) $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM) | $(BUILD_STAMP)
+$(BUILD_DIR)/democal_sp1_%.tap: $(DEMO_SRC) $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM) Makefile | $(BUILD_STAMP)
 	echo Building $@...
 	$(ZCC) -vn -SO3 --max-allocs-per-node200000 -startup=31 -clib=sdcc_iy -m \
-		-DDEMO_SP1 -DDEMO_CALIBRATE $(DEMO_VARIANT) $^ -o $(@:.tap=.bin) -create-app
+		-DDEMO_SP1 -DDEMO_CALIBRATE $(DEMO_VARIANT) $(filter-out Makefile,$^) -o $(@:.tap=.bin) -create-app
 
 # Measure headless the most sprites SP1 holds in the same four demos (JSP-vs-SP1 comparison)
 zx-demos-max-sp1: $(DEMOS:%=$(BUILD_DIR)/democal_sp1_%.tap)
-	@echo "== SP1 in the showcase demos: longest update in T-states (a frame is 69888), updates that missed their frame =="
-	@for d in $(DEMOS); do \
-		$(DEMO_RUN) --load $(BUILD_DIR)/democal_sp1_$$d.tap --map $(BUILD_DIR)/democal_sp1_$$d.map \
-			--script tools/zx-demo-max.jds 2>&1 | $(DEMO_GREP) \
-			| sed -e "s/^DEMO sprites=/  $$d  search: sprites=/" -e "s/^DEMO max=/  $$d  most sprites: /"; \
-	done
+	@echo "== SP1 in the showcase demos: longest update in T-states (a frame is 69888, about 300 of them outside the update), updates that missed their frame =="
+	@fail=0; for d in $(DEMOS); do \
+		out=$$($(DEMO_RUN) --load $(BUILD_DIR)/democal_sp1_$$d.tap --map $(BUILD_DIR)/democal_sp1_$$d.map \
+			--script tools/zx-demo-max.jds 2>&1 | $(DEMO_GREP)); \
+		echo "$$out" | sed -n "s/^DEMO sprites=/  $$d  search: sprites=/p"; \
+		max=$$(echo "$$out" | sed -n 's/^DEMO max=//p'); \
+		if [ -n "$$max" ]; then echo "  $$d  most sprites: $$max"; \
+		else echo "  $$d  FAIL: the search did not run"; fail=1; fi; \
+	done; exit $$fail
 
 ## ============================================================================
 ## CPC compile configuration
