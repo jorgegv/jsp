@@ -68,6 +68,9 @@ typedef char jsp_layout_bat_low_byte_is_0x40[ ( BAT_ADDR & 0xFF ) == 0x40 ? 1 : 
 typedef char jsp_layout_ftt_is_in_the_page_of_the_dtt[
     ( JSP_FTT_BYTES == 96 && FTT_ADDR < DTT_ADDR &&
       ( FTT_ADDR >> 8 ) == ( DTT_ADDR >> 8 ) ) ? 1 : -1 ];
+// lib/zx/jsp_frame.asm keeps a sprite's rotation table as one byte, the high
+// byte of its address (as the jsp_draw_* kernels take it)
+typedef char jsp_layout_rottbl_is_256_aligned[ ( ROTTBL_ADDR & 0xFF ) == 0 ? 1 : -1 ];
 #endif
 
 // rotation tables (one (in-byte,carry) page-pair per shift phase)
