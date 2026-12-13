@@ -12,8 +12,8 @@
 ;;     the cell in cc_cell and HL, its row and column in cc_row / cc_col.
 ;;
 ;; The walk state lives in registers; the walk knows its row, so the cell
-;; index and the column come from per-row constants.  Then the DTT is
-;; cleared.
+;; index and the column come from per-row constants.  Each dirty DTT byte
+;; is cleared when it is read.
 ;;
 ;; IX is saved at entry and restored at exit (the covered-cell code uses
 ;; it); IY is not preserved.  The DTT must lie inside one 256-byte page and
@@ -31,6 +31,7 @@
 ;;               dirty = d[ k ];
 ;;               if ( !dirty )
 ;;                   continue;
+;;               d[ k ] = 0;                 // consumed: the DTT ends all 0
 ;;               fg = jsp_frame_count ? jsp_ftt[ ROWBYTES * row + k ] : 0xFF;
 ;;               for ( b = 0; dirty; b++, dirty >>= 1, fg >>= 1 )  // ends at the last dirty bit
 ;;                   if ( dirty & 1 ) {
@@ -45,7 +46,6 @@
 ;;                   }
 ;;           }
 ;;       }
-;;       memset( jsp_dtt, 0, DTT_BYTES );
 ;;   }
 ;;
 ;;   void background_cell( row, col ) {      // rd_bg_cell
@@ -109,14 +109,7 @@ rd_walk_next:
 	inc l				; HL -> the next row's first DTT byte
 	djnz rd_walk
 
-	;; clear the DTT (JSP_GEOM_DTT_BYTES) for the next frame
-	ld hl,_jsp_dtt
-	ld d,h
-	ld e,l
-	inc de
-	ld (hl),0
-	ld bc,JSP_GEOM_DTT_BYTES-1
-	ldir
+	;; the DTT is all 0 again: every dirty byte was cleared when it was read
 	ld ix,(rd_saved_ix)
 	ret
 
@@ -176,6 +169,7 @@ rd_smc_rows:
 ;;   rd_smc_l: the DTT byte's low address byte, to restore HL
 ;;   rd_smc_bc, rd_smc_d: B, C and D across the covered-cell call
 rd_byte:
+	ld (hl),0			; consumed: the DTT is cleared as it is walked
 	ld c,a				; C = dirty bits
 	ld a,l
 	ld (rd_smc_l+1),a		; HL is restored from it at the end
