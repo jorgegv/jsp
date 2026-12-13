@@ -2,6 +2,7 @@
 ; DRAW LOAD SPRITE 1 BYTE DEFINITION ROTATED, ON RIGHT BORDER
 ; 01.2006 aralbrec, Sprite Pack v3.0
 ; sinclair spectrum version
+; 12.2024 adapted by zxjogv (zx@jogv.es) for JSP
 
 	IFDEF JSP_TARGET_CPC		; CPC shift kernel (shared by all CPC shifting modes) - port of lib/zx/jsp_draw_load1rb.asm. Table-driven via jsp_rottbl, so the pixel encoding lives in the table, not here: identical for M2 (1bpp linear) and M1 (nibble-plane). plan section 5
 	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST
