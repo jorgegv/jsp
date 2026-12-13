@@ -58,8 +58,8 @@
 ;;           if ( (uint8_t)( row - f->rmin ) < f->nrows ) {
 ;;               rec[ 0 ] = f->cmin | L0_BASE( row );
 ;;               rec[ 1 ] = f->ncols;
-;;               rec[ 2 ] = (uint16_t)&f->kind >> 8;     // the entry's
-;;               rec[ 3 ] = (uint16_t)&f->kind & 0xFF;   // cell part
+;;               rec[ 2 ] = (uint16_t)&f->cm >> 8;       // the entry's
+;;               rec[ 3 ] = (uint16_t)&f->cm & 0xFF;     // cell part
 ;;               rec += 4; n++;
 ;;               // cs = 16 for MASK2 (kind bit 7), 8 for LOAD1
 ;;               f->rowgraph = f->gv + row * ( f->kind & 0x80 ? 16 : 8 );
@@ -263,6 +263,8 @@ rd_list_add:
 	inc de
 	exx
 	;; rowgraph = gv + row * cs, cs = 16 for MASK2 and 8 for LOAD1
+	inc hl
+	inc hl				; (cm and pre)
 	ld a,(hl)			; kind
 	inc hl				; HL' -> rowgraph
 	add a,a				; carry = MASK2
@@ -286,7 +288,7 @@ rd_list_rowgraph:
 	ld (hl),a
 	ld de,ZXF_SIZE - 1		; DE' again the step of an entry off the row
 	ld a,l				; next entry.  16-bit step: the entries are a
-	add a,ZXF_SIZE - 8		; C array, of any alignment
+	add a,ZXF_SIZE - 10		; C array, of any alignment
 	ld l,a
 	jr nc,rd_list_step
 	inc h

@@ -24,7 +24,7 @@
 ;;
 ;; The cell part of a struct jsp_zx_frame (include/jsp.h), read here in this
 ;; order through the address of the record:
-;;   +0 kind  +1 rowgraph(w)  +3 dj  +4 cm  +5 pre  +6 page  +7 cols
+;;   +0 cm  +1 pre  +2 kind  +3 rowgraph(w)  +5 dj  +6 cols  +7 page
 ;;   +8 rowstride(w)
 ;;
 ;; C reference of what the loop computes (B = L0 of the cell, C = the dirty
@@ -188,33 +188,35 @@ cc_record:
 	inc hl				; HL -> the next record
 	push hl
 	ex de,hl			; HL -> the cell part of the frame entry
-	ld b,(hl)			; kind
-	inc hl
-	ld e,(hl)
-	inc hl
-	ld d,(hl)			; DE = rowgraph: the graphic of the sprite's
-	inc hl				; column 0 for this screen row
-	add a,(hl)			; + dj
-	inc hl
-	ld c,a				; C = j, the sprite column of the cell
+	ld c,a				; C = col - cmin
 	ld a,iyl
 	and (hl)			; cm
 	inc hl
 	or (hl)				; pre
 	inc hl
 	ld iyl,a			; attr = (attr & cm) | pre
+	ld b,(hl)			; kind
+	inc hl
+	ld e,(hl)
+	inc hl
+	ld d,(hl)			; DE = rowgraph: the graphic of the sprite's
+	inc hl				; column 0 for this screen row
+	ld a,c
+	add a,(hl)			; + dj
+	inc hl
+	ld c,a				; C = j, the sprite column of the cell
 	ld a,b
 	add a,a				; carry = MASK2, sign = rotated
 	jp c,cc_mask2
 	jp p,cc_load1_nr
 
-	;; ---- LOAD1, rotated.  HL -> page, DE = rowgraph, C = j ----
-	ld b,(hl)			; B = rotation page
-	inc hl
+	;; ---- LOAD1, rotated.  HL -> cols, DE = rowgraph, C = j ----
 	ld a,c
 	or a
 	jr z,cc_load1_lb		; j == 0: left border
 	sub (hl)			; Z: j == cols, right border
+	inc hl
+	ld b,(hl)			; B = rotation page (the flags stay)
 	inc hl
 	ld a,(hl)
 	inc hl
@@ -236,8 +238,10 @@ cc_load1_mid:
 	call _JSP_DRAW_LOAD1
 	jp cc_next
 cc_load1_lb:
+	inc hl
+	ld a,(hl)			; rotation page
 	ex de,hl			; HL = rowgraph
-	ld d,b				; D = rotation page
+	ld d,a
 	call _JSP_DRAW_LOAD1LB_ALT
 	jp cc_next
 cc_load1_rb:
@@ -256,7 +260,7 @@ cc_load1_rb_last:
 	;; ---- LOAD1, x-aligned: graphic = rowgraph + j * rowstride ----
 cc_load1_nr:
 	inc hl
-	inc hl				; (page and cols are not needed)
+	inc hl				; (cols and page are not needed)
 	ld a,(hl)
 	inc hl
 	ld h,(hl)
@@ -277,12 +281,12 @@ cc_load1_nr_col:
 	;; ---- MASK2: the same with its kernels.  Sign = rotated ----
 cc_mask2:
 	jp p,cc_mask2_nr
-	ld b,(hl)			; B = rotation page
-	inc hl
 	ld a,c
 	or a
 	jr z,cc_mask2_lb		; j == 0: left border
 	sub (hl)			; Z: j == cols, right border
+	inc hl
+	ld b,(hl)			; B = rotation page (the flags stay)
 	inc hl
 	ld a,(hl)
 	inc hl
@@ -303,8 +307,10 @@ cc_mask2_mid:
 	call _JSP_DRAW_MASK2
 	jp cc_next
 cc_mask2_lb:
+	inc hl
+	ld a,(hl)			; rotation page
 	ex de,hl			; HL = rowgraph
-	ld d,b				; D = rotation page
+	ld d,a
 	call _JSP_DRAW_MASK2LB_ALT
 	jp cc_next
 cc_mask2_rb:
@@ -322,7 +328,7 @@ cc_mask2_rb_last:
 	jp cc_next
 cc_mask2_nr:
 	inc hl
-	inc hl				; (page and cols are not needed)
+	inc hl				; (cols and page are not needed)
 	ld a,(hl)
 	inc hl
 	ld h,(hl)

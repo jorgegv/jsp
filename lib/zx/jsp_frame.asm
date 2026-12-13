@@ -16,8 +16,8 @@
 ;;   +7 type_ptr(w)  +9 color  +10 color_mask  +11 clip(w)
 ;; struct jsp_rect (the clip rectangle): +0 row  +1 col  +2 width  +3 height
 ;; struct jsp_zx_frame (16 bytes, include/jsp.h):
-;;   +0 rmin  +1 nrows  +2 cmin  +3 ncols  +4 gv(w)  +6 kind
-;;   +7 rowgraph(w)  +9 dj  +10 cm  +11 pre  +12 page  +13 cols
+;;   +0 rmin  +1 nrows  +2 cmin  +3 ncols  +4 gv(w)  +6 cm  +7 pre
+;;   +8 kind  +9 rowgraph(w)  +11 dj  +12 cols  +13 page
 ;;   +14 rowstride(w)
 ;; Rows rmin .. rmin+nrows-1 and columns cmin .. cmin+ncols-1 are the VISIBLE
 ;; rectangle: the footprint [r0,r1] x [c0,c1] cut to the screen and to the
@@ -289,41 +289,41 @@ rb_gv:
 	sbc a,b
 	ld (hl),a
 	inc hl
-	ld a,(iy+2)
-	and 0x07
-	ld c,a				; C = xrot
-	jr z,rb_kind
-	set 6,e
-rb_kind:
-	ld (hl),e			; +6 kind: bit 7 = mask2, bit 6 = xrot != 0
-	inc hl
-	inc hl				; +7/8 rowgraph: set by jsp_redraw, row by row
-	inc hl
-	ld (hl),d			; +9 dj
-	inc hl
-	ld a,(iy+9)			; +10 cm, +11 pre: the sprite's colour, merged
+	ld a,(iy+9)			; +6 cm, +7 pre: the sprite's colour, merged
 	or a
 	jr nz,rb_color
 	ld (hl),0xFF			; color == 0: the attribute stays as it is
 	inc hl
 	ld (hl),a
-	jp rb_page
+	jp rb_kind
 rb_color:
-	ld d,a				; D = color
+	ld b,a				; B = color
 	ld a,(iy+10)
 	ld (hl),a			; cm = color_mask
 	inc hl
 	cpl
-	and d
+	and b
 	ld (hl),a			; pre = color & ~color_mask
-rb_page:
+rb_kind:
 	inc hl
-	ld a,c				; +12 page = jsp_rottbl>>8 + 2*xrot - 2
-	add a,a
-	add a,_jsp_rottbl/256 - 2
+	ld a,(iy+2)
+	and 0x07
+	ld c,a				; C = xrot
+	jr z,rb_kind_aligned
+	set 6,e
+rb_kind_aligned:
+	ld (hl),e			; +8 kind: bit 7 = mask2, bit 6 = xrot != 0
+	inc hl
+	inc hl				; +9/10 rowgraph: set by jsp_redraw, row by row
+	inc hl
+	ld (hl),d			; +11 dj
+	inc hl
+	ld a,(iy+1)			; +12 cols
 	ld (hl),a
 	inc hl
-	ld a,(iy+1)			; +13 cols
+	ld a,c				; +13 page = jsp_rottbl>>8 + 2*xrot - 2
+	add a,a
+	add a,_jsp_rottbl/256 - 2
 	ld (hl),a
 	inc hl
 	;; +14/15 rowstride = (rows+1)*cs.  Columns sit a full 8-line cell apart,

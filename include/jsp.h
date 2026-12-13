@@ -257,12 +257,12 @@ struct jsp_zx_frame {
     uint8_t *gv;                // ofs +4
     // what the cell code reads, in the order it reads it (the row list
     // records point here)
-    uint8_t  kind;              // ofs +6     bit 7: MASK2 (else LOAD1); bit 6: xpos & 7 != 0
-    uint8_t *rowgraph;          // ofs +7     gv + row * cs: set by jsp_redraw for the row it is redrawing
-    uint8_t  dj;                // ofs +9     cmin - c0: sprite column of a cell = col - cmin + dj
-    uint8_t  cm, pre;           // ofs +10,+11  colour: attr = ( attr & cm ) | pre
-    uint8_t  page;              // ofs +12    rotation table page of xpos & 7 (not a table page if that is 0)
-    uint8_t  cols;              // ofs +13
+    uint8_t  cm, pre;           // ofs +6,+7  colour: attr = ( attr & cm ) | pre
+    uint8_t  kind;              // ofs +8     bit 7: MASK2 (else LOAD1); bit 6: xpos & 7 != 0
+    uint8_t *rowgraph;          // ofs +9     gv + row * cs: set by jsp_redraw for the row it is redrawing
+    uint8_t  dj;                // ofs +11    cmin - c0: sprite column of a cell = col - cmin + dj
+    uint8_t  cols;              // ofs +12
+    uint8_t  page;              // ofs +13    rotation table page of xpos & 7 (not a table page if that is 0)
     uint16_t rowstride;         // ofs +14    (rows+1)*cs  (8-line col pad)
 };
 
