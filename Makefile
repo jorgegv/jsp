@@ -21,6 +21,7 @@
 #   cpc-run-test TEST=… [MODE=…]   build + screenshot ONE CPC test
 #   cpc-bench-profile / cpc-bench-all   CPC benchmark T-states + profile under z88dk-ticks
 #   cpc-stress[-layouts]     CPC stress scenario under z88dk-ticks, per-step hashes vs the baseline trails
+#   cpc-oracle[-mutants]     CPC differential old-vs-new oracle under z88dk-ticks (+ its planted-bug check)
 #
 # The whole CPC mode matrix is collapsed into cpc-run-test (parametrised by
 # TEST + MODE) and cpc-tests; per-mode lookup tables drive it (see "CPC matrix"
@@ -85,7 +86,8 @@ MAKEFLAGS 	+= --no-print-directory -j4
 	zx-tests zx-run-test zx-bench zx-bench-mask2 zx-bench-sp1 zx-bench-sp1-mask2 \
 	zx-bench-profile zx-bench-sp1-profile zx-demos zx-run-demo zx-demos-max zx-demos-max-sp1 \
 	cpc-tests cpc-run-test cpc-artifact-check cpc-clip-check cpc-perf-matrix cpc-cell-model-archive \
-	cpc-bench-profile cpc-bench-all cpc-stress cpc-stress-one cpc-stress-layouts
+	cpc-bench-profile cpc-bench-all cpc-stress cpc-stress-one cpc-stress-layouts \
+	cpc-oracle cpc-oracle-mutants
 
 ## Self-documenting help — `make` with no target lists every target that has a
 ## `#` comment on the line immediately above it (names print in bold red).
@@ -877,6 +879,24 @@ cpc-stress:
 # The CPC stress scenario once per link layout (origin 0x1200 + each of CPC_STRESS_SHIFTS, another interrupt period each), every trail vs the baseline
 cpc-stress-layouts:
 	$(call CPC_STRESS_LOOP,-l "$(CPC_STRESS_SHIFTS)")
+
+## The CPC differential oracle (tools/cpc-oracle): OLD = lib/cpc of git
+## revision $(OLD) (default: the C0 baseline), exported into build/oracle;
+## NEW = the working tree's lib/cpc.  CONFIGS restricts the configurations,
+## ORACLE_OPTS goes to oracle.py (e.g. --n 20 --regsizes 16).
+OLD		?= 467b30b
+ORACLE_OPTS	?=
+
+# CPC differential oracle under z88dk-ticks: redraw + deferred ops of lib/cpc vs git revision OLD (default 467b30b), every configuration (CONFIGS=, ORACLE_OPTS=)
+cpc-oracle:
+	@rm -rf build/oracle/old-src && mkdir -p build/oracle/old-src
+	git archive $(OLD) lib/cpc | tar -x -C build/oracle/old-src
+	python3 -B tools/cpc-oracle/oracle.py --old-src build/oracle/old-src/lib/cpc --new-src lib/cpc \
+		--out build/oracle --configs "$(CONFIGS)" --quiet $(ORACLE_OPTS)
+
+# Prove the CPC oracle's sensitivity: plant each bug of tools/cpc-oracle/mutants.py in a copy of lib/cpc; every one must be caught
+cpc-oracle-mutants:
+	python3 -B tools/cpc-oracle/mutants.py --src lib/cpc --out build/oracle/mutants
 
 ## ============================================================================
 ## Sprite assets (generated from assets/*.png via the unified vendored
