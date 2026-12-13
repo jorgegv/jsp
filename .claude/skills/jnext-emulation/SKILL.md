@@ -28,14 +28,14 @@ command. `jnext --version` / `jnext --help` print version and option help.
 GUI run of a tape (this is what `make zx-run-jnext` does):
 
 ```bash
-jnext --machine 48k main.tap
+jnext --machine 48k build/main.tap
 ```
 
 Headless screenshot at a chosen frame (the standard verification workflow):
 
 ```bash
 jnext --headless --machine 48k \
-  --load tests/test_pool_and_colour.tap \
+  --load build/test_pool_and_colour.tap \
   --delayed-screenshot /tmp/shot.png --delayed-screenshot-frames 250 \
   --delayed-automatic-exit 8
 ```
@@ -160,16 +160,16 @@ sample's T-states to the enclosing function, and prints
 below the first code label (ROM, CRT0 boot) are summed and reported on
 stderr as a `# skipped …` line — that's normal, not an error.
 
-The JSP build already emits `main.map` (the `zcc -m` flag); test taps get
+The JSP build already emits `build/main.map` (the `zcc -m` flag); test taps get
 their map alongside the tap. Full JSP workflow:
 
 ```bash
-make build          # produces main.tap + main.map
+make build          # produces build/main.tap + build/main.map
 jnext --headless --machine 48k \
-  --load main.tap \
+  --load build/main.tap \
   --profile --profile-output /tmp/jsp_profile.dat \
   --delayed-automatic-exit 8
-tools/get-function-heatmap.pl -m main.map \
+tools/get-function-heatmap.pl -m build/main.map \
   < /tmp/jsp_profile.dat | head -20
 # top lines are the functions burning the most T-states this run
 ```
@@ -214,7 +214,7 @@ Sweep several frames to study an animation or a slow redraw:
 ```bash
 for f in 165 200 300 400; do
   jnext --headless --machine 48k \
-    --load tests/test_pool_and_colour.tap \
+    --load build/test_pool_and_colour.tap \
     --delayed-screenshot /tmp/f$f.png --delayed-screenshot-frames $f \
     --delayed-automatic-exit 12 >/dev/null 2>&1
 done
