@@ -39,6 +39,10 @@ Further reading:
 Copyright 2024-2026 ZXjogv <zx@jogv.es> (Jorge Gonzalez Villalonga), based on SP1
 works by Alvin Albrecht.
 
+## License
+
+JSP is released under the MIT License: see [LICENSE](LICENSE).
+
 ## Source layout
 
 - `include/jsp.h` — public API (single header), plus `jsp_config.h` / `jsp_target.h`.
