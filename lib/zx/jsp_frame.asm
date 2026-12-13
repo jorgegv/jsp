@@ -376,6 +376,7 @@ rb_skip:
 	jp nz,rb_sprite
 rb_done:
 	ld a,c				; jsp_frame_count = n
+	exx				; return in the register set of the caller
 rb_count:
 	ld (_jsp_frame_count),a
 	ret
