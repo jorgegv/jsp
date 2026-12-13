@@ -11,17 +11,23 @@
 // What the draw / move / alloc / in_rect calls return is folded in as well, and
 // so are the 256 bytes after the display file (0x5B00-0x5BFF, the 48K printer
 // buffer, filled with a guard value first): a write past the attributes shows.
-// So does a call that does not give IX back to its caller, or that enables the
-// interrupts: both are checked at every step, and the result folded in.
+// So does a call that does not give IX back to its caller, or that leaves the
+// interrupts enabled or disabled when it did not find them so: both are checked
+// at every step, and the result folded in.
+//
+// Four steps out of five run with the interrupts enabled, and an interrupt
+// routine that writes below the stack pointer of whatever it interrupts and
+// leaves garbage in AF' ("Interrupts" below).
 //
 // Only the public API is used (the part of include/jsp.h above "Internal JSP
 // Library functions and library data", plus JSP_TYPE_MASK2 / JSP_TYPE_LOAD1 and
-// DEFINE_SPRITE), and nothing depends on timing, interrupts (disabled for the
-// whole run, doc/ENGINE.md "IY and the ZX ROM interrupt routine") or
-// uninitialized memory: a run is the same on every machine and every time.
+// DEFINE_SPRITE), and nothing depends on timing (the interrupt routine changes
+// nothing that is hashed, wherever the interrupts fall) or on uninitialized
+// memory: a run is the same on every machine and every time.
 //
 // Output on the JNEXT magic port (0x00FF, ASCII):
 //   T <step> <hash>                one line per step (-DSTRESS_TRAIL builds only)
+//   INTS <n>                       interrupts taken (for the record: not in the trail)
 //   STRESS steps=<n> hash=<hash>   after the last step
 //   END
 // The STRESS line is also printed on screen (row 23) through the JSP print
@@ -42,6 +48,10 @@
 //   jnext --headless --machine 48k --load build/stop.tap \
 //       --delayed-screenshot build/stop.scr --delayed-screenshot-frames 30000 \
 //       --delayed-automatic-exit-frames 30100
+//
+// -DSTRESS_NO_INTS keeps the interrupts disabled for the whole run (built the
+// same way, with -DSTRESS_TRAIL for the trail).  The trail is the same: a
+// library that passes only so fails because of an interrupt.
 //
 // The scenario (phases[] below): a big-sprite sweep, a one-row sequence, a clip
 // sweep, two alignment sweeps and a colour sweep (big(), row(), clip_sweep(),
@@ -100,8 +110,8 @@ static uint8_t rnd_n( uint8_t n ) __z88dk_fastcall {
 // are bijections of the state for a given word, so once two runs differ they
 // stay different.
 //
-// SP walks the memory (pop = one word), which is safe because interrupts are
-// disabled.  About 70 T-states per word, 3.6 frames per call.
+// SP walks the memory (pop = one word): end_step() disables the interrupts
+// first.  About 70 T-states per word, 3.6 frames per call.
 /////////////////////////////////////////////////////////////////////////
 
 static uint16_t hash_h, hash_s;
@@ -147,7 +157,7 @@ static void fold( uint8_t v ) __z88dk_fastcall {
 
 // Two things a library call must give back as it found them, and that no
 // screen shows: IX, the frame pointer of the sdcc code that calls it, and the
-// interrupt state (disabled here).  Both are folded in at every step.
+// interrupt state (see "Interrupts" below).  Both are folded in at every step.
 static uint16_t ix_main;        // IX in main(), so in end_step() too
 
 static uint16_t get_ix( void ) __naked {
@@ -158,14 +168,102 @@ static uint16_t get_ix( void ) __naked {
     __endasm;
 }
 
+// 1 if the interrupts are enabled.  LD A,I copies IFF2 to P/V; a real NMOS Z80
+// gives 0 there when it accepts an interrupt during that very instruction, so
+// a 0 is asked for twice (two interrupts are a frame apart).
 static uint8_t ints_enabled( void ) __naked {
     __asm
-    ld a,i              ; P/V = IFF2
-    ld l,0
-    ret po
-    inc l
+    ld l,1
+    ld a,i
+    ret pe
+    ld a,i
+    ret pe
+    dec l
     ret
     __endasm;
+}
+
+/////////////////////////////////////////////////////////////////////////
+// Interrupts.  Four steps out of five run with the interrupts enabled, in IM 2
+// with an ISR of our own (the ROM one needs IY, which JSP does not preserve:
+// doc/ENGINE.md, "IY and the ZX ROM interrupt routine").  The ISR changes
+// nothing that a correct library can see, so the hashes are the same as with
+// the interrupts disabled; what it does is write 14 bytes below the stack
+// pointer of the code it interrupts (the return address, two registers and
+// garbage), and leave garbage in AF', which the library never uses and an ISR
+// may therefore take without saving it (doc/SPEED-OPTIMIZATION.md,
+// CORRECTNESS).  Code that keeps data below SP, or that borrows SP as a data
+// pointer without disabling the interrupts, has that data overwritten when an
+// interrupt falls there, and code that keeps something in AF' loses it; the
+// damage shows in the frames that follow.
+// Where the interrupts fall depends on the speed of the library, so this part
+// of the anchor is a sample (thousands of interrupts per run), not a sweep.
+//
+// The other steps run with the interrupts disabled.  A library call must
+// leave the interrupt state as it found it, whichever it was: chk_ints() looks
+// after the operations of a step and again after its jsp_redraw().
+//
+// Vector table: 257 bytes of 0xE7 at 0xE600 (I = 0xE6) and a JP to the ISR at
+// 0xE7E7, in the free RAM between the program and the JSP tables (0xE840).
+/////////////////////////////////////////////////////////////////////////
+
+#define IM2_TABLE   0xE600
+#define IM2_VECTOR  0xE7
+#define IM2_JP      0xE7E7
+
+// one step in five with the interrupts disabled: a count that shares no factor
+// with the 64-step pattern of the menu phases
+#ifdef STRESS_NO_INTS
+#define INTS_ON( n )    0
+#else
+#define INTS_ON( n )    ( (n) % 5 != 0 )
+#endif
+
+static uint16_t isr_count;      // interrupts taken: it depends on timing, so it is not hashed
+static uint8_t  ints_on;        // the interrupt state the current step runs in
+static uint8_t  int_bad;        // a library call of the step left another one
+
+static void stress_isr( void ) __naked {
+    __asm
+    push af
+    push hl
+    ld hl,(_isr_count)
+    inc hl
+    ld (_isr_count),hl
+    ld hl,0xD27B        ; garbage
+    push hl
+    push hl
+    push hl
+    push hl
+    pop af
+    ex af,af            ; the alternate AF = garbage
+    pop hl
+    pop hl
+    pop hl
+    pop hl
+    pop af
+    ei
+    ret
+    __endasm;
+}
+
+// install stress_isr in IM 2; call with the interrupts disabled
+static void im2_init( void ) {
+    uint8_t *p;
+    for ( p = (uint8_t *)IM2_TABLE; p != (uint8_t *)( IM2_TABLE + 257 ); p++ )
+        *p = IM2_VECTOR;
+    *(uint8_t *)IM2_JP = 0xC3;                              // JP stress_isr
+    *(uint16_t *)( IM2_JP + 1 ) = (uint16_t)stress_isr;
+    __asm
+    ld a,0xE6           ; I = IM2_TABLE >> 8
+    ld i,a
+    im 2
+    __endasm;
+}
+
+static void chk_ints( void ) {
+    if ( ints_enabled() != ints_on )
+        int_bad = 1;
 }
 
 /////////////////////////////////////////////////////////////////////////
@@ -1418,10 +1516,21 @@ static void finale( void ) {
     jsp_invalidate_rect( &full_screen );
 }
 
+// the interrupt state of the step that begins
+static void next_ints( void ) {
+    int_bad = 0;
+    ints_on = INTS_ON( step + 1 );
+    if ( ints_on )
+        intrinsic_ei();
+}
+
 static void end_step( void ) {
+    chk_ints();                     // after the operations of the step ...
     jsp_redraw();
+    chk_ints();                     // ... and after its redraw
     fold( get_ix() != ix_main );    // a call of this step did not give IX back
-    fold( ints_enabled() );
+    fold( int_bad );                // or changed the interrupt state
+    intrinsic_di();                 // hash_screen() walks the screen with SP
     hash_screen();
     step++;
 #ifdef STRESS_TRAIL
@@ -1437,6 +1546,7 @@ static void end_step( void ) {
     if ( step == STRESS_STOP_AT )
         for ( ;; ) ;
 #endif
+    next_ints();
 }
 
 void main( void ) {
@@ -1444,7 +1554,8 @@ void main( void ) {
     uint8_t  i, k;
     uint16_t tile;
 
-    intrinsic_di();     // the ROM IM 1 ISR needs IY = 0x5C3A, JSP changes IY (doc/ENGINE.md)
+    intrinsic_di();     // the ROM IM 1 ISR needs IY = 0x5C3A, JSP changes IY (doc/ENGINE.md):
+    im2_init();         // ours takes its place
     ix_main = get_ix();
 
     // the tape loader leaves text on the screen: start from a known display file,
@@ -1467,6 +1578,7 @@ void main( void ) {
     gen_gfx();
     gen_tiles();
 
+    next_ints();        // from here on, the interrupt state of step 1
     jsp_init( 0, 0x38 );
     for ( i = 0; i < NUM_TILES; i++ )
         jsp_tile_register( TILE_IDX + i, TILE( i ) );
@@ -1520,6 +1632,19 @@ void main( void ) {
     }
     finale();
     end_step();
+    intrinsic_di();                     // off for good
+
+    txt_p = txt;
+#ifndef STRESS_NO_INTS
+    if ( !isr_count ) {                 // IM 2 never fired: the run proved less than it says, no END
+        txt_str( "NO INTERRUPTS" );
+        txt_out();
+        for ( ;; ) ;
+    }
+#endif
+    txt_str( "INTS " );                 // for the record: not part of the trail
+    txt_dec( isr_count );
+    txt_out();
 
     txt_p = txt;
     txt_str( "STRESS steps=" );
