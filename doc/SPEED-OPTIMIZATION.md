@@ -15,15 +15,17 @@ target has its own platform layer and is not touched.
 
 ## STATUS
 
-| Stage | What | State |
-|-------|------|-------|
-| 0 | Measurement tooling, baseline, analysis, plan | done |
-| 0b | Equivalence stress test (correctness anchor) | in progress |
-| 1 | Dirty-table walk + background-cell blit | planned |
-| 2 | Covered-cell path (row lists, folded clip, register kernel calls) | planned |
-| 3 | Direct-to-screen kernels for single-sprite cells | planned |
-| 4 | Deferred operations (move/draw/park, dirty marking) | planned |
-| 5 | Memory recovery, leftovers | planned |
+| Stage | What                                                                      | State       |
+|-------|---------------------------------------------------------------------------|-------------|
+| 0     | Measurement tooling, baseline, analysis, plan                             | done        |
+| 0b    | Equivalence stress test (correctness anchor)                              | in progress |
+| 0c    | Design review: two independent critiques, one with a working prototype    | done        |
+| 1     | Dirty-table walk + background-cell blit (T1-T5)                           | in progress |
+| 2     | Covered-cell path: row lists, folded clip, new frame entry (T6-T9, T14)   | queued      |
+| 3     | Direct-to-screen kernels for single-sprite cells (T10)                    | queued      |
+| 4     | Deferred operations: move/draw/park, dirty marking (T12, T13, T13b)       | in progress |
+| 5     | Multi-sprite cells and memory recovery (T11, T15)                         | planned     |
+| 6     | Sprite-major pass (T16) and small tunings (T17), decided on measurements  | planned     |
 
 ## HOW SPEED IS MEASURED
 
@@ -34,11 +36,11 @@ host machine's speed.
 runs on JSP and `tests/zx/bench_sp1.c` runs the same workload on SP1; time
 is counted in 50 Hz frames with the ROM `FRAMES` counter.
 
-| Phase | Work | Meaning |
-|-------|------|---------|
-| A0 | 200 x mark the whole screen dirty | calibration |
-| A  | 200 x (mark the whole screen dirty, redraw) | background path: `A - A0` |
-| B  | 1000 x (move 5 sprites of 16x16, redraw) | sprite path |
+| Phase | Work                                        | Meaning                   |
+|-------|---------------------------------------------|---------------------------|
+| A0    | 200 x mark the whole screen dirty           | calibration               |
+| A     | 200 x (mark the whole screen dirty, redraw) | background path: `A - A0` |
+| B     | 1000 x (move 5 sprites of 16x16, redraw)    | sprite path               |
 
     make zx-bench            # JSP, 2 MASK2 + 3 LOAD1 sprites
     make zx-bench-mask2      # JSP, 5 MASK2 sprites
@@ -63,18 +65,30 @@ z88dk `.map` file.
 All T-state figures below are per phase-B iteration (five sprite moves
 plus one redraw), averaged over the 1000 iterations.
 
+**Stack placement.**  Until commit `e1b368e` the JSP benchmark ran with its
+stack where the BASIC loader leaves it, just below `0x8000`, in contended
+memory: every `push`, `pop`, `call` and `ret` paid ULA contention, which
+the SP1 benchmark (stack at `0xD000`) does not.  The JSP benchmark now sets
+its stack at `0xE600`.  That is worth 2,900 T per iteration, and it is a
+property of the test, not a library improvement, so the baseline is given
+with the corrected stack and the first measurement is kept as a note.
+
 ## BASELINE
 
-Commit `53f61e9`, 2026-12-13.
+Commit `e1b368e` (the library of `53f61e9`, benchmark stack corrected),
+2026-12-13.
 
-| Benchmark | JSP | SP1 | JSP speed vs SP1 |
-|-----------|----:|----:|-----------------:|
-| A - A0, frames (200 full redraws) | 1375 | 1314 | 96% |
-| B mixed, frames (1000 sprite frames) | 2960 | 1587 | 54% |
-| B all-MASK2, frames | 3134 | 1741 | 56% |
-| B mixed, T-states per iteration | 203,937 | 109,317 | 54% |
-| B all-MASK2, T-states per iteration | 215,970 | 119,929 | 56% |
-| B mixed, worst iteration | 237,497 | 138,401 | |
+| Benchmark                            |     JSP |     SP1 | JSP speed vs SP1 |
+|--------------------------------------|--------:|--------:|-----------------:|
+| A - A0, frames (200 full redraws)    |    1364 |    1314 |              96% |
+| B mixed, frames (1000 sprite frames) |    2917 |    1587 |              54% |
+| B all-MASK2, frames                  |    3092 |    1741 |              56% |
+| B mixed, T-states per iteration      | 201,019 | 109,317 |              54% |
+| B all-MASK2, T-states per iteration  | 213,018 | 119,929 |              56% |
+| B mixed, worst iteration             | 233,537 | 138,401 |                  |
+
+With the stack in contended memory, as first measured: 203,937 and
+215,970 T per iteration, 2960 and 3134 frames, A - A0 = 1375 frames.
 
 So the background path was already on par with SP1, and the sprite path ran
 at a bit over half of SP1's speed.  The targets for phase B (mixed) are
@@ -83,35 +97,39 @@ at a bit over half of SP1's speed.  The targets for phase B (mixed) are
 ### Where JSP's time went
 
 Mixed workload, T-states per iteration.  A typical iteration redraws about
-55 dirty cells: 44.5 covered by a sprite and 10.5 background-only (trails).
+49 dirty cells in 12 dirty rows: 38.5 covered by a sprite (0.8 of them by
+two) and 10.4 background-only (trails).  A 16x16 sprite covers 7.7 cells on
+average, not 9, because its x or y is cell-aligned part of the time.  (The
+first version of this page said 55 / 44.5 / 10.5; the design review
+recounted the cells from three independent sources.)
 
 | Part | T-states | Share | What it is |
 |------|---------:|------:|------------|
-| `jsp_redraw_covered_cell` | 69,455 | 34% | per covered cell: row sweep, column and clip tests, graph pointer, argument passing, colour, attribute |
-| `jsp_redraw` | 62,266 | 31% | walk of the 96 dirty-table bytes, coverage test of every dirty cell against every sprite, state spills |
-| Pixel kernels (8 routines) | 25,800 | 13% | the actual rotate + mask + merge (SP1's code) |
-| Deferred ops (`jsp_move_sprite`, dirty marking) | 17,408 | 9% | 5 moves, each marking the old and the new footprint cell by cell |
-| Cell blit to the screen | 14,562 | 7% | `jsp_draw_screen_tile` + `asm_zx_cxy2saddr` |
-| Benchmark's own C code | 7,142 | 4% | not library code |
-| `jsp_redraw_begin` | 6,688 | 3% | per-frame precompute, 1,340 T per sprite |
+| `jsp_redraw_covered_cell` | 68,488 | 34% | per covered cell: row sweep, column and clip tests, graph pointer, argument passing, colour, attribute |
+| `jsp_redraw` | 61,919 | 31% | walk of the 96 dirty-table bytes, coverage test of every dirty cell against every sprite, state spills |
+| Pixel kernels (8 routines) | 25,233 | 13% | the actual rotate + mask + merge (SP1's code) |
+| Deferred ops (`jsp_move_sprite`, dirty marking) | 17,260 | 9% | 5 moves, each marking the old and the new footprint cell by cell |
+| Cell blit to the screen | 14,262 | 7% | `jsp_draw_screen_tile` + `asm_zx_cxy2saddr` |
+| Benchmark's own C code | 7,037 | 4% | not library code |
+| `jsp_redraw_begin` | 6,635 | 3% | per-frame precompute, 1,330 T per sprite |
 
 Only about a fifth of the time (kernels + blit) moves pixels.  The rest,
-about 76%, is dispatch and bookkeeping: finding out which cells are dirty,
+about 77%, is dispatch and bookkeeping: finding out which cells are dirty,
 which sprite covers each one, and setting up each kernel call.
 
-Per dirty cell, `jsp_redraw` spends about 1,130 T finding the cell and
-deciding who covers it.  Each covered cell then costs another 1,560 T of
-set-up in `jsp_redraw_covered_cell`, against 580 T of kernel work and
-265 T of blit.
+Per dirty cell, `jsp_redraw` spends about 1,270 T finding the cell and
+deciding who covers it.  Each covered cell then costs another 1,780 T of
+set-up in `jsp_redraw_covered_cell`, against 655 T of kernel work and
+290 T of blit.
 
 ### Where SP1's time goes
 
-| Part | T-states | Share |
-|------|---------:|------:|
-| Moving sprites (`sp1_MoveSprAbs` and helpers) | 42,297 | 39% |
-| Update list walk + per-cell draw (`SP1DrawUpdateStruct`, `sp1_UpdateNow`) | 37,637 | 34% |
-| Pixel kernels | 24,033 | 22% |
-| Benchmark's own C code | 5,834 | 5% |
+| Part                                                                      | T-states | Share |
+|---------------------------------------------------------------------------|---------:|------:|
+| Moving sprites (`sp1_MoveSprAbs` and helpers)                             |   42,297 |   39% |
+| Update list walk + per-cell draw (`SP1DrawUpdateStruct`, `sp1_UpdateNow`) |   37,637 |   34% |
+| Pixel kernels                                                             |   24,033 |   22% |
+| Benchmark's own C code                                                    |    5,834 |    5% |
 
 SP1 pays for its speed at redraw time when the sprite moves: every move
 relinks the sprite's character structs into the per-cell update structs.
@@ -122,11 +140,11 @@ SP1's 42,000 T of sprite moving.
 
 ### Memory at baseline
 
-| | JSP | SP1 |
-|-|----:|----:|
-| Benchmark program image (code + data + bss) | 9,167 B | 7,530 B |
-| Fixed tables | 6,080 B | 13,612 B |
-| Total | 15,247 B | 21,142 B |
+|                                             |      JSP |      SP1 |
+|---------------------------------------------|---------:|---------:|
+| Benchmark program image (code + data + bss) |  9,170 B |  7,530 B |
+| Fixed tables                                |  6,080 B | 13,612 B |
+| Total                                       | 15,250 B | 21,142 B |
 
 JSP links every library module (SP1's figure only has the routines the
 benchmark uses), and SP1 additionally takes heap for its per-sprite
@@ -150,37 +168,40 @@ clean screen).
 
 **T2. Walk state in registers, early exit per byte.**  Today the loop state
 lives in memory and is spilled and reloaded around each cell.  The new loop
-keeps the column and the remaining dirty bits in `B` and `C`, shifts with
-`srl c` and leaves the byte as soon as no dirty bit is left, so the bits
-above the last dirty one cost nothing.
+keeps the cell's low address byte and the remaining dirty bits in `B` and
+`C`, shifts with `srl c` (22 T per clean bit) and leaves the byte as soon
+as no dirty bit is left, so the bits above the last dirty one cost nothing.
 
 **T3. Clear the dirty table as it is consumed.**  Each dirty byte is zeroed
 when read; the 2,035 T `LDIR` that clears all 96 bytes at the end of every
 redraw goes away.
 
 **T4. Inline background blit with per-row address parts.**  On the Spectrum,
-for a cell at (row, col):
+for a cell at (row, col), with `L0 = ((row & 7) << 5) | col`:
 
-- pixel address: high byte `0x40 | (row & 0x18)`, low byte `((row & 7) << 5) | col`
-- attribute address: high byte `0x58 | (row >> 3)`, same low byte
-- BTT entry (table is 256-aligned): high byte `btt_hi + (row >> 2)`, low byte `((row & 3) << 6) | (col << 1)`
-- BAT entry: low byte is the attribute low byte plus a constant, high byte is a per-row constant
+- pixel address: high byte `0x40 | (row & 0x18)`, low byte `L0`
+- attribute address: high byte `0x58 | (row >> 3)`, low byte `L0`
+- BTT entry (table is 256-aligned): high byte `btt_hi + (row >> 2)`, low byte `L0 << 1`
+- BAT entry (the table's low byte is `0x40`): high byte `bat_hi + ((row + 2) >> 3)`, low byte `L0 + 0x40`
 
-Everything that depends on the row is computed once per dirty row and
-patched into the operands of the cell code (self-modifying code, kept in
-z88dk's `smc_user` section).  A cell then needs an `or` with the column to
-form each address, an 8-byte copy
-(`ld a,(de)` / `ld (hl),a` / `inc de` / `inc h`) and the attribute store:
-an estimated 330 to 340 T per background cell against 625 T today, with no
-call to `jsp_draw_screen_tile` or `asm_zx_cxy2saddr`.
+With `L0` in a register, the four high bytes are all that depends on the
+row.  They are computed once per dirty row and patched into the operands
+of the cell code (self-modifying code, kept in z88dk's `smc_user` section).
+A background cell is then 273 T: the tile pointer from the BTT (37 T), an
+8-byte copy at 24 T per byte (`ld a,(de)` / `ld (hl),a` / `inc de` /
+`inc h`) and the attribute (43 T), against 625 T today, with no call to
+`jsp_draw_screen_tile` or `asm_zx_cxy2saddr`.  (The first version of this
+plan kept the column in the register and estimated 330 to 340 T; the `L0`
+form came out of the design review.)
 
 **T5. Foreground test per byte, not per bit.**  Today the foreground table
 (FTT) byte is rotated alongside the dirty byte for all 8 bits of every
 dirty byte.  A foreground cell and an uncovered cell are drawn the same way
 (BTT tile + BAT attribute), so the FTT only matters where a sprite could
 cover the cell.  The dirty byte is split once into its foreground and
-non-foreground bits, each handled by its own loop; in rows no sprite
-touches, the FTT is not read at all.
+non-foreground bits, each handled by its own loop (and each tested for
+zero first: a bit loop entered with no bits would not end); in rows no
+sprite touches, the FTT is not read at all.
 
 ### Sprite-covered cells (stage 2)
 
@@ -191,20 +212,25 @@ Instead, when the walk enters a dirty row it builds, once, the list of
 sprites whose rows include it (one unsigned compare per sprite:
 `(row - rmin) < nrows`).  A dirty cell is then tested only against that
 list, with an unsigned column compare per entry
-(`ld a,b` / `sub (hl)` / `cp (hl)`).  Rows with no sprite skip all of it.
+(`ld a,b` / `sub (hl)` / `cp (hl)`).  The list ends with a sentinel entry
+that every column hits and that means "background cell", so the scan needs
+no end test.  Rows with no sprite skip all of it.
 
 **T7. Clip rectangle folded into the sprite's visible rectangle.**  The
 per-cell clip test goes away: `jsp_redraw_begin` intersects the footprint
 with the clip rectangle once per frame, reproducing the current 8-bit
 arithmetic exactly, and stores the result as the rectangle the walk tests
 against.  A cell that every covering sprite clips out is then simply an
-uncovered cell.
+uncovered cell.  The design review checked the folding against the current
+per-cell test for all 58.7 million single-axis cases: no difference.
 
-**T8. Frame entry laid out for the cell code.**  The 16-byte per-sprite
-frame entry is reordered so the cell code reads its fields in sequence;
-the row-dependent part of the graphic pointer is computed once per row
-instead of by repeated addition in every cell; and the sprite colour is
-stored pre-merged (`color & ~mask`, with mask `0xFF` when the sprite has no
+**T8. Frame entry laid out for the cell code.**  The per-sprite frame entry
+is reordered so the cell code reads its fields in sequence.  The
+row-dependent part of the graphic pointer is computed once per row instead
+of by repeated addition in every cell, and without a multiplication: with
+`GV = pixels - ypos * bytes_per_line` stored per frame, the pointer for any
+row is `GV + row * cs`, clipped or not.  The sprite colour is stored
+pre-merged (`color & ~mask`, with mask `0xFF` when the sprite has no
 colour), so the attribute merge is a branch-free `and` / `or`.
 
 **T9. Kernels called with register arguments.**  Today each kernel call
@@ -223,12 +249,24 @@ one sprite, a kernel that reads the background tile through `IY` and writes
 each finished byte to the screen (`ld (bc),a` / `inc b`) makes both copies
 unnecessary, and still writes every screen byte exactly once (no flicker).
 A LOAD1 sprite never reads the background, so its direct kernels skip the
-tile lookup too.
+tile lookup too.  Six kernels, 8 lines unrolled, T-states per byte:
 
-**T11. Multi-sprite cells.**  They keep the scratch buffer.  Candidates:
-start compositing at the topmost LOAD1 sprite (everything below it is
-overwritten anyway), and let the last sprite write to the screen directly,
-reading the buffer as its background.
+| Kernel                  | MASK2 | LOAD1 |
+|-------------------------|------:|------:|
+| Left or right border    |    86 |    31 |
+| Middle column           |   142 |    69 |
+| No rotation (x aligned) |    50 |    24 |
+
+The design review assembled these sequences and compared them with the
+existing kernels on 2,800 random cases: same bytes.
+
+**T11. Multi-sprite cells** (stage 5).  They keep the scratch buffer.  Candidates:
+start compositing the pixels at the topmost LOAD1 sprite (everything below
+it is overwritten anyway), and let the last sprite write to the screen
+directly, reading the buffer as its background.  The attribute is another
+matter: it has to be merged over every covering sprite in z-order, because
+a lower sprite's colour survives under an upper sprite that has no colour
+or a partial colour mask.
 
 ### Deferred operations (stage 4)
 
@@ -236,11 +274,21 @@ reading the buffer as its background.
 and the new footprint in the dirty table one cell at a time (about 1,460 T
 per footprint of 3x3 cells).  A footprint spans at most a few bytes per
 row with the same bit pattern in every row, so the masks can be computed
-once and OR-ed into each row.
+once and OR-ed into each row.  The set of cells marked must not change:
+it is deliberately larger than the set the redraw composites (one extra
+column for cell-aligned sprites, old position marked without the clip
+rectangle), and a cell marked "for nothing" is still recomposited from live
+sprite state.  A prototype of the marking measured 478 T per footprint.
 
 **T13. Cheaper entry.**  Test the `registered` flag inline instead of
 calling the C `jsp_register_sprite` on every move; keep arguments in
 registers instead of memory temporaries.
+
+**T13b. Skip the second mark when it cannot add a cell.**  If the sprite
+was already active and its cell origin and y-alignment class are unchanged,
+the new footprint is the old one intersected with the clip rectangle: the
+old-position mark has already covered it.  That is 35% of the benchmark's
+moves, and most moves of a slow sprite.
 
 ### Per-frame precompute and leftovers (stages 2 and 5)
 
@@ -249,7 +297,29 @@ the new frame entry (today 1,340 T per sprite, mostly memory temporaries).
 
 **T15. Memory recovery.**  If the direct kernels (T10) prove their worth,
 the scratch kernels are only used for overlaps and can be replaced by
-compact looped versions, giving back most of the bytes T10 costs.
+compact looped versions, giving back most of the bytes T10 costs.  The
+review's prototype does it in 112 bytes against 738: two rotating kernels
+that treat a border as a middle column with a dummy neighbour, plus two
+unrotated ones.
+
+### Candidates that came out of the design review (stage 6)
+
+**T16. Sprite-major pass for isolated sprites.**  After T1-T10 the largest
+overhead left is per dirty row, not per cell: row constants, list build and
+byte loop cost about 1,350 T per dirty row, and a dirty row holds only 4
+dirty cells on this workload.  A sprite whose visible rectangle touches no
+other sprite's can instead walk its own cells, draw the dirty ones with the
+same handlers and kernels, and clear their dirty bits; the cell-driven walk
+then only finds trails, foreground cells and overlapping sprites.  The
+dirty table itself is the to-do list, so no extra masks are needed.
+Measured on the prototype: 10,500 T per iteration less at 16x16, more with
+larger sprites or more sprites per row, for about 350 bytes.
+
+**T17. Small tunings**, each to be measured on its own: a per-row "no two
+sprites overlap here" flag that ends the scan at the first hit, a
+"foreground tiles in use" flag that skips the FTT read, the offset of the
+last column stored in the frame entry, work tables aligned so that 8-bit
+pointer steps are safe.
 
 ### Ideas considered and not pursued
 
@@ -259,9 +329,64 @@ compact looped versions, giving back most of the bytes T10 costs.
 | Reading the background back from the screen instead of the BTT | The screen would show an intermediate state: flicker. |
 | Second sprite of an overlap drawn over the first one on screen | Same: the cell would be written twice. |
 | Pre-shifted sprites, or a per-frame rotated copy of each sprite | Memory: it is what JSP exists to avoid; a per-frame copy does the same table lookups, only earlier. |
-| Page-aligning the BAT or the scratch tables | Changes the memory map for little gain. |
+| Page-aligning the BAT | Changes the memory map for little gain. |
 | Sorting sprites by row, per-row buckets | Extra tables and code; the per-row list (T6) gets most of the benefit. |
-| Drawing by sprite instead of by cell (walk each sprite's cells in a row, with per-row coverage bitmasks) | Saves an estimated 150 T per covered cell but needs 32-bit column masks per row; kept in reserve. |
+| Drawing by sprite instead of by cell, with 32-bit column masks per row to detect overlaps | The masks are not needed: see T16, which uses the dirty table itself and leaves overlaps to the cell-driven walk. |
+| Keeping per-cell sprite lists up to date at move time, as SP1 does | It is what makes SP1's moves cost 42,000 T; JSP's whole advantage is not paying it. |
+| Looping the direct kernels instead of unrolling them | Saves about 105 bytes per kernel and costs 38% of the kernel time. |
+| A table of per-row constants instead of computing them | 1.5% for 50 bytes; revisit only if bytes are left over. |
+| Code stubs embedded in the frame entries (SP1 style) | About 2% for 160 to 640 bytes of RAM. |
+| One bounding box for the old and the new footprint of a move | Marks cells that are not marked today on diagonal moves. |
+
+## DESIGN REVIEW
+
+Before any library code changed, the plan was attacked by two independent
+reviewers that worked from the code and did not see each other's results.
+
+**Equivalence.**  The first ran unmodified copies of the current assembly
+under `z88dk-ticks` and compared them with a model of the design: 96,000
+random redraws (49.5 million cells, with odd clip rectangles, off-screen
+and tall sprites, foreground tiles, tiles and sprite data straddling
+pages), every single-axis case of the clip folding, the six direct kernel
+sequences against the real kernels, and 6,000 deferred operations.  The
+design draws the same bytes as the current code for every sprite with at
+least one row and one column, with two exceptions and a list of traps.
+
+**Performance.**  The second built a working prototype of the new redraw
+and replayed the benchmark's 1000 frames on it, every frame compared byte
+for byte with a reference renderer, then profiled it.
+
+What changed in the plan as a result:
+
+| Finding | Consequence |
+|---------|-------------|
+| Starting an overlap at the topmost LOAD1 sprite gives the right pixels but loses the colour of the sprites below it | The attribute is always merged over every covering sprite (T11) |
+| A sprite with 0 columns at a cell-aligned x would render differently | `rows >= 1` and `cols >= 1` become a documented precondition |
+| `ex af,af'` in a kernel would make AF' live in main code for the first time; an interrupt routine that uses it as a quick save would corrupt sprites | No AF' anywhere in the library; the AF'-free middle kernel turned out 4 T per byte cheaper |
+| The marked set and the composited set differ on purpose in five ways | T12 is written from the marking rules, not from the frame entry; the dirty table before each redraw becomes part of what the tests compare |
+| Byte masks built before the clamp to column 31 would mark the next row, and for row 23 write into the BTT | Clamp first; at most 4 masks per row |
+| 8-bit arithmetic for the row offset breaks for MASK2 sprites 17 rows tall | 16-bit, and no multiplication at all with `GV` (T8) |
+| The existing kernels' register entry points need the destination in `BC` on every call | Loaded before each call |
+| `test_registry_limit` inspects a table that disappears, and the new list needs one more slot for the sentinel | Test rewritten for the new list; its reference screenshot stays |
+| The frame entry and its tables are declared in files the CPC target shares | ZX-only declarations; the CPC ones are left as they are |
+| A bit loop entered with no bits does not end | Each half of the foreground split is tested first (T5) |
+| With the cell's low address byte in the register, the row constants of the background cell are single-byte immediates | 273 T per background cell (T4) |
+| Per-dirty-row work is the largest overhead left after the redesign | T16 |
+| The benchmark iteration has 49 dirty cells, not 55 | Baseline text corrected |
+| The JSP benchmark's stack was in contended memory | Benchmark fixed, baseline re-measured |
+
+Projection, nominal T-states per iteration.  These are prototype figures,
+not library results; what the library really does is in the results log.
+
+|                                                        | Mixed | All MASK2 |
+|--------------------------------------------------------|------:|----------:|
+| Baseline                                               |  201K |      213K |
+| SP1                                                    |  109K |      120K |
+| The plan as first written (estimate)                   |   72K |       88K |
+| Prototype of the plan, untuned (redraw measured)       |   82K |       95K |
+| Same, with the tunings found in the review             |   77K |       89K |
+| Prototype with the sprite-major pass (T16), untuned    |   73K |       85K |
+| Same, tuned                                            |   66K |       79K |
 
 ## CORRECTNESS
 
@@ -279,8 +404,23 @@ committed; `make zx-stress` replays the scenario and reports the first step
 whose hash differs.  The test itself is validated by mutation: single-line
 bugs are planted in the library one at a time and each must be caught.
 
-Every stage is accepted only if `make zx-stress` and `make zx-tests` pass,
-and `make cpc-tests` still passes for the CPC target.
+During development every stage is also checked by a differential run under
+`z88dk-ticks`, which needs no emulator and does thousands of cases per
+minute: the baseline assembly and the new assembly execute one redraw (or
+one deferred operation) from the same random memory image, and afterwards
+the display file, the dirty table, the registers at exit and everything
+else in the 64K are compared.  That catches what a screen hash cannot see:
+a stray write, or a different set of cells marked dirty.
+
+Every stage is accepted only if the differential run, `make zx-stress` and
+`make zx-tests` pass, and `make cpc-tests` still passes for the CPC target.
+
+Contracts the optimized library keeps or adds:
+
+- `IX` is preserved by every entry point; `IY` is not (as today).
+- The alternate `BC`/`DE`/`HL` set is used inside `jsp_redraw` (as today):
+  an interrupt routine must preserve it.  `AF'` is never used.
+- A sprite has at least one row and one column.
 
 ## RESULTS LOG
 
@@ -290,4 +430,5 @@ whether it was kept.
 
 | Date | Stage | B mixed, T | B MASK2, T | vs SP1 (mixed) | A - A0, frames | Image size |
 |------|-------|-----------:|-----------:|---------------:|---------------:|-----------:|
-| 2026-12-13 | baseline | 203,937 | 215,970 | 54% | 1375 | 9,167 B |
+| 2026-12-13 | baseline, as first measured (benchmark stack in contended memory) | 203,937 | 215,970 | 54% | 1375 | 9,167 B |
+| 2026-12-13 | baseline, benchmark stack at `0xE600` (`e1b368e`) | 201,019 | 213,018 | 54% | 1364 | 9,170 B |
