@@ -272,8 +272,8 @@ zx-bench-mask2: $(SPRITE_MASK2_ASM) | $(BUILD_STAMP)
 		--delayed-automatic-exit 300 2>&1 | grep -E '^(A0?=|B=|END)'
 
 ## SP1 benchmark — standalone SP1 program, built with the z88dk new C library
-## (-clib=sdcc_iy): sdcc then uses IY as its frame pointer, so SP1's asm (which
-## trashes IX) does not corrupt C frames.  No JSP sources.
+## (-clib=sdcc_iy): sdcc keeps IX as its frame pointer and SP1's asm uses IY
+## instead of IX, so it does not corrupt C frames.  No JSP sources.
 $(BUILD_DIR)/bench_sp1.tap: $(ZXTEST_DIR)/bench_sp1.c | $(BUILD_STAMP)
 	echo Building $@...
 	$(ZCC) -vn -SO3 --max-allocs-per-node200000 -startup=31 -clib=sdcc_iy -m \
