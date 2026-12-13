@@ -26,6 +26,7 @@ target has its own platform layer and is not touched.
 | 4     | Deferred operations: move/draw/park, dirty marking (T12, T13, T13b)       | in progress |
 | 5     | Multi-sprite cells and memory recovery (T11, T15)                         | planned     |
 | 6     | Sprite-major pass (T16) and small tunings (T17), decided on measurements  | planned     |
+| 7     | Showcase demos: maximum sprites at 25 and 50 fps, MASK2 and LOAD1         | planned     |
 
 ## HOW SPEED IS MEASURED
 
@@ -421,6 +422,31 @@ Contracts the optimized library keeps or adds:
 - The alternate `BC`/`DE`/`HL` set is used inside `jsp_redraw` (as today):
   an interrupt routine must preserve it.  `AF'` is never used.
 - A sprite has at least one row and one column.
+
+## SHOWCASE DEMOS
+
+Four demo programs show how many sprites the library keeps on screen at a
+locked frame rate: MASK2 and LOAD1 sprites, at 50 fps (one update per
+frame, 69,888 T-states) and at 25 fps (one update every two frames).  An
+update is: move every sprite, then `jsp_redraw()`.
+
+What "maximum" means here:
+
+- Sprites of 16x16 pixels, each moving on every update, at pixel resolution
+  in both axes, so a sprite usually covers 3x3 cells.
+- Each sprite patrols an area of its own and sprites never overlap.  The
+  cost of an update is then nearly constant; with free overlap it would
+  depend on the worst pile-up of the run, and so would the count.
+- The count is the largest for which no update misses its frame over a long
+  deterministic run, checked headless.  The demo also flags a late update
+  on screen.
+
+| Demo            | Baseline library | Optimized library |
+|-----------------|-----------------:|------------------:|
+| MASK2 at 50 fps |                  |                   |
+| MASK2 at 25 fps |                  |                   |
+| LOAD1 at 50 fps |                  |                   |
+| LOAD1 at 25 fps |                  |                   |
 
 ## RESULTS LOG
 
