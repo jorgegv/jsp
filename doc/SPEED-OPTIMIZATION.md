@@ -30,7 +30,7 @@ be filed once the ZX work is done and tested (stage 8).
 | 5     | Multi-sprite cells and memory recovery (T11, T15)                         | planned     |
 | 6     | Sprite-major pass (T16) and small tunings (T17), decided on measurements  | planned     |
 | 7     | Showcase demos: maximum sprites at 25 and 50 fps, MASK2 and LOAD1         | demos done; counts measured after stages 1-4; final counts pending |
-| 8     | CPC: file an issue for porting these techniques to `lib/cpc/`             | waits for the ZX work to be done and tested |
+| 8     | CPC: file an issue for porting these techniques to `lib/cpc/`             | issue #27 filed; work started (stage C0: tooling, anchors, baseline, plan) |
 
 ## HOW SPEED IS MEASURED
 
