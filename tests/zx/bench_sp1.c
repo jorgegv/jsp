@@ -11,10 +11,11 @@
 //
 // Build and run with `make bench-sp1`.
 //
-// Built with the z88dk new C library (-clib=sdcc_iy): sdcc then uses IY
-// (not IX) as its frame pointer, so SP1's hand-written asm — which trashes
-// IX — no longer corrupts C frames.  The library setup follows the z88dk
-// newlib SP1 example (demo_sp1/demo2): REGISTER_SP, CLIB_MALLOC_HEAP_SIZE.
+// Built with the z88dk new C library (-clib=sdcc_iy): sdcc keeps IX as its
+// frame pointer and leaves IY alone, and the library (SP1 included) uses IY
+// instead of IX, so SP1's hand-written asm no longer corrupts C frames.
+// The library setup follows the z88dk newlib SP1 example (demo_sp1/demo2):
+// REGISTER_SP, CLIB_MALLOC_HEAP_SIZE.
 
 #include <arch/zx/sp1.h>
 #include <z80.h>
