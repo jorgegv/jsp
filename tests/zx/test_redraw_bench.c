@@ -27,7 +27,7 @@
 //         --magic-port 0x00FF --magic-port-mode ascii \
 //         --delayed-automatic-exit 300
 //
-// Profile build (-DBENCH_PROF, see tools/zx-bench-profile.sh): only phase B
+// Profile build (-DBENCH_PROF, see make zx-bench-profile): only phase B
 // runs, with interrupts disabled, so every T-state spent between the two
 // bench_prof_* markers belongs to the benchmark loop.  The markers are hooked
 // by tools/zx-bench-profile.jds, which reports the exact T-states per
@@ -40,6 +40,12 @@
 #include <intrinsic.h>
 
 #include "jsp.h"
+
+// Stack in uncontended RAM, just below the IM 2 vector table (0xE600).  The
+// default leaves it where the BASIC loader put it, below 0x8000: every push,
+// pop, call and ret then pays ULA contention, which the SP1 benchmark (stack
+// at 0xD000) does not.
+#pragma output REGISTER_SP = 0xE600
 
 extern uint8_t test_sprite_mask2_pixels[];
 extern uint8_t test_sprite_load1_pixels[];
