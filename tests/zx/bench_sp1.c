@@ -19,6 +19,7 @@
 #include <arch/zx/sp1.h>
 #include <z80.h>
 #include <intrinsic.h>
+#include <string.h>
 
 #pragma output REGISTER_SP           = 0xd000   // stack just below SP1's
                                                 // fixed update array
@@ -91,6 +92,39 @@ uint8_t  bench_j;
 uint16_t bench_t0;
 uint8_t  bench_digits[ 5 ];
 
+// IM 2 (#22), as test_redraw_bench (#8): SP1's sdcc_iy asm changes IY, and
+// the ROM IM 1 ISR needs IY = 0x5C3A (its keyboard routine stores through
+// IY).  The IM 2 ISR saves IY, loads 0x5C3A and calls the ROM ISR at 0x0038,
+// so FRAMES still counts and each frame's ISR costs about the same as under
+// IM 1.  Vector table: SP1's default map (z88dk config_sp1.m4) - 257 bytes
+// of 0xD1 at 0xD000 (I = 0xD0) and a JP to the ISR at 0xD1D1, free RAM above
+// the stack (SP = 0xD000) and below SP1's data (0xD1ED).
+#define IM2_TABLE           0xD000
+#define IM2_VECTOR          0xD1
+#define IM2_JP              0xD1D1
+
+static void bench_isr( void ) __naked {
+    __asm
+    push iy
+    ld iy, 0x5C3A
+    call 0x0038         ; ROM IM 1 ISR: FRAMES++, keyboard scan; ends EI, RET
+    pop iy
+    ret
+    __endasm;
+}
+
+// Install bench_isr in IM 2; call with interrupts disabled.
+static void bench_im2_init( void ) {
+    memset( (void *)IM2_TABLE, IM2_VECTOR, 257 );
+    *( uint8_t * )IM2_JP = 0xC3;                        // JP bench_isr
+    *( uint16_t * )( IM2_JP + 1 ) = (uint16_t)bench_isr;
+    __asm
+    ld a, 0xD0          ; I = IM2_TABLE >> 8
+    ld i, a
+    im 2
+    __endasm;
+}
+
 // Read the low 16 bits of the ROM FRAMES counter atomically.
 static uint16_t bench_frames( void ) {
     uint16_t f;
@@ -152,6 +186,9 @@ static void bench_move_sprite( void ) {
 }
 
 void main( void ) {
+    intrinsic_di();
+    bench_im2_init();
+    intrinsic_ei();
     sp1_Initialize( SP1_IFLAG_MAKE_ROTTBL | SP1_IFLAG_OVERWRITE_TILES
                         | SP1_IFLAG_OVERWRITE_DFILE,
                     0x38, ' ' );
