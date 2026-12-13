@@ -247,7 +247,7 @@ cc_pre_scan:				; the next record that holds the cell
 	jr c,cc_pre_hit
 	inc hl
 	inc hl
-	jp cc_pre_scan
+	jr cc_pre_scan
 cc_pre_hit:				; HL -> its pointer, A = col - cmin
 	ld iyl,a
 	ld a,(hl)
@@ -259,7 +259,7 @@ cc_pre_hit:				; HL -> its pointer, A = col - cmin
 	inc hl				; HL -> the next record
 	ld a,iyl
 	ld ixl,a
-	jp cc_pre_rec
+	jr cc_pre_rec
 
 	;; DE -> kind of the top record, IXL = its col - cmin, IXH = covering
 	;; records (2 or more), C = the attribute
@@ -293,7 +293,49 @@ cc_pre_end:
 	pop bc
 	push bc				; B = L0
 	ld hl,_jsp_zx_row_list
-	jp cc_scan
+	jr cc_scan
+
+	;; ---- the next record of the list that holds the cell's column ----
+	;; (never the end marker: the top record ends the cell)
+cc_next:
+	ld hl,cc_n
+	dec (hl)
+	pop hl				; where the scan goes on
+	pop bc
+	push bc				; B = L0 of the cell
+cc_scan:
+	ld a,b
+	sub (hl)
+	inc hl
+	cp (hl)
+	inc hl
+	jr c,cc_hit
+	inc hl
+	inc hl
+	jr cc_scan
+cc_hit:					; A = col - cmin
+	ld d,(hl)
+	inc hl
+	ld e,(hl)			; DE -> the record's cell part
+	inc hl				; HL -> the next record
+	push hl
+	ld c,a
+	ld a,(cc_n)
+	or a
+	ld a,c
+	jr nz,cc_record			; a record below the top one
+	;; the top one, MASK2: x-aligned through cc_record, rotated by the handler
+	inc de
+	inc de
+	ld a,(de)			; kind
+	dec de
+	dec de
+	and 0x40			; rotated?
+	ld a,c
+	jr z,cc_record
+cc_hit_top:
+	pop hl				; (the scan position)
+	ld iy,cc_scratch		; the background of the direct kernels
 
 ;; ---- the top record, drawn by the handlers of the cells with one sprite ----
 ;; In: A = col - cmin, DE -> the cell part of the record's frame entry; for
@@ -476,49 +518,7 @@ cc_k_m2n_loop:
 	ld (de),a
 	inc de
 	djnz cc_k_m2n_loop
-
-	;; ---- the next record of the list that holds the cell's column ----
-	;; (never the end marker: the top record ends the cell)
-cc_next:
-	ld hl,cc_n
-	dec (hl)
-	pop hl				; where the scan goes on
-	pop bc
-	push bc				; B = L0 of the cell
-cc_scan:
-	ld a,b
-	sub (hl)
-	inc hl
-	cp (hl)
-	inc hl
-	jr c,cc_hit
-	inc hl
-	inc hl
-	jp cc_scan
-cc_hit:					; A = col - cmin
-	ld d,(hl)
-	inc hl
-	ld e,(hl)			; DE -> the record's cell part
-	inc hl				; HL -> the next record
-	push hl
-	ld c,a
-	ld a,(cc_n)
-	or a
-	ld a,c
-	jp nz,cc_record			; a record below the top one
-	;; the top one, MASK2: x-aligned through cc_record, rotated by the handler
-	inc de
-	inc de
-	ld a,(de)			; kind
-	dec de
-	dec de
-	and 0x40			; rotated?
-	ld a,c
-	jp z,cc_record
-cc_hit_top:
-	pop hl				; (the scan position)
-	ld iy,cc_scratch		; the background of the direct kernels
-	jp cc_top
+	jp cc_next
 
 ;; the dummy columns: a MASK2 column of (mask 0xFF, graph 0) pairs and a
 ;; LOAD1 column of 0s
