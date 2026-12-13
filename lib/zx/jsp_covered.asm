@@ -32,7 +32,7 @@
 ;; C reference of what the loop computes (B = L0 of the cell, C = the dirty
 ;; bits not yet looked at, bit 0 = cell B; never entered with C == 0):
 ;;
-;;   void sprite_row_cell( row, col ) {          // one iteration of rd_spr_bits
+;;   void sprite_row_cell( row, col ) {          // one iteration of rd_sprn_bits
 ;;       uint8_t L0 = L0_BASE( row ) | col;      // ( row & 7 ) << 5 | col
 ;;       uint8_t *rec = jsp_zx_row_list;
 ;;       uint8_t attr, covered = 0;
@@ -98,20 +98,22 @@
 	extern rd_smc_bat_hi
 	extern dc_single_ixl		; cell with one sprite (lib/zx/jsp_draw_direct.asm)
 
-	public rd_spr_bits
+	public rd_sprn_bits
 	public cc_scratch		; compositing buffer; the jsp_draw_* kernels
 					; address it absolutely (see those files)
 
 	defc CC_BAT_LO = 0x40		; low byte of _jsp_bat, asserted in lib/jsp_data.c
 
-;; ---- sprite loop: dirty cells that are not foreground, row with sprites ----
+;; ---- sprite loop: dirty cells that are not foreground, row with two or
+;; more records in its list (rd_spr1_bits, in lib/zx/jsp_draw_direct.asm, is
+;; the loop of a row with one) ----
 ;; Same B and C as the background loop of jsp_redraw.asm, whose cell comes
 ;; back here (rd_bg_tail).  Exit as that loop: POP HL (the DTT pointer) / RET.
-rd_spr_next:
+rd_sprn_next:
 	inc b
-rd_spr_bits:
+rd_sprn_bits:
 	srl c				; CY = dirty?
-	jp nc,rd_spr_next
+	jp nc,rd_sprn_next
 
 	;; first record of the row list that holds the cell's column
 	ld hl,_jsp_zx_row_list
@@ -453,7 +455,7 @@ cc_blit:
 	inc b				; next cell
 	ld a,c
 	or a
-	jp nz,rd_spr_bits		; dirty cells left in this byte
+	jp nz,rd_sprn_bits		; dirty cells left in this byte
 	pop hl				; HL -> the DTT byte
 	ret
 

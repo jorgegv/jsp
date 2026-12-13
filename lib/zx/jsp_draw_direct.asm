@@ -82,18 +82,54 @@
 	extern rd_smc_scr_hi
 	extern rd_smc_attr_hi
 	extern rd_smc_bat_hi
-	extern rd_spr_bits		; sprite loop of a dirty byte (lib/zx/jsp_covered.asm)
+	extern rd_bg_cell		; the background cell (lib/zx/jsp_redraw.asm)
+	extern rd_bg_tail		; and its patched jump back to the row's loop
+	extern _jsp_zx_row_list
 
-	public dc_single
+	public rd_spr1_bits
 	public dc_single_ixl
 
 	defc DC_BAT_LO = 0x40		; low byte of _jsp_bat, asserted in lib/jsp_data.c
+
+;; ---- sprite loop of a row with ONE record in its list ----
+;; The loop of the dirty cells that are not foreground, as rd_sprn_bits
+;; (lib/zx/jsp_covered.asm) but for a row that one sprite crosses: a cell
+;; is the sprite's or a background cell, with no end marker to look for and
+;; no second sprite.  jsp_redraw picks the loop per dirty row.
+;;
+;;   void sprite_row_cell_1( row, col ) {        // one iteration
+;;       uint8_t L0 = L0_BASE( row ) | col;      // ( row & 7 ) << 5 | col
+;;       uint8_t *rec = jsp_zx_row_list;         // the row's only record
+;;       if ( (uint8_t)( L0 - rec[ 0 ] ) < rec[ 1 ] )
+;;           single_sprite_cell( row, col, rec[ 2 ] << 8 | rec[ 3 ], L0 - rec[ 0 ] );
+;;       else
+;;           background_cell( row, col );        // rd_bg_cell
+;;   }
+;;
+;; B = L0 of the cell being looked at, C = dirty bits not yet looked at
+;; (bit 0 = cell B); never entered with C == 0.  Exit: POP HL (the DTT
+;; pointer) / RET, as the other loops.
+rd_spr1_next:
+	inc b
+rd_spr1_bits:
+	srl c				; CY = dirty?
+	jp nc,rd_spr1_next
+	ld hl,_jsp_zx_row_list
+	ld a,b
+	sub (hl)			; L0 - (cmin | L0 base) = col - cmin
+	inc hl
+	cp (hl)				; below ncols?
+	jp nc,rd_bg_cell		; no: background cell (back through rd_bg_tail)
+	inc hl
+	ld d,(hl)
+	inc hl
+	ld e,(hl)			; DE -> the cell part of the sprite's frame entry
 
 ;; ---- the cell: attribute, screen pointer, then the sprite's kind ----
 ;; In: A = col - cmin (dc_single) or IXL = col - cmin (dc_single_ixl),
 ;; DE -> the cell part of the sprite's frame entry, B = L0 of the cell,
 ;; C = the dirty bits not yet looked at (the state of the sprite loop).
-;; Ends in dc_done, which goes back to the sprite loop.
+;; Ends in dc_done, which goes back to the row's sprite loop.
 dc_single:
 	ld ixl,a			; col - cmin
 dc_single_ixl:
@@ -529,13 +565,14 @@ dc_mask2_nrn_mul:
 	ex de,hl			; DE = graphic
 	jp dc_mask2_nr_tile
 
-;; ---- the cell is done: back to the sprite loop ----
+;; ---- the cell is done: back to the row's sprite loop ----
 dc_done:
 	pop bc				; the loop's B and C
 	inc b				; next cell
 	ld a,c
 	or a
-	jp nz,rd_spr_bits		; dirty cells left in this byte
+	jp nz,rd_bg_tail		; dirty cells left in this byte: that jump is
+					; patched with the row's sprite loop, and taken
 	pop hl				; HL -> the DTT byte
 	ret
 

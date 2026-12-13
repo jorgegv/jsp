@@ -41,11 +41,14 @@
 ;;                   if ( dirty & fg & ( 1 << b ) )
 ;;                       background_cell( row, 8 * k + b );
 ;;               for ( b = 0; b < 8; b++ )   // then the other ones
-;;                   if ( dirty & ~fg & ( 1 << b ) )
-;;                       // rd_spr_bits, lib/zx/jsp_covered.asm: draws the
-;;                       // sprites on the cell, or background_cell() if no
-;;                       // record of the list holds its column
-;;                       sprite_row_cell( row, 8 * k + b );
+;;                   if ( dirty & ~fg & ( 1 << b ) ) {
+;;                       // draws the sprites on the cell, or background_cell()
+;;                       // if no record of the list holds its column
+;;                       if ( nrec == 1 )    // rd_spr1_bits, lib/zx/jsp_draw_direct.asm
+;;                           sprite_row_cell_1( row, 8 * k + b );
+;;                       else                // rd_sprn_bits, lib/zx/jsp_covered.asm
+;;                           sprite_row_cell( row, 8 * k + b );
+;;                   }
 ;;           }
 ;;       }
 ;;   }
@@ -91,11 +94,15 @@
 	extern _jsp_ftt
 	extern _jsp_btt
 	extern _jsp_bat
-	extern rd_spr_bits		; sprite loop of a dirty byte (lib/zx/jsp_covered.asm)
+	;; sprite loop of a dirty byte, for a row with one record in its list
+	;; (lib/zx/jsp_draw_direct.asm) and with more (lib/zx/jsp_covered.asm)
+	extern rd_spr1_bits
+	extern rd_sprn_bits
 
 	public _jsp_redraw
 	;; for the sprite loop: the background cell and its per-row operands
 	public rd_bg_cell
+	public rd_bg_tail
 	public rd_smc_btt_hi
 	public rd_smc_scr_hi
 	public rd_smc_attr_hi
@@ -117,10 +124,13 @@ _jsp_redraw:
 
 	;; A row that no sprite crosses runs the background loop for every dirty
 	;; cell and never reads the FTT; in a row with sprites, every dirty byte
-	;; is split with its FTT byte (rd_split).  The choice is patched into the
-	;; code that starts a dirty byte and into the jump that ends a background
-	;; cell: here for a frame without entries (no row has a list), and by
-	;; rd_list for each dirty row of a frame with entries.
+	;; is split with its FTT byte (rd_split1, rd_splitn) and the cells that
+	;; are not foreground go through the sprite loop of a row with one
+	;; record (rd_spr1_bits) or with more (rd_sprn_bits).  The choice is
+	;; patched into the code that starts a dirty byte and into the jump
+	;; that ends a background cell: here for a frame without entries (no
+	;; row has a list), and by rd_list for each dirty row of a frame with
+	;; entries.
 	ld hl,rd_bg_bits
 	ld (rd_byte_mode+1),hl
 	ld (rd_bg_tail+1),hl
@@ -314,14 +324,24 @@ rd_list_end:
 	xor a
 	ld (de),a
 	;; mode of the row's dirty bytes: background if the list is just its end
-	;; marker, split with the FTT otherwise
+	;; marker, split with the FTT otherwise, with the sprite loop of a list
+	;; of one record or the one of a longer list
 	ld a,(_jsp_zx_row_list + 1)
 	inc a				; 0xFF: the end marker comes first
 	ld de,rd_bg_bits
 	jr z,rd_list_mode
-	ld de,rd_split
+	ld a,(_jsp_zx_row_list + 5)
+	inc a				; 0xFF: the end marker comes second
+	jr nz,rd_list_moden
+	ld de,rd_split1
 	ld (rd_byte_mode+1),de
-	ld de,rd_spr_bits
+	ld de,rd_spr1_bits
+	ld (rd_bg_tail+1),de
+	jp rd_row_bytes
+rd_list_moden:
+	ld de,rd_splitn
+	ld (rd_byte_mode+1),de
+	ld de,rd_sprn_bits
 	ld (rd_bg_tail+1),de
 	jp rd_row_bytes
 rd_list_mode:
@@ -367,7 +387,7 @@ rd_row_bytes:
 ;;   - the four row-dependent address high bytes of the background cell
 ;;     (patched by rd_walk_dirty)
 ;;   - rd_bg_tail: the loop a finished background cell goes back to
-;;     (as rd_byte_mode, and by rd_split around its foreground cells)
+;;     (as rd_byte_mode, and by rd_split_fg around its foreground cells)
 	section smc_user
 rd_byte:
 	ld (hl),0			; consumed: the DTT is cleared as it is walked
@@ -379,7 +399,7 @@ rd_byte:
 	add a,a
 	ld b,a				; B = L0 of the byte's first cell
 rd_byte_mode:
-	jp rd_bg_bits			; patched: rd_bg_bits or rd_split
+	jp rd_bg_bits			; patched: rd_bg_bits, rd_split1 or rd_splitn
 
 rd_bg_next:
 	inc b
@@ -429,7 +449,8 @@ rd_smc_bat_hi:
 	ld a,c
 	or a
 rd_bg_tail:
-	jp nz,rd_bg_bits		; dirty cells left; patched: rd_bg_bits or rd_spr_bits
+	jp nz,rd_bg_bits		; dirty cells left; patched: rd_bg_bits,
+					; rd_spr1_bits or rd_sprn_bits
 	pop hl				; HL -> the DTT byte
 	ret
 
@@ -443,36 +464,53 @@ rd_bg_tail:
 ;; a fixed distance below in the same page (asserted in lib/jsp_data.c): the
 ;; dirty foreground cells (dirty & ftt) are background cells whatever the
 ;; sprites do and go through the background loop; the other dirty cells
-;; (dirty & ~ftt) go through the sprite loop (rd_spr_bits).  Each half is
-;; tested for 0 before its loop, and B restarts from the first cell for the
-;; second one.
-rd_split:
+;; (dirty & ~ftt) go through the row's sprite loop.  Each half is tested
+;; for 0 before its loop, and B restarts from the first cell for the second
+;; one.  Two entries, one per sprite loop: rd_split1 for a row with one
+;; record in its list, rd_splitn for a row with more.
+rd_split1:
 	ld a,l
 	sub _jsp_dtt - _jsp_ftt
 	ld l,a				; HL -> the FTT byte
 	ld a,(hl)
 	and c				; A = the dirty foreground cells
-	jp z,rd_spr_bits		; none: the whole byte through the sprite loop
+	jp z,rd_spr1_bits		; none: the whole byte through the sprite loop
+	ld hl,rd_spr1_bits
+	jp rd_split_fg
+rd_splitn:
+	ld a,l
+	sub _jsp_dtt - _jsp_ftt
+	ld l,a				; HL -> the FTT byte
+	ld a,(hl)
+	and c				; A = the dirty foreground cells
+	jp z,rd_sprn_bits		; none: the whole byte through the sprite loop
+	ld hl,rd_sprn_bits
 
+;; In: A = the dirty foreground cells (not 0), C = the dirty cells,
+;; HL = the row's sprite loop
+rd_split_fg:
+	push hl
 	ld e,a
 	xor c
 	ld c,a				; C = the dirty cells that are not foreground
 	ld hl,rd_bg_bits
 	ld (rd_bg_tail+1),hl		; a background cell goes back to the background loop
-	call rd_split_fg
+	call rd_split_fgloop
 	;; the foreground cells are done.  The loop left through its POP HL /
-	;; RET, and that POP took the BC saved by rd_split_fg
+	;; RET, and that POP took the BC saved by rd_split_fgloop
 	ld b,h				; B = L0 of the byte's first cell
 	ld c,l				; C = the dirty cells that are not foreground
-	ld hl,rd_spr_bits
-	ld (rd_bg_tail+1),hl		; a background cell goes back to the sprite loop
+	pop hl				; the row's sprite loop
+	ld (rd_bg_tail+1),hl		; a background cell goes back to it
 	ld a,c
 	or a
-	jp nz,rd_spr_bits
+	jr z,rd_split_end
+	jp (hl)
+rd_split_end:
 	pop hl				; HL -> the DTT byte
 	ret
 
-rd_split_fg:
+rd_split_fgloop:
 	push bc				; where the second loop starts; popped by the loop's exit
 	ld c,e				; C = the dirty foreground cells (not 0)
 	jp rd_bg_bits
