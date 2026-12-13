@@ -500,7 +500,7 @@ the baseline library (figures of the 25 fps searches):
 In the baseline JSP about 13,000 T-states of the first sprite's update are
 the fixed cost of a redraw (the walk over a clean dirty-cell table); each
 further sprite adds about 44,000 (MASK2) or 40,000 (LOAD1), of which about
-4,400 are the move itself (the demo's loop and `jsp_move_sprite`).  SP1 has
+4,200 are the move itself (the demo's loop and `jsp_move_sprite`).  SP1 has
 almost no fixed cost and adds about 26,900 (MASK2) or 22,200 (LOAD1) per
 sprite.
 
