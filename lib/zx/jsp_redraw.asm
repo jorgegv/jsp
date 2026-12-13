@@ -154,6 +154,10 @@ _jsp_redraw:
 	ld hl,rd_walk_bg
 rd_walk_mode:
 	ld (rd_walk_jp+1),hl
+	;; no row pair has its high bytes set yet (0: L & 0xF8 is never 0)
+	xor a
+	ld (rd_smc_pair+1),a
+	ld (rd_smc_pair_bg+1),a
 
 	ld hl,_jsp_dtt
 	jp rd_walk
@@ -183,7 +187,8 @@ rd_walk_next:
 	ld ix,(rd_saved_ix)
 	ret
 
-	section code_compiler
+;; (The dirty row code stays in section smc_user: it holds the operand of
+;; its row pair test.)
 
 ;; ---- dirty row of a frame without entries ----
 ;; As rd_walk_dirty below, for the background cell only: its four address
@@ -191,6 +196,12 @@ rd_walk_next:
 ;; the row's bytes, all through the background loop (rd_byte_mode and
 ;; rd_bg_tail are set to it for the whole redraw).
 rd_walk_bg:
+	ld a,l
+	and 0xF8			; the row pair, as in rd_walk_dirty
+rd_smc_pair_bg:
+	cp 0				; patched: the pair whose high bytes are set
+	jp z,rd_row_bytes
+	ld (rd_smc_pair_bg+1),a
 	ld a,l
 	rlca
 	rlca
@@ -238,7 +249,20 @@ rd_walk_bg:
 ;; Each one is derived straight from L (no row counter is kept), using
 ;; L >> 5 = 5 + (row >> 3), L >> 4 = 10 + (row >> 2) and
 ;; (L - 0x98) >> 5 = (4 * row + 11) >> 5 = (row + 2) >> 3.
+;;
+;; The four are the same for rows 2m and 2m + 1 (they change at rows that
+;; are multiples of 4 and at rows 8k + 6): a dirty row of the pair whose
+;; high bytes are set already skips them.  L & 0xF8 is the pair; the one set
+;; is the operand of rd_smc_pair, which jsp_redraw clears.
+;;
+;;     if ( ( row & ~1 ) != pair ) { pair = row & ~1; ...set the four... }
 rd_walk_dirty:
+	ld a,l
+	and 0xF8			; the row pair: 8 DTT bytes
+rd_smc_pair:
+	cp 0				; patched: the pair whose high bytes are set
+	jp z,rd_walk_list		; this pair: they are set
+	ld (rd_smc_pair+1),a
 	ld a,l
 	rlca
 	rlca
@@ -277,6 +301,7 @@ rd_walk_dirty:
 	;; the next record goes, C = the row's L0 base and B = 8 * row; IY is
 	;; 16 * row.  The frame entries are walked in the alternate set:
 	;; HL' = entry, B' = entries left, C' = row, DE' = ZXF_SIZE - 1.
+rd_walk_list:
 	ld a,(_jsp_frame_count)
 	exx
 	ld b,a				; B' = entries left
