@@ -158,6 +158,7 @@ rd_walk_mode:
 	xor a
 	ld (rd_smc_pair+1),a
 	ld (rd_smc_pair_bg+1),a
+	ld (rd_smc_next+1),a		; no row reuses a list yet
 
 	ld hl,_jsp_dtt
 	jp rd_walk
@@ -302,6 +303,10 @@ rd_smc_pair:
 	;; 16 * row.  The frame entries are walked in the alternate set:
 	;; HL' = entry, B' = entries left, C' = row, DE' = ZXF_SIZE - 1.
 rd_walk_list:
+	ld a,l
+rd_smc_next:
+	cp 0				; patched: L of the row that can reuse the list
+	jp z,rd_list_reuse		; of the row above (0: none)
 	ld a,(_jsp_frame_count)
 	exx
 	ld b,a				; B' = entries left
@@ -313,6 +318,10 @@ rd_walk_list:
 	rrca				; A = row
 	exx
 	ld c,a				; C' = row
+	neg
+	add a,24
+	ld ixh,a			; IXH = rows to the next change of the list: at
+					; most the rows left, 24 - row
 	ld hl,_jsp_zx_frames
 	ld de,ZXF_SIZE - 1
 	exx
@@ -336,10 +345,21 @@ rd_list_entry:
 	inc hl
 	cp (hl)				; below nrows?
 	jr c,rd_list_add
-	add hl,de			; no: next entry (55 T per entry off the row)
+	neg				; no: rmin - row, the rows to its first row
+	cp ixh				; (233 or more for an entry above the row)
+	jr nc,rd_list_off
+	ld ixh,a
+rd_list_off:
+	add hl,de			; next entry (83 T per entry off the row)
 	djnz rd_list_entry
 	jp rd_list_end
 rd_list_add:
+	neg
+	add a,(hl)			; rmin + nrows - row: the rows to its end
+	cp ixh
+	jr nc,rd_list_on
+	ld ixh,a
+rd_list_on:
 	;; record: [cmin | L0 base][ncols][cell part high][cell part low]
 	inc hl
 	ld a,(hl)			; cmin
@@ -403,6 +423,16 @@ rd_list_step:
 	djnz rd_list_entry
 rd_list_end:
 	exx
+	;; the next IXH - 1 rows have the same records: the row below reuses
+	;; the list if it is dirty (rd_smc_next)
+	ld a,ixh
+	dec a
+	jr z,rd_list_next
+	ld (rd_smc_left+1),a
+	ld a,l
+	add a,4				; L of the row below
+rd_list_next:
+	ld (rd_smc_next+1),a
 	;; end marker: [L0 base][0xFF][0].  Its first byte must be the row's L0
 	;; base: the sprite loop tests (L0 - first byte) < second byte, which
 	;; then passes for every cell of the row.
@@ -520,6 +550,69 @@ rd_row_bytes:
 	or a
 	call nz,rd_byte			; columns 24-31
 	jp rd_walk_next
+
+;; ---- dirty row right below a listed one, with the same records ----
+;; No frame entry starts or ends between the two rows: the list of the row
+;; above holds the records of this one, in the same order.  Each record
+;; moves one row down: its first byte gets the next L0 base (+ 0x20, which
+;; wraps to 0 at a multiple of 8 rows), and its frame entry's rowgraph one
+;; row of graphic (+ 16 MASK2, + 8 LOAD1).  The end marker's first byte is
+;; stepped too.  The mode of the dirty bytes (rd_byte_mode, rd_bg_tail) is
+;; the one of the row above, already set.
+;;
+;;     for ( rec = jsp_zx_row_list; ; rec += 4 ) {
+;;         rec[ 0 ] += 0x20;
+;;         if ( rec[ 1 ] == 0xFF ) break;
+;;         e = (struct jsp_zx_frame *)( rec[ 2 ] << 8 | rec[ 3 ] - 6 );
+;;         e->rowgraph += ( e->kind & 0x80 ) ? 16 : 8;
+;;     }
+;;     if ( --left ) next = L + 4; else next = 0;
+rd_list_reuse:
+	exx
+	ld hl,_jsp_zx_row_list
+rd_reuse_rec:
+	ld a,(hl)
+	add a,0x20			; the L0 base of this row
+	ld (hl),a
+	inc hl
+	ld a,(hl)
+	inc a				; 0xFF columns: the end marker
+	jr z,rd_reuse_end
+	inc hl
+	ld d,(hl)
+	inc hl
+	ld e,(hl)			; DE -> the cell part of the frame entry
+	inc hl
+	inc de
+	inc de
+	ld a,(de)			; kind
+	inc de				; DE -> rowgraph
+	add a,a				; carry = MASK2
+	ld a,8
+	jr nc,rd_reuse_cs
+	ld a,16
+rd_reuse_cs:
+	ex de,hl
+	add a,(hl)
+	ld (hl),a
+	jr nc,rd_reuse_nc
+	inc hl
+	inc (hl)
+rd_reuse_nc:
+	ex de,hl
+	jp rd_reuse_rec
+rd_reuse_end:
+	exx
+rd_smc_left:
+	ld a,0				; patched: the rows below that can reuse the list
+	dec a
+	jr z,rd_reuse_next
+	ld (rd_smc_left+1),a
+	ld a,l
+	add a,4				; L of the row below
+rd_reuse_next:
+	ld (rd_smc_next+1),a
+	jp rd_row_bytes
 
 ;; ---- one dirty DTT byte, and the background loop over its cells ----
 ;; In: A = the dirty bits (not 0), HL -> the DTT byte.  Preserves HL.
