@@ -98,6 +98,9 @@
 	;; (lib/zx/jsp_draw_direct.asm) and with more (lib/zx/jsp_covered.asm)
 	extern rd_spr1_bits
 	extern rd_sprn_bits
+	;; the cell with one sprite, for the loop of a row whose records share no
+	;; column (lib/zx/jsp_draw_direct.asm)
+	extern dc_single_ixl
 	;; the per-row operands of the cell with one sprite (lib/zx/jsp_draw_direct.asm)
 	extern dc_smc_bat_hi
 	extern dc_smc_attr_hi
@@ -388,7 +391,8 @@ rd_list_end:
 	ld (de),a
 	;; mode of the row's dirty bytes: background if the list is just its end
 	;; marker, split with the FTT otherwise, with the sprite loop of a list
-	;; of one record or the one of a longer list
+	;; of one record, of a longer list whose records share no column, or of
+	;; one where two of them share one
 	ld a,(_jsp_zx_row_list + 1)
 	inc a				; 0xFF: the end marker comes first
 	ld de,rd_bg_bits
@@ -402,6 +406,65 @@ rd_list_end:
 	ld (rd_bg_tail+1),de
 	jp rd_row_bytes
 rd_list_moden:
+	;; two or more records: does a record share a column with one before it?
+	;; Records i and j share one iff (a_j - a_i) & 0xFF < ncols_i or
+	;; (a_i - a_j) & 0xFF < ncols_j, a = the first byte (cmin | L0 base, the
+	;; same base in both).  In the alternate set: HL' -> record i,
+	;; DE' -> record j (j < i), B' = a_i, C' = ncols_i.
+	;;
+	;;     for ( i = 1; list[ i ].ncols != 0xFF; i++ )
+	;;         for ( j = 0; j < i; j++ )
+	;;             if ( (uint8_t)( list[ j ].a - list[ i ].a ) < list[ i ].ncols ||
+	;;                  (uint8_t)( list[ i ].a - list[ j ].a ) < list[ j ].ncols )
+	;;                 goto shared;
+	;;     loop = rd_sprd_bits;            // no shared column
+	exx
+	ld hl,_jsp_zx_row_list + 4	; record 1
+rd_dj_i:
+	ld b,(hl)			; B' = a_i
+	inc hl
+	ld a,(hl)			; ncols_i
+	dec hl
+	inc a				; 0xFF: the end marker
+	jr z,rd_dj_none
+	dec a
+	ld c,a				; C' = ncols_i
+	ld de,_jsp_zx_row_list		; record 0
+rd_dj_j:
+	ld a,(de)
+	sub b				; a_j - a_i
+	cp c
+	jr c,rd_dj_shared
+	ld a,b
+	ex de,hl
+	sub (hl)			; a_i - a_j
+	inc hl
+	cp (hl)				; ncols_j
+	inc hl
+	inc hl
+	inc hl				; record j + 1 (INC HL keeps the flags)
+	ex de,hl
+	jr c,rd_dj_shared
+	ld a,e				; j + 1 == i?
+	cp l
+	jr nz,rd_dj_j
+	ld a,d
+	cp h
+	jr nz,rd_dj_j
+	inc hl				; next i
+	inc hl
+	inc hl
+	inc hl
+	jr rd_dj_i
+rd_dj_none:
+	exx
+	ld de,rd_splitd
+	ld (rd_byte_mode+1),de
+	ld de,rd_sprd_bits
+	ld (rd_bg_tail+1),de
+	jp rd_row_bytes
+rd_dj_shared:
+	exx
 	ld de,rd_splitn
 	ld (rd_byte_mode+1),de
 	ld de,rd_sprn_bits
@@ -548,6 +611,15 @@ rd_splitn:
 	and c				; A = the dirty foreground cells
 	jp z,rd_sprn_bits		; none: the whole byte through the sprite loop
 	ld hl,rd_sprn_bits
+	jp rd_split_fg
+rd_splitd:
+	ld a,l
+	sub _jsp_dtt - _jsp_ftt
+	ld l,a				; HL -> the FTT byte
+	ld a,(hl)
+	and c				; A = the dirty foreground cells
+	jp z,rd_sprd_bits		; none: the whole byte through the sprite loop
+	ld hl,rd_sprd_bits
 
 ;; In: A = the dirty foreground cells (not 0), C = the dirty cells,
 ;; HL = the row's sprite loop
@@ -577,6 +649,48 @@ rd_split_fgloop:
 	push bc				; where the second loop starts; popped by the loop's exit
 	ld c,e				; C = the dirty foreground cells (not 0)
 	jp rd_bg_bits
+
+
+;; ---- sprite loop of a row whose records share no column ----
+;; As rd_sprn_bits (lib/zx/jsp_covered.asm) up to the first record that holds
+;; the cell's column: no other record holds it, so the cell is that sprite's
+;; alone (the cell with one sprite, lib/zx/jsp_draw_direct.asm) or, for the
+;; end marker, a background cell.
+;;
+;;     rec = jsp_zx_row_list;
+;;     while ( (uint8_t)( L0 - rec[ 0 ] ) >= rec[ 1 ] ) rec += 4;
+;;     if ( rec[ 2 ] == 0 ) background_cell( row, col );         // end marker
+;;     else single_sprite_cell( row, col, rec[ 2 ] << 8 | rec[ 3 ], L0 - rec[ 0 ] );
+rd_sprd_next:
+	inc b
+rd_sprd_bits:
+	srl c				; CY = dirty?
+	jp nc,rd_sprd_next
+	ld hl,_jsp_zx_row_list
+	ld a,b
+	sub (hl)			; L0 - (cmin | L0 base) = col - cmin
+	inc hl
+	cp (hl)				; below ncols?
+	jp c,rd_sprd_rec
+rd_sprd_find:
+	inc hl				; 16-bit steps: the list is a C array
+	inc hl
+	inc hl
+	ld a,b
+	sub (hl)
+	inc hl
+	cp (hl)
+	jp nc,rd_sprd_find
+rd_sprd_rec:
+	inc hl
+	ld d,(hl)			; high byte of the record's pointer
+	inc d
+	dec d
+	jp z,rd_bg_cell			; end marker: no sprite covers the cell
+	inc hl
+	ld e,(hl)			; DE -> the cell part of the sprite's frame entry
+	ld ixl,a			; col - cmin
+	jp dc_single_ixl
 
 	section bss_compiler
 rd_saved_ix:	ds 2			; the caller's IX
