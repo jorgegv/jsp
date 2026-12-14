@@ -20,7 +20,7 @@ Every configuration and registry size is built in several harness layouts
 own code and data fall.  The layouts come from the map of a first build of NEW
 (the probe): every data object of the library lies across a page boundary at
 every byte offset inside it in one layout or another, and jsp_frame_sprites'
-boundary falls after 1 .. 16 bytes; the scenarios of a configuration go round
+boundary falls after 1 .. 32 bytes (inside entry 0 or 1); the scenarios of a configuration go round
 the layouts, one each in turn, across the whole plan.
 """
 import argparse
@@ -42,7 +42,7 @@ import gen
 # before the page boundary each one crosses, so the boundary falls after those
 # bytes (in the first entry, or between two), and bytes of padding between the
 # harness and the library (CODE_PAD, which moves the library's code and data).
-MIN_LAYOUTS = 16        # jsp_frame_sprites: the boundary after 1 .. 16 bytes
+MIN_LAYOUTS = 32        # jsp_frame_sprites: the boundary after 1 .. 32 bytes (in entry 0 or 1)
 MAX_SWEEP = 32          # offsets swept in one data object (cc_scratch: 8 * COLBYTES <= 32)
 
 
@@ -78,7 +78,8 @@ def layouts(out, src, cfg, regsize):
     src (NEW): ([(kr, kf, kc, pad)], the probe's first data address).  For every data object of the library and
     every byte offset k inside it (MAX_SWEEP at most), one layout's pad puts
     the object across a page boundary after its first k bytes; there are
-    MIN_LAYOUTS at least (pads repeat), and kf goes 1 .. 16 round them."""
+    MIN_LAYOUTS at least (pads repeat), and kf goes 1 .. 32 round them
+    (the boundary inside entry 0 or entry 1 of jsp_frame_sprites)."""
     name = 'probe_%s_r%d' % (cfg.replace(':', '_'), regsize)
     build(out, name, src, cfg, regsize, (1, 1, 1, 0))
     objs = data_objects(os.path.join(out, name + '.map'))
@@ -92,7 +93,7 @@ def layouts(out, src, cfg, regsize):
             if p not in pads:
                 pads.append(p)
     pads = pads or [0]
-    return [((7 * i) % 16 + 1, i % 16 + 1, (3 * i) % 16 + 1, pads[i % len(pads)])
+    return [((7 * i) % 16 + 1, i % 32 + 1, (3 * i) % 16 + 1, pads[i % len(pads)])
             for i in range(max(MIN_LAYOUTS, len(pads)))], objs[0][1]
 
 
@@ -115,6 +116,15 @@ def build(out, name, src, cfg, regsize, layout):
     if r.returncode != 0:
         print('BUILD FAILED %s %s:\n%s%s' % (name, cfg, r.stdout, r.stderr))
         sys.exit(2)
+
+
+def remove_build(out, name):
+    """delete the .bin and .map of a build (build.sh already deleted its sources)"""
+    for ext in ('.bin', '.map'):
+        try:
+            os.remove(os.path.join(out, name + ext))
+        except FileNotFoundError:
+            pass
 
 
 def plan(n, full):
@@ -171,6 +181,12 @@ def main():
             print('ORACLE %-10s registry %-3d %6d scenarios, %d mismatches, stack %d bytes, redraw T new/old %.3f, %d layouts' % (
                 cfg, rs, cnt, fails, depth, tn / to if to else 0, len(pairs)))
             sys.stdout.flush()
+            # the builds of this configuration are done with: delete them
+            # (a whole run makes tens of thousands of files)
+            for lay in range(len(lays)):
+                for pre in ('old_', 'new_'):
+                    remove_build(a.out, '%s%s_r%d_l%d' % (pre, cfg.replace(':', '_'), rs, lay))
+            remove_build(a.out, 'probe_%s_r%d' % (cfg.replace(':', '_'), rs))
             total_fail += fails
             total += cnt
     print('ORACLE: %s (%d scenarios, %d mismatches, %.0f s)' % (

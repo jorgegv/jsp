@@ -283,7 +283,14 @@ MUTANTS = [
     # jsp_draw_direct.asm) ----
     ('t10-second-always', 'jsp_covered.asm', [(r'jp z,dc_single', 'jp dc_single', 1)], [A, P1]),
     ('t10-second-eq', 'jsp_covered.asm', [(r'jr c,cc_second_found', 'jr z,cc_second_found', 1)], [A, P0]),
+    # (8-bit steps inside the entries a scan past the first one reads: the
+    # oracle's jsp_frame_sprites boundary falls inside entry 1 too since C4)
+    ('t10-first-link-inc-l', 'jsp_covered.asm', [(r'(\tpush hl\t+; HL -> the first one.s ncols \(\+5\)\n\t)inc hl', r'\1inc l', 1)], [A, P1]),
     ('t10-second-inc-l', 'jsp_covered.asm', [(r'(cc_second:\n\tld a,b\n\tsub \(hl\)\t+; col - cmin\n\t)inc hl', r'\1inc l', 1)], [A, P1]),
+    ('t10-second-link-inc-l', 'jsp_covered.asm', [(r'(jr c,cc_second_found\n\tinc hl\n\tld a,\(hl\)\n\t)inc hl', r'\1inc l', 1)], [A, P1]),
+    # the C2 review's: the skip path of the scan for further covering entries
+    ('spr-more-link-inc-l', 'jsp_covered.asm', [(r'(jr c,cc_more_found\n\tinc hl\n\tld a,\(hl\)\n\t)inc hl', r'\1inc l', 1)], [A, P1]),
+    ('mono-more-link-inc-l', 'jsp_covered_mono.asm', [(r'(jr c,cc_more_found\n\tinc hl\n\tld a,\(hl\)\n\t)inc hl', r'\1inc l', 1)], ['1_mono:byte', '1_mono:pixel']),
     ('t10-second-col', 'jsp_covered.asm', [(r'(cc_second:\n\tld a,b\n)', r'\1\tinc a\n', 1)], [A, P1]),
     ('t10-second-first', 'jsp_covered.asm', [(r'(\tinc a\t+; ncols 0xFF: the end marker, no other one\n)\tpop hl', r'\1\tpop de', 1)], [A, P1]),
     ('dc-cell-col', 'jsp_draw_direct.asm', [(r'\tld b,0\n(\tadd hl,bc\t+; HL = cell = row \* COLS \+ col \(1999)', r'\tld b,1\n\1', 1)], [A, '1_fast:byte']),
@@ -318,7 +325,7 @@ MUTANTS = [
     ('dk-mask2-m-bg', 'jsp_draw_direct.asm', [(r'(\tor \(hl\)\t+; mask pushed in by the left column\n\t)and \(iy\+n\)', r'\1and (iy+n+1)', 1)], [A, P1]),
     ('dk-mask2-m-lg', 'jsp_draw_direct.asm', [(r'ld l,\(ix\+2\*n\+1\)', 'ld l,(ix+2*n)', 1)], [A, P0]),
     ('dk-mask2-m-last', 'jsp_draw_direct.asm', [(r'ld l,\(ix\+15\)', 'ld l,(ix+14)', 1)], [A, P1]),
-    ('dk-imask-n-lut', 'jsp_draw_direct.asm', [(r'ld h,_jsp_imask_tbl/256(\t+; H = the mask table page)', r'ld h,_jsp_rottbl/256\1', 1)], ['1_imask:byte', '0_imask:pixel']),
+    ('dk-imask-n-lut', 'jsp_draw_direct.asm', [(r'ld h,_jsp_imask_tbl/256(\t+; H = the mask table page)', r'ld h,_jsp_imask_tbl/256-1\1', 1)], ['1_imask:byte', '0_imask:pixel']),
     ('dk-imask-n-or', 'jsp_draw_direct.asm', [(r'(\tand \(iy\+n\)\n)\tor l\n', r'\1', 1)], ['1_imask:byte', '0_imask:pixel']),
     ('dk-imask-b-or', 'jsp_draw_direct.asm', [(r'(\tld a,\(de\)\t+; its mask\n\tand \(iy\+n\)\n)\tor e\n', r'\1', 1)], ['1_imask:pixel', '0_imask:byte']),
     ('dk-imask-m-carry', 'jsp_draw_direct.asm', [(r'(\tld l,\(iy\+n\)\n\tld a,\(hl\).*\n)\tinc h', r'\1\tnop', 1)], ['1_imask:byte', '0_imask:pixel']),
@@ -464,6 +471,9 @@ def main():
             survivors.append(name)
             print('MUTANT %-24s SURVIVED  (%s)' % (name, ' '.join(cfgs)))
         sys.stdout.flush()
+    # the mutated sources and every build of the run are done with (a run
+    # makes tens of thousands of files): delete them
+    shutil.rmtree(a.out, ignore_errors=True)
     ok = caught == len(muts)
     print('MUTANTS: %s (%d/%d caught, %d survived, %d errors, %.0f s)' % (
         'PASS' if ok else 'FAIL', caught, len(muts), len(survivors), errors, time.time() - t0))
