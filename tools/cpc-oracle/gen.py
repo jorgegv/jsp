@@ -125,11 +125,11 @@ class Scenario:
     # ---- the pieces ----
     def gen_clip(self):
         c, r, k = self.cfg, self.rng, self.k
-        if r.random() < k.clip_weird * 0.3:
-            # empty at the top or left edge (row + height or col + width == 0),
-            # the other axis the whole screen
-            return [0, 0, c.cols, 0] if r.random() < 0.5 else [0, 0, 0, 25]
         if r.random() < k.clip_weird:
+            if k.kind in ('clipdegen', 'clipall') and r.random() < 0.3:
+                # empty at the top or left edge (row + height or col + width
+                # == 0), the other axis the whole screen
+                return [0, 0, c.cols, 0] if r.random() < 0.5 else [0, 0, 0, 25]
             row, col = r.randint(0, 255), r.randint(0, 255)
             w, h = r.choice([0, 0, 1, 255, r.randint(0, 255)]), r.choice([0, 1, 255, r.randint(0, 255)])
             if r.random() < 0.5:
