@@ -24,8 +24,10 @@
 ;;   +8 type_ptr(w)  +10 color  +11 color_mask  +12 clip(w)
 ;; struct jsp_sprite_frame (16 bytes):
 ;;   +0 r0  +1 c0  +2 r1  +3 c1  +4 cs  +5 ismask2  +6 rottbl_msb
-;;   +7 cols  +8 color  +9 color_mask  +10 base(w)  +12 rowstride(w)
-;;   +14 clip(w)
+;;   +7 cols  +8 vr0  +9 vr1  +10 base(w)  +12 rowstride(w)  +14 vc0  +15 vc1
+;; The CPC has no colour, so the color / color_mask / clip fields of
+;; include/jsp.h's struct hold the visible rectangle: rows vr0 .. vr1 and cell
+;; columns vc0 .. vc1 (empty: rows 1 .. 0).
 
 	IFDEF JSP_TARGET_CPC
 
@@ -87,19 +89,25 @@
 ;;         fs->base      = sp->pixels - (uint16_t)yrot * ( cs >> 3 );
 ;;         fs->rowstride = (uint16_t)( sp->rows + 1 ) * cs;
 ;;
-;;         fs->color      = sp->color;
-;;         fs->color_mask = sp->color_mask;
-;;         // a footprint wholly inside its clip rect needs no per-cell clip
-;;         // test: every cell it covers passes it, so store NULL (exact).
-;;         // c0/c1 are byte columns: the rect is in cells, so compare their
-;;         // cells (>> JSP_GEOM_CELLSHIFT, 0 in the byte-cell model)
-;;         fs->clip       = sp->clip;
-;;         if ( fs->clip &&
-;;              fs->r0 >= fs->clip->row &&
-;;              fs->r1 < (uint8_t)( fs->clip->row + fs->clip->height ) &&
-;;              ( fs->c0 >> CELLSHIFT ) >= fs->clip->col &&
-;;              ( fs->c1 >> CELLSHIFT ) < (uint8_t)( fs->clip->col + fs->clip->width ) )
-;;             fs->clip = NULL;
+;;         // visible rectangle: the footprint cut to the clip rectangle, in
+;;         // the 8-bit arithmetic of the per-cell clip test it replaces (a
+;;         // cell was inside iff clip->row <= row < (uint8_t)( clip->row +
+;;         // clip->height ), the same for the columns).  Columns are cells:
+;;         // byte columns c0 .. c1 cover cells c0 >> CELLSHIFT .. c1 >> CELLSHIFT
+;;         // (none if c1 < c0; CELLSHIFT is 0 in the byte-cell model)
+;;         vr0 = fs->r0; vr1 = fs->r1;
+;;         vc0 = fs->c0 >> CELLSHIFT; vc1 = fs->c1 >> CELLSHIFT;
+;;         if ( CELLSHIFT && fs->c1 < fs->c0 ) empty;
+;;         if ( sp->clip ) {
+;;             uint8_t er = sp->clip->row + sp->clip->height;
+;;             uint8_t ec = sp->clip->col + sp->clip->width;
+;;             if ( er <= sp->clip->row || ec <= sp->clip->col ) empty;
+;;             vr0 = max( vr0, sp->clip->row ); vr1 = min( vr1, er - 1 );
+;;             vc0 = max( vc0, sp->clip->col ); vc1 = min( vc1, ec - 1 );
+;;         }
+;;         // empty: vr0 = 1, vr1 = 0 (no row)
+;;         fs->vr0 = vr0; fs->vr1 = vr1;  // in the color, color_mask and
+;;         fs->vc0 = vc0; fs->vc1 = vc1;  // clip fields
 ;;     }
 ;;     jsp_frame_count = n;
 ;;
@@ -255,10 +263,11 @@ rb_cs:
 	ld a,(rb_cols)			; +7 cols
 	ld (hl),a
 	inc hl
-	ld a,(ix+10)			; +8 color      (CPC color @ +10)
+	call rb_visible			; the visible rectangle (D = r1, E = c1)
+	ld a,(rb_vr0)			; +8 vr0: first visible row
 	ld (hl),a
 	inc hl
-	ld a,(ix+11)			; +9 color_mask (CPC cmask @ +11)
+	ld a,(rb_vr1)			; +9 vr1: last visible row
 	ld (hl),a
 	inc hl
 	ld a,(rb_yrot)			; +10/11 base = pixels - yrot*(cs>>3)
@@ -307,56 +316,11 @@ rb_rowstride:
 	inc hl
 	ld (hl),b
 	inc hl
-	;; +14/15 clip = sp->clip, or NULL when the footprint lies wholly inside
-	;; the rect: cc_clip_check would pass every covered cell, so 4 compares per
-	;; sprite replace one check per covered cell.  The rect is in cells and
-	;; c0/c1 are byte columns: the covered cells are c0>>CELLSHIFT ..
-	;; c1>>CELLSHIFT (the covered-cell overlap test).  Same 8-bit compares as
-	;; cc_clip_check, so the result is exact.
-	ld c,(ix+12)
-	ld b,(ix+13)			; BC = sp->clip (CPC clip @ +12..+13)
-	ld a,b
-	or c
-	jr z,rb_clip			; no clip: store NULL
-	push hl				; save frame-entry pointer
-	;; BC is left alone below: every crossing exit stores sp->clip from it
-	ld h,b
-	ld l,c				; HL = rect (+0 row +1 col +2 width +3 height)
-	ld a,(rb_r0)
-	cp (hl)				; r0 < row -> crosses the top edge
-	jr c,rb_clip_pop
-	ld a,(hl)			; row
+	ld a,(rb_vc0)			; +14 vc0: first visible cell column
+	ld (hl),a
 	inc hl
-	inc hl
-	inc hl				; HL -> height
-	add a,(hl)			; A = row + height
-	scf
-	sbc a,d				; CF if row + height <= r1: crosses the bottom edge
-	jr c,rb_clip_pop
-	dec hl
-	dec hl				; HL -> col
-	ld a,(rb_c0)
-	REPT JSP_GEOM_CELLSHIFT		; byte column -> cell column
-	srl a
-	ENDR
-	cp (hl)				; c0 cell < col -> crosses the left edge
-	jr c,rb_clip_pop
-	REPT JSP_GEOM_CELLSHIFT		; c1 byte column -> cell column (E is dead after the test)
-	srl e
-	ENDR
-	ld a,(hl)			; col
-	inc hl				; HL -> width
-	add a,(hl)			; A = col + width
-	scf
-	sbc a,e				; CF if col + width <= c1 cell: crosses the right edge
-	jr c,rb_clip_pop
-	ld bc,0				; wholly inside: no per-cell clip test
-rb_clip_pop:
-	pop hl				; restore frame-entry pointer
-rb_clip:
-	ld (hl),c
-	inc hl
-	ld (hl),b
+	ld a,(rb_vc1)			; +15 vc1: last visible cell column
+	ld (hl),a
 	inc hl				; HL now -> next frame entry
 
 	ld a,(rb_n)			; n++
@@ -377,7 +341,106 @@ rb_finish:
 	pop ix
 	ret
 
+;; ---- rb_visible: the sprite's visible rectangle ----
+;; In: IX = sprite, (rb_r0) = r0, D = r1, (rb_c0) = c0, E = c1 (byte columns).
+;; Out: rb_vr0 / rb_vr1 (rows), rb_vc0 / rb_vc1 (cell columns): the footprint
+;; cut to the clip rectangle, in the 8-bit arithmetic of the per-cell clip
+;; test it replaces (a cell was inside the rect iff clip->row <= row <
+;; (uint8_t)( clip->row + clip->height ), the same for the columns).  An
+;; empty rectangle is rows 1 .. 0.  The cell columns of byte columns c0 .. c1
+;; are c0 >> CELLSHIFT .. c1 >> CELLSHIFT, none if c1 < c0.  Rows and columns
+;; past the screen stay: the walk never reaches them.  Preserves HL, DE, IX.
+rb_visible:
+	ld a,(rb_r0)
+	ld (rb_vr0),a
+	ld a,d
+	ld (rb_vr1),a
+	ld a,e
+	ld b,a				; B = c1
+	ld a,(rb_c0)
+	IF JSP_GEOM_CELLSHIFT > 0
+	cp b
+	jr z,rb_vis_c
+	jr nc,rb_vis_empty		; c1 < c0: no byte column (8-bit wrap)
+rb_vis_c:
+	ENDIF
+	REPT JSP_GEOM_CELLSHIFT
+	srl a
+	srl b
+	ENDR
+	ld (rb_vc0),a
+	ld a,b
+	ld (rb_vc1),a
+	ld c,(ix+12)
+	ld b,(ix+13)			; BC = sp->clip
+	ld a,b
+	or c
+	ret z				; no clip rect
+	push hl
+	ld h,b
+	ld l,c				; HL = rect (+0 row +1 col +2 width +3 height)
+	ld b,(hl)			; B = clip->row
+	inc hl
+	inc hl
+	inc hl
+	ld a,(hl)
+	add a,b				; er = row + height (8 bits)
+	cp b
+	jr z,rb_vis_empty_pop		; er <= clip->row: no row inside
+	jr c,rb_vis_empty_pop
+	dec a
+	ld c,a				; C = er - 1
+	ld a,(rb_vr1)
+	cp c
+	jr c,rb_vis_r1
+	ld a,c
+	ld (rb_vr1),a			; vr1 = min( r1, er - 1 )
+rb_vis_r1:
+	ld a,(rb_vr0)
+	cp b
+	jr nc,rb_vis_r0
+	ld a,b
+	ld (rb_vr0),a			; vr0 = max( r0, clip->row )
+rb_vis_r0:
+	dec hl
+	dec hl				; HL -> col
+	ld b,(hl)			; B = clip->col
+	inc hl
+	ld a,(hl)
+	add a,b				; ec = col + width (8 bits)
+	cp b
+	jr z,rb_vis_empty_pop
+	jr c,rb_vis_empty_pop
+	dec a
+	ld c,a				; C = ec - 1
+	ld a,(rb_vc1)
+	cp c
+	jr c,rb_vis_c1
+	ld a,c
+	ld (rb_vc1),a			; vc1 = min( c1 cell, ec - 1 )
+rb_vis_c1:
+	ld a,(rb_vc0)
+	cp b
+	jr nc,rb_vis_c0
+	ld a,b
+	ld (rb_vc0),a			; vc0 = max( c0 cell, clip->col )
+rb_vis_c0:
+	pop hl
+	ret
+rb_vis_empty_pop:
+	pop hl
+rb_vis_empty:
+	ld a,1
+	ld (rb_vr0),a
+	xor a
+	ld (rb_vr1),a			; rows 1 .. 0: no cell
+	ret
+
 	section data_compiler
+rb_vr0:		db 0
+rb_vr1:		db 0
+rb_vc0:		db 0
+rb_vc1:		db 0
 rb_count:	db 0
 rb_regptr:	dw 0
 rb_n:		db 0

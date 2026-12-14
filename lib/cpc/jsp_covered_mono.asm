@@ -25,7 +25,9 @@
 ;;
 ;; struct jsp_sprite_frame layout (16 bytes), offsets used here:
 ;;   +0 r0  +1 c0  +2 r1  +3 c1  +4 cs  +5 ismask2  +6 rottbl_msb
-;;   +7 cols  +8 color  +9 color_mask  +10 base(w)  +12 rowstride(w)  +14 clip(w)
+;;   +7 cols  +8 vr0  +9 vr1  +10 base(w)  +12 rowstride(w)  +14 vc0  +15 vc1
+;; (the visible rectangle, in the color, color_mask and clip fields of
+;; include/jsp.h's struct: see lib/cpc/jsp_frame.asm)
 
 	IFDEF JSP_TARGET_CPC
 	IFDEF CPC_MODE1_MONO
@@ -72,16 +74,17 @@ _jsp_redraw_covered_cell:
 	ld hl,_jsp_frame_sprites
 	ld iy,_jsp_cc_row_active
 cc_sweep:
-	ld a,(cc_row)
-	cp (hl)				; CF if row < r0
-	jr c,cc_sweep_skip
 	push hl
-	inc hl
-	inc hl				; HL -> r1
-	cp (hl)				; row vs r1: CF if row<r1, Z if ==
+	ld de,8
+	add hl,de			; HL -> vr0, the first visible row
+	ld a,(cc_row)
+	cp (hl)				; CF if row < vr0
+	jr c,cc_sweep_skip_pop
+	inc hl				; HL -> vr1
+	cp (hl)				; row vs vr1: CF if row<vr1, Z if ==
 	pop hl
 	jr c,cc_sweep_hit
-	jr nz,cc_sweep_skip		; row > r1
+	jr nz,cc_sweep_skip		; row > vr1
 cc_sweep_hit:
 	ld (iy+0),l
 	ld (iy+1),h
@@ -90,6 +93,9 @@ cc_sweep_hit:
 	ld a,(cc_row_active_n)
 	inc a
 	ld (cc_row_active_n),a
+	jr cc_sweep_skip
+cc_sweep_skip_pop:
+	pop hl
 cc_sweep_skip:
 	ld de,16
 	add hl,de
@@ -114,41 +120,22 @@ cc_comp_loop:
 	push de
 	pop ix				; IX = frame sprite
 
-  IFDEF JSP_CELL_MODEL_PIXEL
-	;; pixel: the cell spans Mode-1 byte-cols [B0..B0+COLBYTES-1] (B0 =
-	;; cc_col<<CELLSHIFT); the sprite spans M1-byte [c0..c1].  Overlap test.
+	;; the cell is visible in the sprite: vc0 <= col <= vc1 (cell columns)
 	ld a,(cc_col)
-	REPT JSP_GEOM_CELLSHIFT
+	cp (ix+14)			; CF if col < vc0
+	jp c,cc_comp_next
+	cp (ix+15)			; col vs vc1: CF if col<vc1, Z if ==
+	jr c,cc_col_vis
+	jp nz,cc_comp_next		; col > vc1
+cc_col_vis:
+  IFDEF JSP_CELL_MODEL_PIXEL
+	REPT JSP_GEOM_CELLSHIFT		; B0 = cc_col << CELLSHIFT
 	add a,a
 	ENDR
-	ld (mono_bcol),a		; B0
-	cp (ix+3)			; B0 vs c1
-	jp z,cc_col_ok
-	jp nc,cc_comp_next		; B0 > c1
-	ld a,(mono_bcol)
-	add a,JSP_GEOM_COLBYTES-1	; B1
-	cp (ix+1)			; B1 vs c0
-	jp c,cc_comp_next		; B1 < c0
-  ELSE
-	;; col >= c0 ?  col <= c1 ?
-	ld a,(cc_col)
-	cp (ix+1)			; CF if col < c0
-	jp c,cc_comp_next
-	cp (ix+3)			; col vs c1: CF if col<c1, Z if ==
-	jp c,cc_col_ok
-	jp nz,cc_comp_next		; col > c1
+	ld (mono_bcol),a		; B0, the first Mode-1 byte column of the cell
   ENDIF
 cc_col_ok:
 
-	;; clip rectangle test (if fs->clip != NULL)
-	ld l,(ix+14)
-	ld h,(ix+15)
-	ld a,h
-	or l
-	jr z,cc_clip_ok
-	call cc_clip_check
-	jp nz,cc_comp_next
-cc_clip_ok:
 
 	;; seed scratch on the first covering sprite.  MONO tiles are 1bpp too, so
 	;; the background is the BTT tile EXPANDED (nibble col&1) into Mode-1 bytes.
@@ -518,40 +505,6 @@ mte_l:
 	inc hl
 	inc de
 	djnz mte_l
-	ret
-
-;; ---- cc_clip_check ----------------------------------------------------
-;; HL = struct jsp_rect* (row,col,width,height).  Z if (cc_row,cc_col) inside.
-cc_clip_check:
-	ld a,(cc_col)
-	inc hl
-	cp (hl)
-	jr c,cc_clip_out
-	ld a,(hl)
-	inc hl
-	add a,(hl)
-	ld d,a
-	ld a,(cc_col)
-	cp d
-	jr nc,cc_clip_out
-	dec hl
-	dec hl
-	ld a,(cc_row)
-	cp (hl)
-	jr c,cc_clip_out
-	ld a,(hl)
-	inc hl
-	inc hl
-	inc hl
-	add a,(hl)
-	ld d,a
-	ld a,(cc_row)
-	cp d
-	jr nc,cc_clip_out
-	xor a
-	ret
-cc_clip_out:
-	or 1
 	ret
 
 	section data_compiler

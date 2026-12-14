@@ -19,8 +19,10 @@
 ;;
 ;; struct jsp_sprite_frame layout (16 bytes), offsets used here:
 ;;   +0 r0  +1 c0  +2 r1  +3 c1  +4 cs  +5 ismask2  +6 rottbl_msb
-;;   +7 cols  +8 color  +9 color_mask  +10 base(w)  +12 rowstride(w)
-;;   +14 clip(w)
+;;   +7 cols  +8 vr0  +9 vr1  +10 base(w)  +12 rowstride(w)  +14 vc0  +15 vc1
+;; (the CPC has no colour and no per-cell clip test: jsp_redraw_begin stores the
+;; visible rectangle, rows vr0 .. vr1 and cell columns vc0 .. vc1, in the
+;; color, color_mask and clip fields of include/jsp.h's struct)
 ;; struct jsp_rect: +0 row  +1 col  +2 width  +3 height
 
 	IFDEF JSP_TARGET_CPC
@@ -125,16 +127,17 @@ _jsp_redraw_covered_cell:
 	ld hl,_jsp_frame_sprites
 	ld iy,_jsp_cc_row_active	; IY = write pointer
 cc_sweep:
-	ld a,(cc_row)
-	cp (hl)				; CF if row < r0
-	jr c,cc_sweep_skip
 	push hl
-	inc hl
-	inc hl				; HL -> r1
-	cp (hl)				; row vs r1: CF if row<r1, Z if ==
+	ld de,8
+	add hl,de			; HL -> vr0, the first visible row
+	ld a,(cc_row)
+	cp (hl)				; CF if row < vr0
+	jr c,cc_sweep_skip_pop
+	inc hl				; HL -> vr1
+	cp (hl)				; row vs vr1: CF if row<vr1, Z if ==
 	pop hl
 	jr c,cc_sweep_hit
-	jr nz,cc_sweep_skip		; row > r1
+	jr nz,cc_sweep_skip		; row > vr1
 cc_sweep_hit:
 	ld (iy+0),l
 	ld (iy+1),h
@@ -143,6 +146,9 @@ cc_sweep_hit:
 	ld a,(cc_row_active_n)
 	inc a
 	ld (cc_row_active_n),a
+	jr cc_sweep_skip
+cc_sweep_skip_pop:
+	pop hl
 cc_sweep_skip:
 	ld de,16			; sizeof(struct jsp_sprite_frame)
 	add hl,de
@@ -175,31 +181,18 @@ cc_comp_loop:
 ;; For every cell byte-column the sprite covers, composite source byte-column
 ;; (bc-c0) into wide-scratch slot (bc-B0)*8, reusing the Model-A graph math.
 ;; ============================================================
-	ld a,(cc_col)			; B0 = cc_col << CELLSHIFT
-	REPT JSP_GEOM_CELLSHIFT
+	;; the cell is visible in the sprite: vc0 <= col <= vc1 (cell columns)
+	ld a,(cc_col)
+	cp (ix+14)			; CF if col < vc0
+	jp c,cc_comp_next
+	cp (ix+15)			; col vs vc1: CF if col<vc1, Z if ==
+	jr c,cb_ovl1
+	jp nz,cc_comp_next		; col > vc1
+cb_ovl1:
+	REPT JSP_GEOM_CELLSHIFT		; B0 = cc_col << CELLSHIFT
 	add a,a
 	ENDR
 	ld (cc_bcol),a
-
-	;; overlap: B0 <= c1 AND B0+COLBYTES-1 >= c0
-	cp (ix+3)			; B0 vs c1
-	jp z,cb_ovl1
-	jp nc,cc_comp_next		; B0 > c1 -> no overlap
-cb_ovl1:
-	ld a,(cc_bcol)
-	add a,JSP_GEOM_COLBYTES-1	; B1
-	cp (ix+1)			; B1 vs c0
-	jp c,cc_comp_next		; B1 < c0 -> no overlap
-
-	;; clip rectangle test (cell coords; only if fs->clip != NULL)
-	ld l,(ix+14)
-	ld h,(ix+15)
-	ld a,h
-	or l
-	jr z,cb_clip_ok
-	call cc_clip_check
-	jp nz,cc_comp_next
-cb_clip_ok:
 
 	;; seed the WHOLE cell scratch (COLBYTES*8) from the BTT tile, 1st sprite
 	ld a,(cc_covered)
@@ -357,24 +350,15 @@ cb_knext:
 
 	ELSE
 	;; ===== Model A (byte-cell): one source column per cell =====
-	;; col >= c0 ?  col <= c1 ?
+	;; vc0 <= col <= vc1 ?
 	ld a,(cc_col)
-	cp (ix+1)			; CF if col < c0
+	cp (ix+14)			; CF if col < vc0, the first visible column
 	jp c,cc_comp_next
-	cp (ix+3)			; col vs c1: CF if col<c1, Z if ==
+	cp (ix+15)			; col vs vc1: CF if col<vc1, Z if ==
 	jp c,cc_col_ok
-	jp nz,cc_comp_next		; col > c1
+	jp nz,cc_comp_next		; col > vc1
 cc_col_ok:
 
-	;; clip rectangle test (if fs->clip != NULL)
-	ld l,(ix+14)
-	ld h,(ix+15)			; HL = clip pointer
-	ld a,h
-	or l
-	jr z,cc_clip_ok
-	call cc_clip_check		; Z = inside, NZ = outside
-	jp nz,cc_comp_next
-cc_clip_ok:
 
 	;; seed scratch with the BTT tile on the first covering sprite
 	ld a,(cc_covered)
@@ -547,42 +531,6 @@ cc_do_draw:
 	ld bc,0xC000
 	add hl,bc			; HL = cell line-0 screen address
 	call jsp_draw_screen_tile_saddr
-	ret
-
-;; ---- cc_clip_check ------------------------------------------------
-;; HL = struct jsp_rect* (row,col,width,height).  Returns Z if cell
-;; (cc_row,cc_col) is inside the rectangle, NZ otherwise.
-;; Trashes A,DE,HL.
-cc_clip_check:
-	ld a,(cc_col)
-	inc hl				; HL -> rect->col
-	cp (hl)				; CF if col < rect->col
-	jr c,cc_clip_out
-	ld a,(hl)			; rect->col
-	inc hl				; HL -> rect->width
-	add a,(hl)			; A = rect->col + width
-	ld d,a
-	ld a,(cc_col)
-	cp d				; CF if col < col+width (inside)
-	jr nc,cc_clip_out
-	dec hl
-	dec hl				; HL -> rect->row
-	ld a,(cc_row)
-	cp (hl)				; CF if row < rect->row
-	jr c,cc_clip_out
-	ld a,(hl)			; rect->row
-	inc hl
-	inc hl
-	inc hl				; HL -> rect->height
-	add a,(hl)			; A = rect->row + height
-	ld d,a
-	ld a,(cc_row)
-	cp d				; CF if row < row+height (inside)
-	jr nc,cc_clip_out
-	xor a				; Z = inside
-	ret
-cc_clip_out:
-	or 1				; NZ = outside
 	ret
 
 	section data_compiler
