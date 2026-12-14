@@ -420,20 +420,26 @@ dc_load1_nrn_mul:
 	jr nz,dc_load1_nrn_mul		; HL = rowgraph + j * rowstride
 	jp dk_load1_n
 
-;; ---- MASK2 / IMASK: the background tile into IY ----
-;; In: HL = cell, DE -> rowgraph, BC = screen
+;; ---- MASK2 / IMASK: the background tile ----
+;; In: HL = cell, DE -> rowgraph, BC = screen.  The tile goes to IY (IMASK,
+;; rotated MASK2) or stays on the stack for dk_mask2_n's DE (MASK2 x-aligned).
 dc_mask:
 	add hl,hl
-	push de
-	ld de,_jsp_btt
-	add hl,de			; HL = &jsp_btt[ cell ]
+	ld a,l
+	add a,_jsp_btt % 256
+	ld l,a
+	ld a,h
+	adc a,_jsp_btt / 256
+	ld h,a				; HL = &jsp_btt[ cell ]
 	ld a,(hl)
 	inc hl
 	ld h,(hl)
 	ld l,a
-	push hl
+	ex de,hl			; DE = the tile, HL -> rowgraph
+	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
+	push de
 	pop iy				; IY = the tile
-	pop hl				; HL -> rowgraph
+	ENDIF
 	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST
 	ELSE
 	ld a,ixh
@@ -447,6 +453,10 @@ dc_mask:
 
 ;; ---- MASK2 / IMASK, x-aligned: graphic = rowgraph + j * rowstride ----
 dc_mask2_nr:
+	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
+	ELSE
+	push de				; the tile
+	ENDIF
 	ld e,(hl)
 	inc hl
 	ld d,(hl)			; DE = rowgraph
@@ -459,7 +469,6 @@ dc_mask2_nr_go:				; DE = graphic
 	jp dk_imask_n			; DE = graphic, IY = background
 	ELSE
 	ex de,hl			; HL = graphic
-	push iy
 	pop de				; DE = background
 	jp dk_mask2_n
 	ENDIF
@@ -648,6 +657,8 @@ dc_imask_mid_next:
 	ELSE
 ;; ---- MASK2, rotated (IY = the background tile) ----
 dc_mask2_rot:
+	push de
+	pop iy				; IY = the tile
 	ld e,(hl)
 	inc hl
 	ld d,(hl)			; DE = rowgraph
