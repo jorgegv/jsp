@@ -119,6 +119,8 @@
 
 ;; Layout facts this file relies on, asserted at compile time in
 ;; lib/jsp_data.c (the table addresses themselves are link-time symbols):
+	defc RD_DJ_MAX = 3		; longest list whose records are tested for a
+					; shared column (rd_list_moden)
 	defc RD_DTT_LO = 0xA0		; low byte of _jsp_dtt: its 96 bytes end their page
 	defc RD_BAT_LO = 0x40		; low byte of _jsp_bat
 					; and _jsp_btt is 256-aligned
@@ -448,8 +450,7 @@ rd_list_next:
 	;; one where two of them share one
 	ld a,(_jsp_zx_row_list + 1)
 	inc a				; 0xFF: the end marker comes first
-	ld de,rd_bg_bits
-	jr z,rd_list_mode
+	jp z,rd_list_bg
 	ld a,(_jsp_zx_row_list + 5)
 	inc a				; 0xFF: the end marker comes second
 	jr nz,rd_list_moden
@@ -459,7 +460,16 @@ rd_list_next:
 	ld (rd_bg_tail+1),de
 	jp rd_row_bytes
 rd_list_moden:
-	;; two or more records: does a record share a column with one before it?
+	;; more than RD_DJ_MAX records: the loop of a list where two records
+	;; share a column, without the test (it costs about 100 T per pair of
+	;; records).  DE = list + 4 * records + 2, after the end marker:
+	;; records > RD_DJ_MAX iff DE >= list + 4 * RD_DJ_MAX + 3 (16 bits).
+	ld a,e
+	sub +( _jsp_zx_row_list + 4 * RD_DJ_MAX + 3 ) & 0xFF
+	ld a,d
+	sbc a,+( _jsp_zx_row_list + 4 * RD_DJ_MAX + 3 ) / 256
+	jr nc,rd_list_shared
+	;; two to RD_DJ_MAX records: does a record share a column with one before it?
 	;; Records i and j share one iff (a_j - a_i) & 0xFF < ncols_i or
 	;; (a_i - a_j) & 0xFF < ncols_j, a = the first byte (cmin | L0 base, the
 	;; same base in both).  In the alternate set: HL' -> record i,
@@ -518,12 +528,14 @@ rd_dj_none:
 	jp rd_row_bytes
 rd_dj_shared:
 	exx
+rd_list_shared:
 	ld de,rd_splitn
 	ld (rd_byte_mode+1),de
 	ld de,rd_sprn_bits
 	ld (rd_bg_tail+1),de
 	jp rd_row_bytes
-rd_list_mode:
+rd_list_bg:
+	ld de,rd_bg_bits
 	ld (rd_byte_mode+1),de
 	ld (rd_bg_tail+1),de
 
