@@ -99,6 +99,9 @@
 	;; (lib/zx/jsp_draw_direct.asm) and with more (lib/zx/jsp_covered.asm)
 	extern rd_spr1_bits
 	extern rd_sprn_bits
+	;; the cell with one sprite, for the loop of a row whose records share no
+	;; column (lib/zx/jsp_draw_direct.asm)
+	extern dc_single_ixl
 	;; the per-row operands of the cell with one sprite (lib/zx/jsp_draw_direct.asm)
 	extern dc_smc_bat_hi
 	extern dc_smc_attr_hi
@@ -117,6 +120,8 @@
 
 ;; Layout facts this file relies on, asserted at compile time in
 ;; lib/jsp_data.c (the table addresses themselves are link-time symbols):
+	defc RD_DJ_MAX = 3		; longest list whose records are tested for a
+					; shared column (rd_list_moden)
 	defc RD_DTT_LO = 0xA0		; low byte of _jsp_dtt: its 96 bytes end their page
 	defc RD_BAT_LO = 0x40		; low byte of _jsp_bat
 					; and _jsp_btt is 256-aligned
@@ -141,12 +146,35 @@ _jsp_redraw:
 	ld (rd_byte_mode+1),hl
 	ld (rd_bg_tail+1),hl
 
+	;; A dirty row of a frame with entries sets the row up for both cell
+	;; codes and builds its list (rd_walk_dirty); in a frame without entries
+	;; only the background cell is set up (rd_walk_bg).  Patched into the
+	;; walk's jump once per redraw.
+	ld hl,rd_walk_dirty
+	ld a,(_jsp_frame_count)
+	or a
+	jr nz,rd_walk_mode
+	ld hl,rd_walk_bg
+rd_walk_mode:
+	ld (rd_walk_jp+1),hl
+	;; no row pair has its high bytes set yet (0: L & 0xF8 is never 0)
+	xor a
+	ld (rd_smc_pair+1),a
+	ld (rd_smc_pair_bg+1),a
+	ld (rd_smc_next+1),a		; no row reuses a list yet
+	ld hl,rd_map_build
+	ld (rd_smc_map+1),hl		; the first row that could reuse a list
+					; builds the change map
+
 	ld hl,_jsp_dtt
+	jp rd_walk
 
 ;; ---- per-row loop: 24 rows of 4 DTT bytes ----
 ;; The DTT is 96 bytes that end at the last byte of their page (asserted in
 ;; lib/jsp_data.c): HL is stepped with INC L, and the INC L that leaves the
 ;; last row wraps L to 0, which ends the walk.
+;; (Section smc_user: the jump to a dirty row is patched by jsp_redraw.)
+	section smc_user
 rd_walk:
 	ld a,(hl)
 	inc l
@@ -155,7 +183,9 @@ rd_walk:
 	or (hl)
 	inc l
 	or (hl)
-	jr nz,rd_walk_dirty		; some cell of this row is dirty
+rd_walk_jp:
+	jp nz,rd_walk_dirty		; some cell of this row is dirty; patched:
+					; rd_walk_dirty or rd_walk_bg
 rd_walk_next:
 	inc l
 	jp nz,rd_walk
@@ -163,6 +193,51 @@ rd_walk_next:
 	;; the DTT is all 0 again: every dirty byte was cleared when it was read
 	ld ix,(rd_saved_ix)
 	ret
+
+;; (The dirty row code stays in section smc_user: it holds the operand of
+;; its row pair test.)
+
+;; ---- dirty row of a frame without entries ----
+;; As rd_walk_dirty below, for the background cell only: its four address
+;; high bytes (the cell with one sprite is not used in such a frame), then
+;; the row's bytes, all through the background loop (rd_byte_mode and
+;; rd_bg_tail are set to it for the whole redraw).
+rd_walk_bg:
+	ld a,l
+	and 0xF8			; the row pair, as in rd_walk_dirty
+rd_smc_pair_bg:
+	cp 0				; patched: the pair whose high bytes are set
+	jp z,rd_row_bytes
+	ld (rd_smc_pair_bg+1),a
+	ld a,l
+	rlca
+	rlca
+	rlca
+	and 0x07			; L >> 5
+	add a,0x58 - ( RD_DTT_LO >> 5 )
+	ld (rd_smc_attr_hi+1),a		; ATTR_HI
+	add a,a
+	add a,a
+	add a,a
+	xor 0x80
+	ld (rd_smc_scr_hi+1),a		; SCR_HI
+	ld a,l
+	rrca
+	rrca
+	rrca
+	rrca
+	and 0x0F			; L >> 4
+	add a,_jsp_btt/256 - ( RD_DTT_LO >> 4 )
+	ld (rd_smc_btt_hi+1),a		; BTT_HI
+	ld a,l
+	sub RD_DTT_LO - 8		; 4 * row + 11
+	rlca
+	rlca
+	rlca
+	and 0x03			; (row + 2) >> 3
+	add a,_jsp_bat/256
+	ld (rd_smc_bat_hi+1),a		; BAT_HI
+	jp rd_row_bytes
 
 ;; ---- dirty row: its 4 DTT bytes of 8 cells ----
 ;; HL -> the row's last DTT byte: L = RD_DTT_LO + 4 * row + 3.
@@ -181,7 +256,20 @@ rd_walk_next:
 ;; Each one is derived straight from L (no row counter is kept), using
 ;; L >> 5 = 5 + (row >> 3), L >> 4 = 10 + (row >> 2) and
 ;; (L - 0x98) >> 5 = (4 * row + 11) >> 5 = (row + 2) >> 3.
+;;
+;; The four are the same for rows 2m and 2m + 1 (they change at rows that
+;; are multiples of 4 and at rows 8k + 6): a dirty row of the pair whose
+;; high bytes are set already skips them.  L & 0xF8 is the pair; the one set
+;; is the operand of rd_smc_pair, which jsp_redraw clears.
+;;
+;;     if ( ( row & ~1 ) != pair ) { pair = row & ~1; ...set the four... }
 rd_walk_dirty:
+	ld a,l
+	and 0xF8			; the row pair: 8 DTT bytes
+rd_smc_pair:
+	cp 0				; patched: the pair whose high bytes are set
+	jp z,rd_walk_list		; this pair: they are set
+	ld (rd_smc_pair+1),a
 	ld a,l
 	rlca
 	rlca
@@ -214,14 +302,21 @@ rd_walk_dirty:
 	ld (rd_smc_bat_hi+1),a		; BAT_HI
 	ld (dc_smc_bat_hi+1),a
 
-	;; ---- the row's sprite list (frame with entries only) ----
+	;; ---- the row's sprite list (a frame with entries: rd_walk_bg is the
+	;; dirty row of a frame without) ----
 	;; The registers of the main set keep HL (the DTT pointer), DE = where
 	;; the next record goes, C = the row's L0 base and B = 8 * row; IY is
 	;; 16 * row.  The frame entries are walked in the alternate set:
 	;; HL' = entry, B' = entries left, C' = row, DE' = ZXF_SIZE - 1.
+rd_walk_list:
+	ld a,l
+rd_smc_next:
+	cp 0				; patched: L of the row right below the last
+					; listed one (0: none)
+rd_smc_map:
+	jp z,rd_map_build		; patched: rd_map_build, then rd_map_look
+rd_list_build:
 	ld a,(_jsp_frame_count)
-	or a
-	jp z,rd_row_bytes		; no entries: background mode, set once per redraw
 	exx
 	ld b,a				; B' = entries left
 	exx
@@ -322,6 +417,9 @@ rd_list_step:
 	djnz rd_list_entry
 rd_list_end:
 	exx
+	ld a,l
+	add a,4				; L of the row below: if it is dirty, it may
+	ld (rd_smc_next+1),a		; reuse this list (rd_walk_list)
 	;; end marker: [L0 base][0xFF][0].  Its first byte must be the row's L0
 	;; base: the sprite loop tests (L0 - first byte) < second byte, which
 	;; then passes for every cell of the row.
@@ -335,11 +433,11 @@ rd_list_end:
 	ld (de),a
 	;; mode of the row's dirty bytes: background if the list is just its end
 	;; marker, split with the FTT otherwise, with the sprite loop of a list
-	;; of one record or the one of a longer list
+	;; of one record, of a longer list whose records share no column, or of
+	;; one where two of them share one
 	ld a,(_jsp_zx_row_list + 1)
 	inc a				; 0xFF: the end marker comes first
-	ld de,rd_bg_bits
-	jr z,rd_list_mode
+	jp z,rd_list_bg
 	ld a,(_jsp_zx_row_list + 5)
 	inc a				; 0xFF: the end marker comes second
 	jr nz,rd_list_moden
@@ -349,12 +447,82 @@ rd_list_end:
 	ld (rd_bg_tail+1),de
 	jp rd_row_bytes
 rd_list_moden:
+	;; more than RD_DJ_MAX records: the loop of a list where two records
+	;; share a column, without the test (it costs about 100 T per pair of
+	;; records).  DE = list + 4 * records + 2, after the end marker:
+	;; records > RD_DJ_MAX iff DE >= list + 4 * RD_DJ_MAX + 3 (16 bits).
+	ld a,e
+	sub +( _jsp_zx_row_list + 4 * RD_DJ_MAX + 3 ) & 0xFF
+	ld a,d
+	sbc a,+( _jsp_zx_row_list + 4 * RD_DJ_MAX + 3 ) / 256
+	jr nc,rd_list_shared
+	;; two to RD_DJ_MAX records: does a record share a column with one before it?
+	;; Records i and j share one iff (a_j - a_i) & 0xFF < ncols_i or
+	;; (a_i - a_j) & 0xFF < ncols_j, a = the first byte (cmin | L0 base, the
+	;; same base in both).  In the alternate set: HL' -> record i,
+	;; DE' -> record j (j < i), B' = a_i, C' = ncols_i.
+	;;
+	;;     for ( i = 1; list[ i ].ncols != 0xFF; i++ )
+	;;         for ( j = 0; j < i; j++ )
+	;;             if ( (uint8_t)( list[ j ].a - list[ i ].a ) < list[ i ].ncols ||
+	;;                  (uint8_t)( list[ i ].a - list[ j ].a ) < list[ j ].ncols )
+	;;                 goto shared;
+	;;     loop = rd_sprd_bits;            // no shared column
+	exx
+	ld hl,_jsp_zx_row_list + 4	; record 1
+rd_dj_i:
+	ld b,(hl)			; B' = a_i
+	inc hl
+	ld a,(hl)			; ncols_i
+	dec hl
+	inc a				; 0xFF: the end marker
+	jr z,rd_dj_none
+	dec a
+	ld c,a				; C' = ncols_i
+	ld de,_jsp_zx_row_list		; record 0
+rd_dj_j:
+	ld a,(de)
+	sub b				; a_j - a_i
+	cp c
+	jr c,rd_dj_shared
+	ld a,b
+	ex de,hl
+	sub (hl)			; a_i - a_j
+	inc hl
+	cp (hl)				; ncols_j
+	inc hl
+	inc hl
+	inc hl				; record j + 1 (INC HL keeps the flags)
+	ex de,hl
+	jr c,rd_dj_shared
+	ld a,e				; j + 1 == i?
+	cp l
+	jr nz,rd_dj_j
+	ld a,d
+	cp h
+	jr nz,rd_dj_j
+	inc hl				; next i
+	inc hl
+	inc hl
+	inc hl
+	jr rd_dj_i
+rd_dj_none:
+	exx
+	ld de,rd_splitd
+	ld (rd_byte_mode+1),de
+	ld de,rd_sprd_bits
+	ld (rd_bg_tail+1),de
+	jp rd_row_bytes
+rd_dj_shared:
+	exx
+rd_list_shared:
 	ld de,rd_splitn
 	ld (rd_byte_mode+1),de
 	ld de,rd_sprn_bits
 	ld (rd_bg_tail+1),de
 	jp rd_row_bytes
-rd_list_mode:
+rd_list_bg:
+	ld de,rd_bg_bits
 	ld (rd_byte_mode+1),de
 	ld (rd_bg_tail+1),de
 
@@ -379,6 +547,132 @@ rd_row_bytes:
 	or a
 	call nz,rd_byte			; columns 24-31
 	jp rd_walk_next
+
+;; ---- dirty row right below a listed one, with the same records ----
+;; No frame entry starts or ends between the two rows: the list of the row
+;; above holds the records of this one, in the same order.  Each record
+;; moves one row down: its first byte gets the next L0 base (+ 0x20, which
+;; wraps to 0 at a multiple of 8 rows), and its frame entry's rowgraph one
+;; row of graphic (+ 16 MASK2, + 8 LOAD1).  The end marker's first byte is
+;; stepped too.  The mode of the dirty bytes (rd_byte_mode, rd_bg_tail) is
+;; the one of the row above, already set.
+;;
+;;     for ( rec = jsp_zx_row_list; ; rec += 4 ) {
+;;         rec[ 0 ] += 0x20;
+;;         if ( rec[ 1 ] == 0xFF ) break;
+;;         e = (struct jsp_zx_frame *)( rec[ 2 ] << 8 | rec[ 3 ] - 6 );
+;;         e->rowgraph += ( e->kind & 0x80 ) ? 16 : 8;
+;;     }
+;;     if ( --left ) next = L + 4; else next = 0;
+rd_list_reuse:
+	exx
+	ld hl,_jsp_zx_row_list
+rd_reuse_rec:
+	ld a,(hl)
+	add a,0x20			; the L0 base of this row
+	ld (hl),a
+	inc hl
+	ld a,(hl)
+	inc a				; 0xFF columns: the end marker
+	jr z,rd_reuse_end
+	inc hl
+	ld d,(hl)
+	inc hl
+	ld e,(hl)			; DE -> the cell part of the frame entry
+	inc hl
+	inc de
+	inc de
+	ld a,(de)			; kind
+	inc de				; DE -> rowgraph
+	add a,a				; carry = MASK2
+	ld a,8
+	jr nc,rd_reuse_cs
+	ld a,16
+rd_reuse_cs:
+	ex de,hl
+	add a,(hl)
+	ld (hl),a
+	jr nc,rd_reuse_nc
+	inc hl
+	inc (hl)
+rd_reuse_nc:
+	ex de,hl
+	jp rd_reuse_rec
+rd_reuse_end:
+	exx
+	ld a,l
+	add a,4				; L of the row below
+	ld (rd_smc_next+1),a
+	jp rd_row_bytes
+
+;; ---- the change map: built by the first row of a redraw that could reuse
+;; the list of the row above ----
+;; rd_chg[ r ] == gen iff a frame entry starts at row r or ends at row r - 1:
+;; the records of rows r - 1 and r differ.  Every map has a new gen, so the
+;; map is never cleared: a byte left by an older map differs from gen (no
+;; change, which is right: every row that changes is written with gen) or,
+;; 256 maps later, equals it (a change: the list is built, which is always
+;; right).  Index rmin + nrows is 24 at most.
+;;
+;;     gen++;
+;;     for ( e = jsp_zx_frames; e < jsp_zx_frames + jsp_frame_count; e++ )
+;;         rd_chg[ e->rmin ] = rd_chg[ e->rmin + e->nrows ] = gen;
+;;     look = rd_map_look;
+;;
+;; and for every dirty row r right below a listed or reused one:
+;;
+;;     if ( rd_chg[ r ] == gen ) build the list; else reuse it;
+rd_map_build:
+	exx
+	ld hl,rd_smc_gen+1
+	inc (hl)
+	ld c,(hl)			; C' = gen
+	ld a,(_jsp_frame_count)
+	ld b,a				; B' = entries (1 at least)
+	ld hl,_jsp_zx_frames
+rd_map_entry:
+	ld a,(hl)			; rmin
+	add a,rd_chg & 0xFF
+	ld e,a
+	adc a,rd_chg / 256
+	sub e
+	ld d,a				; DE = &rd_chg[ rmin ]
+	ld a,c
+	ld (de),a
+	inc hl
+	ld a,(hl)			; nrows
+	add a,e
+	ld e,a
+	jr nc,rd_map_nc
+	inc d				; DE = &rd_chg[ rmin + nrows ]
+rd_map_nc:
+	ld a,c
+	ld (de),a
+	ld a,l				; next entry (16 bits: a C array)
+	add a,ZXF_SIZE - 1
+	ld l,a
+	jr nc,rd_map_step
+	inc h
+rd_map_step:
+	djnz rd_map_entry
+	exx
+	ld de,rd_map_look
+	ld (rd_smc_map+1),de
+rd_map_look:
+	ld a,l
+	rrca
+	rrca
+	and 0x3F			; L >> 2 = row + RD_DTT_LO / 4
+	add a,+( rd_chg - ( RD_DTT_LO >> 2 ) ) & 0xFF
+	ld e,a
+	adc a,+( rd_chg - ( RD_DTT_LO >> 2 ) ) / 256
+	sub e
+	ld d,a				; DE = &rd_chg[ row ]
+	ld a,(de)
+rd_smc_gen:
+	cp 0				; patched: the gen of the map
+	jp nz,rd_list_reuse		; the records of the row above: reuse its list
+	jp rd_list_build
 
 ;; ---- one dirty DTT byte, and the background loop over its cells ----
 ;; In: A = the dirty bits (not 0), HL -> the DTT byte.  Preserves HL.
@@ -495,6 +789,15 @@ rd_splitn:
 	and c				; A = the dirty foreground cells
 	jp z,rd_sprn_bits		; none: the whole byte through the sprite loop
 	ld hl,rd_sprn_bits
+	jp rd_split_fg
+rd_splitd:
+	ld a,l
+	sub _jsp_dtt - _jsp_ftt
+	ld l,a				; HL -> the FTT byte
+	ld a,(hl)
+	and c				; A = the dirty foreground cells
+	jp z,rd_sprd_bits		; none: the whole byte through the sprite loop
+	ld hl,rd_sprd_bits
 
 ;; In: A = the dirty foreground cells (not 0), C = the dirty cells,
 ;; HL = the row's sprite loop
@@ -525,5 +828,48 @@ rd_split_fgloop:
 	ld c,e				; C = the dirty foreground cells (not 0)
 	jp rd_bg_bits
 
+
+;; ---- sprite loop of a row whose records share no column ----
+;; As rd_sprn_bits (lib/zx/jsp_covered.asm) up to the first record that holds
+;; the cell's column: no other record holds it, so the cell is that sprite's
+;; alone (the cell with one sprite, lib/zx/jsp_draw_direct.asm) or, for the
+;; end marker, a background cell.
+;;
+;;     rec = jsp_zx_row_list;
+;;     while ( (uint8_t)( L0 - rec[ 0 ] ) >= rec[ 1 ] ) rec += 4;
+;;     if ( rec[ 2 ] == 0 ) background_cell( row, col );         // end marker
+;;     else single_sprite_cell( row, col, rec[ 2 ] << 8 | rec[ 3 ], L0 - rec[ 0 ] );
+rd_sprd_next:
+	inc b
+rd_sprd_bits:
+	srl c				; CY = dirty?
+	jp nc,rd_sprd_next
+	ld hl,_jsp_zx_row_list
+	ld a,b
+	sub (hl)			; L0 - (cmin | L0 base) = col - cmin
+	inc hl
+	cp (hl)				; below ncols?
+	jp c,rd_sprd_rec
+rd_sprd_find:
+	inc hl				; 16-bit steps: the list is a C array
+	inc hl
+	inc hl
+	ld a,b
+	sub (hl)
+	inc hl
+	cp (hl)
+	jp nc,rd_sprd_find
+rd_sprd_rec:
+	inc hl
+	ld d,(hl)			; high byte of the record's pointer
+	inc d
+	dec d
+	jp z,rd_bg_cell			; end marker: no sprite covers the cell
+	inc hl
+	ld e,(hl)			; DE -> the cell part of the sprite's frame entry
+	ld ixl,a			; col - cmin
+	jp dc_single_ixl
+
 	section bss_compiler
 rd_saved_ix:	ds 2			; the caller's IX
+rd_chg:		ds 25			; the change map (rd_map_build)
