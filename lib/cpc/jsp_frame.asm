@@ -136,355 +136,307 @@
 ;; }
 
 _jsp_redraw_begin:
-	push ix				; preserve the C caller's frame pointer
-
-	xor a				; n = 0
-	ld (rb_n),a
-
 	ld a,(_jsp_sprite_registry_count)
 	or a
-	jp z,rb_finish			; no registered sprites
-	ld (rb_count),a
-
+	jp z,rb_count			; no registered sprites: jsp_frame_count = 0
+	ld hl,_jsp_frame_sprites	; HL = the entry of the next visible sprite
+	exx
+	ld b,a				; B' = registry slots left
+	ld c,0				; C' = n
 	ld hl,_jsp_sprite_registry
-	ld (rb_regptr),hl
-	ld hl,_jsp_frame_sprites	; HL = running frame-entry write pointer
 
-rb_loop:
-	;; sp = *rb_regptr ; advance rb_regptr
-	push hl				; save frame-entry pointer
-	ld hl,(rb_regptr)
+;; One pass, everything in registers: IY = the sprite, HL = the entry being
+;; written (in field order); in the alternate set HL' = registry slot,
+;; B' = slots left, C' = entries so far, E' = kind, D' = page.  IX is not used.
+rb_sprite:				; (the alternate set is the current one here)
 	ld e,(hl)
 	inc hl
-	ld d,(hl)			; DE = sp
+	ld d,(hl)
 	inc hl
-	ld (rb_regptr),hl
-	pop hl				; restore frame-entry pointer
-	push de
-	pop ix				; IX = sp
+	ld iyl,e
+	ld iyh,d			; IY = sp
 
 	;; if ( !initialized || !active ) continue;
-	ld a,(ix+5)			; CPC flags @ +5
+	ld a,(iy+5)			; CPC flags @ +5
 	and 0x03			; bits 0,1 = initialized, active
 	cp 0x03
-	jp nz,rb_skip
+	jp nz,rb_skip_alt
 
-	ld a,(ix+4)			; r0 = ypos >> 3   (ypos 8-bit)
+	;; kind bit 7: ismask = ( type_ptr == JSP_TYPE_MASK2 / _IMASK )
+	ld e,0
+	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
+	ld a,(iy+8)
+	cp _JSP_TYPE_IMASK % 256
+	jr nz,rb_kind0
+	ld a,(iy+9)
+	cp _JSP_TYPE_IMASK / 256
+	ELSE
+	ld a,(iy+8)
+	cp _JSP_TYPE_MASK2 % 256
+	jr nz,rb_kind0
+	ld a,(iy+9)
+	cp _JSP_TYPE_MASK2 / 256
+	ENDIF
+	jr nz,rb_kind0
+	ld e,0x80			; E' = kind
+rb_kind0:
+	exx
+
+	;; ---- rows: B = first, C = last ----
+	ld a,(iy+4)			; ypos
+	ld c,a
 	rrca
 	rrca
 	rrca
 	and 0x1F
-	ld (rb_r0),a
-	ld e,(ix+2)			; c0 = xpos >> JSP_PPB_SHIFT (xpos 16-bit)
-	ld d,(ix+3)			; (use DE, not HL: HL is the frame write ptr)
-	REPT JSP_PPB_SHIFT		; ppb=8 -> 3, ppb=4 -> 2, ppb=2 -> 1
-	srl d
-	rr e
-	ENDR
-	ld a,e				; its low byte: no cap
-	ld (rb_c0),a
-	ld a,(ix+2)			; xrot = xpos & JSP_XROT_MASK (low byte; FAST forces 0)
-	and JSP_XROT_MASK
-	ld (rb_xrot),a
-	ld a,(ix+4)			; yrot = ypos & 7
-	and 7
-	ld (rb_yrot),a
-	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
-	ld bc,_JSP_TYPE_IMASK		; ismask2 = (type_ptr == JSP_TYPE_IMASK)
-	ELSE
-	ld bc,_JSP_TYPE_MASK2		; ismask2 = (type_ptr == JSP_TYPE_MASK2)
-	ENDIF
-	ld a,(ix+8)
-	cp c
-	jr nz,rb_notmask
-	ld a,(ix+9)
-	cp b
-	jr nz,rb_notmask
-	ld a,1
-	jr rb_setmask
-rb_notmask:
-	xor a
-rb_setmask:
-	ld (rb_ismask2),a
-
-	;; r1 = r0 + (yrot ? rows : rows-1).  When yrot==0 the sprite is
-	;; cell-aligned and spans exactly `rows` cell-rows, so the extra bottom
-	;; row must NOT be composited (its lines would read past the column's
-	;; 8-line trailing pad).
-	ld a,(ix+0)			; rows
-	ld c,a
-	ld a,(rb_yrot)
-	or a
-	ld a,c				; A = rows (ld a,c does not affect flags)
+	ld b,a				; r0 = ypos >> 3
+	ld a,c
+	and 0x07			; yrot
+	ld a,(iy+0)			; rows (the flags stay)
 	jr nz,rb_r1
-	dec a				; aligned (yrot==0): rows-1
-rb_r1:
-	ld c,a
-	ld a,(rb_r0)
-	add a,c
-	ld d,a				; D = r1
-	;; w = c1 - c0 = xrot ? W : W-1.  W = cols normally; in MONO each 1bpp
-	;; source column spans 2 Mode-1 screen cells, so W = 2*cols (8 bits).
-	ld a,(ix+1)			; cols
-	REPT JSP_MONO_DBL		; MONO: W = 2*cols (1bpp col -> 2 Mode-1 cells)
-	add a,a
-	ENDR
-	ld c,a				; C = W
-	ld a,(rb_xrot)
-	or a
-	ld a,c				; A = W  (does not affect flags)
-	jr nz,rb_wset
-	dec a				; aligned: W-1
-rb_wset:
-	ld (rb_w),a
-	ld c,a
-	ld a,(rb_c0)
-	add a,c
-	ld e,a				; E = c1
-	call rb_visible			; the visible rectangle
-	jp c,rb_skip			; nothing visible: no entry
-
-	;; --- write the 16-byte frame entry sequentially (HL = fs) ---
-	ld a,(rb_vr0)			; +0 rmin
-	ld (hl),a
+	dec a				; aligned (yrot == 0): rows - 1.  The sprite spans
+rb_r1:					; exactly `rows` rows: the extra bottom row must
+	add a,b				; NOT be composited (it would read past the
+	ld c,a				; column's trailing pad).  r1 may wrap: 8 bits
+	ld e,(iy+12)
+	ld d,(iy+13)			; DE = sp->clip
+	ld a,d
+	or e
+	jr z,rb_rows_screen		; no clip rectangle
+	ex de,hl			; HL = clip, DE = the entry
+	ld a,(hl)			; clip->row
 	inc hl
-	ld c,a
-	ld a,(rb_vr1)			; +1 nrows = vr1 - vr0 + 1
-	sub c
+	inc hl
+	inc hl
+	add a,(hl)			; er = clip->row + clip->height (8 bits)
+	dec hl
+	dec hl
+	dec hl
+	cp (hl)
+	jp z,rb_rows_none		; er == clip->row
+	jp c,rb_rows_none		; er < clip->row
+	dec a
+	cp c
+	jr nc,rb_rmax
+	ld c,a				; rmax = er - 1
+rb_rmax:
+	ld a,b
+	cp (hl)
+	jr nc,rb_rmin
+	ld b,(hl)			; rmin = clip->row
+rb_rmin:
+	ex de,hl			; HL = the entry
+rb_rows_screen:
+	ld a,24
+	cp c
+	jr nc,rb_rows
+	ld c,a				; rmax = 24
+rb_rows:
+	ld a,c
+	sub b
+	jp c,rb_skip			; rmax < rmin: nothing visible
 	inc a
-	ld (hl),a
+	ld (hl),b			; +0 rmin
 	inc hl
-	ld c,(ix+4)			; +2/3 gv = pixels - ypos*(cs>>3)
-	ld b,0				; BC = ypos (cs>>3 == 1: load1 / imask)
+	ld (hl),a			; +1 nrows = rmax - rmin + 1
+	inc hl
+
+	;; ---- +2/3 gv = pixels - ypos * ( cs >> 3 ) ----
+	ld c,(iy+4)
+	ld b,0				; BC = ypos (LOAD1, IMASK: 1 byte per line)
 	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
-	; _IMASK cs=8 -> ypos (no doubling)
 	ELSE
-	ld a,(rb_ismask2)
-	or a
+	exx
+	bit 7,e				; MASK2: 2 bytes per line
+	exx
 	jr z,rb_gv
-	sla c				; mask2: ypos * 2
-	rl b
+	sla c
+	rl b				; BC = ypos * 2
 rb_gv:
 	ENDIF
-	ld a,(ix+6)			; pixels lo
+	ld a,(iy+6)
 	sub c
 	ld (hl),a
 	inc hl
-	ld a,(ix+7)			; pixels hi - borrow
+	ld a,(iy+7)
 	sbc a,b
 	ld (hl),a
 	inc hl
-	ld a,(rb_vc0)			; +4 cmin
-	ld (hl),a
+
+	;; ---- columns: E = c0, D = w, then B = first cell, C = last ----
+	ld e,(iy+2)
+	ld d,(iy+3)
+	REPT JSP_PPB_SHIFT		; c0 = xpos >> PPB_SHIFT (16 bits), low byte
+	srl d
+	rr e
+	ENDR
+	ld a,(iy+2)
+	and JSP_XROT_MASK		; xrot (FAST: 0)
+	ld b,a
+	add a,a
+	add a,_jsp_rottbl/256 - 2	; page = jsp_rottbl>>8 + 2*xrot - 2
+	exx
+	ld d,a				; D' = page
+	exx
+	ld a,(iy+1)			; cols
+	REPT JSP_MONO_DBL		; MONO: W = 2*cols (1bpp col -> 2 Mode-1 cells)
+	add a,a
+	ENDR
+	inc b
+	dec b
+	jr nz,rb_rot
+	dec a				; aligned: w = W - 1
+	jr rb_w
+rb_rot:					; rotated: w = W, kind bit 6
+	IF JSP_MONO_DBL
+	bit 7,(iy+1)			; MONO: 2 * cols >= 256 has no spill column
+	jr nz,rb_w
+	ENDIF
+	exx
+	set 6,e
+	exx
+rb_w:
+	ld d,a				; D = w
+	add a,e
+	ld c,a				; C = c1 = c0 + w (8 bits)
+	ld b,e				; B = c0
+	IF JSP_GEOM_CELLSHIFT > 0
+	cp b
+	jp c,rb_cols_none		; c1 < c0: no byte column (8-bit wrap)
+	REPT JSP_GEOM_CELLSHIFT		; byte columns -> cell columns
+	srl b
+	srl c
+	ENDR
+	ENDIF
+	push de				; D = w, E = c0
+	ld e,(iy+12)
+	ld d,(iy+13)			; DE = sp->clip
+	ld a,d
+	or e
+	jr z,rb_cols_screen		; no clip rectangle
+	ex de,hl			; HL = clip, DE = the entry
 	inc hl
-	ld c,a
-	ld a,(rb_vc1)			; +5 ncols = vc1 - vc0 + 1
-	sub c
+	ld a,(hl)			; clip->col
+	inc hl
+	add a,(hl)			; ec = clip->col + clip->width (8 bits)
+	dec hl
+	cp (hl)
+	jp z,rb_cols_none_clip		; ec == clip->col
+	jp c,rb_cols_none_clip		; ec < clip->col
+	dec a
+	cp c
+	jr nc,rb_cmax
+	ld c,a				; cmax = ec - 1
+rb_cmax:
+	ld a,b
+	cp (hl)
+	jr nc,rb_cmin
+	ld b,(hl)			; cmin = clip->col
+rb_cmin:
+	ex de,hl			; HL = the entry
+rb_cols_screen:
+	pop de				; D = w, E = c0
+	ld a,JSP_GEOM_COLS - 1
+	cp c
+	jr nc,rb_cols
+	ld c,a				; cmax = COLS - 1
+rb_cols:
+	ld a,c
+	sub b
+	jp c,rb_cols_none		; cmax < cmin: nothing visible
 	inc a
-	ld (hl),a
+	ld (hl),b			; +4 cmin
+	inc hl
+	ld (hl),a			; +5 ncols = cmax - cmin + 1
 	inc hl
 	inc hl				; +6/7 next: set by the redraw
 	inc hl
-	ld a,(rb_ismask2)		; +8 kind: bit 7 = mask, bit 6 = rotated
-	rrca				; 1 -> 0x80
-	ld c,a
-	ld a,(rb_xrot)
-	or a
-	jr z,rb_kind
-	IF JSP_MONO_DBL
-	bit 7,(ix+1)			; MONO: 2 * cols >= 256 has no spill column
-	jr nz,rb_kind
-	ENDIF
-	set 6,c
-rb_kind:
-	ld (hl),c
+	exx
+	ld a,e
+	exx
+	ld (hl),a			; +8 kind
 	inc hl
 	inc hl				; +9/10 rowgraph: set by the redraw
 	inc hl
 	IFDEF JSP_CELL_MODEL_PIXEL
-	ld a,(rb_c0)			; +11 c0
+	ld (hl),e			; +11 c0
 	ELSE
-	ld a,(rb_c0)			; +11 dj = cmin - c0
-	ld c,a
-	ld a,(rb_vc0)
-	sub c
+	ld a,b
+	sub e
+	ld (hl),a			; +11 dj = cmin - c0
 	ENDIF
-	ld (hl),a
 	inc hl
-	ld a,(rb_w)			; +12 w = c1 - c0
-	ld (hl),a
+	ld (hl),d			; +12 w
 	inc hl
-	ld a,(rb_xrot)			; +13 page = jsp_rottbl>>8 + 2*xrot - 2
-	add a,a
-	add a,_jsp_rottbl/256 - 2
-	ld (hl),a
-	inc hl
-	ld a,(ix+0)			; +14/15 rowstride = (rows+1)*cs
-	inc a				; rows + 1 (8 bits)
-	ld c,a
-	ld b,0				; BC = rows + 1
-	sla c
-	rl b				; * 2
-	sla c
-	rl b				; * 4
-	sla c
-	rl b				; * 8
-	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
-	; _IMASK cs=8 -> rowstride = (rows+1)*8 (no *16)
-	ELSE
-	ld a,(rb_ismask2)
-	or a
-	jr z,rb_rowstride
-	sla c
-	rl b				; * 16 for mask2
-rb_rowstride:
-	ENDIF
-	;; columns sit a full 8-line cell apart, so the stride is exactly
-	;; (rows+1)*cs (no correction).  The matching 8-line trailing pad per
-	;; column is emitted by tools/gfxgen.pl --platform cpc (RAGE1-compatible layout).
-	ld (hl),c
-	inc hl
-	ld (hl),b
-	inc hl				; HL now -> next frame entry
-
-	ld a,(rb_n)			; n++
-	inc a
-	ld (rb_n),a
-
-rb_skip:
-	ld a,(rb_count)
-	dec a
-	ld (rb_count),a
-	jp nz,rb_loop
-
-rb_finish:
-	ld a,(rb_n)			; jsp_frame_count = n
-	ld (_jsp_frame_count),a
-	pop ix
-	ret
-
-;; ---- rb_visible: the sprite's visible rectangle ----
-;; In: IX = sprite, (rb_r0) = r0, D = r1, (rb_c0) = c0, E = c1 (byte columns).
-;; Out: rb_vr0 / rb_vr1 (rows), rb_vc0 / rb_vc1 (cell columns), CY if the
-;; rectangle is empty (see the C reference above).  Preserves HL, IX.
-rb_visible:
-	ld a,(rb_r0)
-	ld (rb_vr0),a
+	exx
 	ld a,d
-	ld (rb_vr1),a
-	ld a,e
-	ld b,a				; B = c1
-	ld a,(rb_c0)
-	IF JSP_GEOM_CELLSHIFT > 0
-	cp b
-	jr z,rb_vis_c
-	ccf
-	ret c				; c1 < c0: no byte column (8-bit wrap)
-rb_vis_c:
+	exx
+	ld (hl),a			; +13 page
+	inc hl
+	;; +14/15 rowstride = (rows+1)*cs.  Columns sit a full 8-line cell apart,
+	;; so the stride is exactly that (no correction); the matching 8-line
+	;; trailing pad per column is emitted by tools/gfxgen.pl --platform cpc.
+	;; v = (rows + 1) & 0xFF rotated left 3 times holds the two bytes of
+	;; v * 8: its bits 7-3 are the low byte, bits 2-0 the high one (4 times
+	;; and bits 7-4, 3-0 for v * 16).
+	ld a,(iy+0)
+	inc a
+	rlca
+	rlca
+	rlca
+	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
+	ELSE
+	exx
+	bit 7,e
+	exx
+	jr z,rb_stride8
+	rlca				; mask2: * 16
+	ld c,a
+	and 0xF0
+	ld (hl),a
+	inc hl
+	ld a,c
+	and 0x0F
+	jp rb_stride
 	ENDIF
-	REPT JSP_GEOM_CELLSHIFT
-	srl a
-	srl b
-	ENDR
-	ld (rb_vc0),a
-	ld a,b
-	ld (rb_vc1),a
-	ld c,(ix+12)
-	ld b,(ix+13)			; BC = sp->clip
-	ld a,b
-	or c
-	jr z,rb_vis_screen		; no clip rect
-	push hl
-	ld h,b
-	ld l,c				; HL = rect (+0 row +1 col +2 width +3 height)
-	ld b,(hl)			; B = clip->row
-	inc hl
-	inc hl
-	inc hl
-	ld a,(hl)
-	add a,b				; er = row + height (8 bits)
-	cp b
-	jr z,rb_vis_empty_pop		; er <= clip->row: no row inside
-	jr c,rb_vis_empty_pop
-	dec a
-	ld c,a				; C = er - 1
-	ld a,(rb_vr1)
-	cp c
-	jr c,rb_vis_r1
-	ld a,c
-	ld (rb_vr1),a			; vr1 = min( r1, er - 1 )
-rb_vis_r1:
-	ld a,(rb_vr0)
-	cp b
-	jr nc,rb_vis_r0
-	ld a,b
-	ld (rb_vr0),a			; vr0 = max( r0, clip->row )
-rb_vis_r0:
-	dec hl
-	dec hl				; HL -> col
-	ld b,(hl)			; B = clip->col
-	inc hl
-	ld a,(hl)
-	add a,b				; ec = col + width (8 bits)
-	cp b
-	jr z,rb_vis_empty_pop
-	jr c,rb_vis_empty_pop
-	dec a
-	ld c,a				; C = ec - 1
-	ld a,(rb_vc1)
-	cp c
-	jr c,rb_vis_c1
-	ld a,c
-	ld (rb_vc1),a			; vc1 = min( c1 cell, ec - 1 )
-rb_vis_c1:
-	ld a,(rb_vc0)
-	cp b
-	jr nc,rb_vis_c0
-	ld a,b
-	ld (rb_vc0),a			; vc0 = max( c0 cell, clip->col )
-rb_vis_c0:
-	pop hl
-rb_vis_screen:
-	ld a,(rb_vr1)			; vr1 = min( vr1, 24 )
-	cp 25
-	jr c,rb_vis_rows
-	ld a,24
-	ld (rb_vr1),a
-rb_vis_rows:
-	ld a,(rb_vc1)			; vc1 = min( vc1, COLS - 1 )
-	cp JSP_GEOM_COLS
-	jr c,rb_vis_cols
-	ld a,JSP_GEOM_COLS - 1
-	ld (rb_vc1),a
-rb_vis_cols:
-	ld a,(rb_vr0)
+rb_stride8:
 	ld c,a
-	ld a,(rb_vr1)
-	cp c				; CY if vr1 < vr0
-	ret c
-	ld a,(rb_vc0)
-	ld c,a
-	ld a,(rb_vc1)
-	cp c				; CY if vc1 < vc0
-	ret
-rb_vis_empty_pop:
-	pop hl
-	scf
-	ret
+	and 0xF8
+	ld (hl),a
+	inc hl
+	ld a,c
+	and 0x07
+rb_stride:
+	ld (hl),a
+	inc hl				; HL -> the entry of the next visible sprite
 
-	section data_compiler
-rb_vr0:		db 0
-rb_vr1:		db 0
-rb_vc0:		db 0
-rb_vc1:		db 0
-rb_w:		db 0
-rb_count:	db 0
-rb_regptr:	dw 0
-rb_n:		db 0
-rb_r0:		db 0
-rb_c0:		db 0
-rb_xrot:	db 0
-rb_yrot:	db 0
-rb_ismask2:	db 0
+	exx
+	inc c				; n++
+	dec b
+	jp nz,rb_sprite
+	jp rb_done
+
+rb_rows_none:
+	ex de,hl			; HL = the entry
+	jp rb_skip
+rb_cols_none_clip:
+	ex de,hl			; HL = the entry
+	pop de
+rb_cols_none:
+	dec hl				; rmin, nrows and gv are stored, but the entry
+	dec hl				; is not taken: HL back to its start
+	dec hl
+	dec hl
+rb_skip:
+	exx
+rb_skip_alt:
+	dec b
+	jp nz,rb_sprite
+rb_done:
+	ld a,c				; jsp_frame_count = n
+	exx				; return in the register set of the caller
+rb_count:
+	ld (_jsp_frame_count),a
+	ret
 
 	ENDIF			; JSP_TARGET_CPC
