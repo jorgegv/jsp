@@ -557,11 +557,10 @@ cc_nr_top:
 	ld b,a				; BC = pixel address of line 0
 	jp dk_mask2_n			; (lib/zx/jsp_draw_direct.asm)
 
-;; kernel MASK2 no rotation, looped: 59 T per byte
+;; kernel MASK2 no rotation, unrolled: 46 T per byte
 ;; In: HL = graphic, (mask, graph) pairs, DE = cc_scratch
 cc_k_m2n:
-	ld b,8
-cc_k_m2n_loop:
+	REPT 8
 	ld a,(de)
 	and (hl)
 	inc hl
@@ -569,7 +568,7 @@ cc_k_m2n_loop:
 	inc hl
 	ld (de),a
 	inc de
-	djnz cc_k_m2n_loop
+	ENDR
 	jp cc_next
 
 ;; the dummy column of LOAD1: 0s
