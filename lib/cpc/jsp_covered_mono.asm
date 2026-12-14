@@ -23,11 +23,11 @@
 ;;   parity 0 (high 4 px):  eg = g & 0xF0          em = (m&0xF0)|((m&0xF0)>>4)
 ;;   parity 1 (low  4 px):  eg = (g & 0x0F) << 4   em = ((m&0x0F)<<4)|(m&0x0F)
 ;;
-;; struct jsp_sprite_frame layout (16 bytes), offsets used here:
-;;   +0 r0  +1 c0  +2 r1  +3 c1  +4 cs  +5 ismask2  +6 rottbl_msb
-;;   +7 cols  +8 vr0  +9 vr1  +10 base(w)  +12 rowstride(w)  +14 vc0  +15 vc1
-;; (the visible rectangle, in the color, color_mask and clip fields of
-;; include/jsp.h's struct: see lib/cpc/jsp_frame.asm)
+;; Frame entry fields (lib/cpc/jsp_frame.asm), offsets used here:
+;;   +0 rmin  +1 nrows  +2 gv(w)  +4 cmin  +5 ncols  +8 kind  +9 rowgraph(w)
+;;   +11 dj (byte cell) / c0 (pixel cell)  +12 w  +13 page  +14 rowstride(w)
+;; The source column of screen column j is j >> 1; it is the spill column
+;; (src_col >= cols, transparent) iff kind bit 6 and j == w.
 
 	IFDEF JSP_TARGET_CPC
 	IFDEF CPC_MODE1_MONO
@@ -70,22 +70,34 @@ _jsp_redraw_covered_cell:
 	ld a,(_jsp_frame_count)
 	or a
 	jp z,cc_row_ready
-	ld b,a
+	ld b,a				; B = frame entries
+	ld a,(cc_row)			; row * 8 and row * 16 (row <= 24)
+	ld l,a
+	ld h,0
+	add hl,hl
+	add hl,hl
+	add hl,hl
+	ld (cc_r8),hl
+	add hl,hl
+	ld (cc_r16),hl
 	ld hl,_jsp_frame_sprites
-	ld iy,_jsp_cc_row_active
+	ld iy,_jsp_cc_row_active	; IY = write pointer
 cc_sweep:
-	push hl
-	ld de,8
-	add hl,de			; HL -> vr0, the first visible row
 	ld a,(cc_row)
-	cp (hl)				; CF if row < vr0
-	jr c,cc_sweep_skip_pop
-	inc hl				; HL -> vr1
-	cp (hl)				; row vs vr1: CF if row<vr1, Z if ==
-	pop hl
+	sub (hl)			; row - rmin
+	inc hl
+	cp (hl)				; below nrows?
 	jr c,cc_sweep_hit
-	jr nz,cc_sweep_skip		; row > vr1
+	ld de,15
+	add hl,de			; HL -> the next entry
+	djnz cc_sweep
+	jp cc_row_ready
 cc_sweep_hit:
+	inc hl
+	ld e,(hl)
+	inc hl
+	ld d,(hl)			; DE = gv
+	inc hl				; HL -> +4 cmin
 	ld (iy+0),l
 	ld (iy+1),h
 	inc iy
@@ -93,12 +105,26 @@ cc_sweep_hit:
 	ld a,(cc_row_active_n)
 	inc a
 	ld (cc_row_active_n),a
-	jr cc_sweep_skip
-cc_sweep_skip_pop:
+	push bc
+	ld bc,4
+	add hl,bc			; HL -> +8 kind
+	ld a,(hl)
+	inc hl				; HL -> +9 rowgraph
+	push hl
+	ld hl,(cc_r8)
+	add a,a				; carry: MASK2, cs = 16
+	jr nc,cc_sweep_cs
+	ld hl,(cc_r16)
+cc_sweep_cs:
+	add hl,de			; rowgraph = gv + row * cs
+	ex de,hl
 	pop hl
-cc_sweep_skip:
-	ld de,16
-	add hl,de
+	ld (hl),e
+	inc hl
+	ld (hl),d			; HL -> +10
+	ld bc,6
+	add hl,bc			; HL -> the next entry
+	pop bc
 	djnz cc_sweep
 cc_row_ready:
 
@@ -118,17 +144,19 @@ cc_comp_loop:
 	inc hl
 	ld (cc_slot),hl
 	push de
-	pop ix				; IX = frame sprite
+	pop ix				; IX -> the entry's +4: (ix+0) cmin, (ix+1)
+					; ncols, (ix+4) kind, (ix+5) rowgraph, (ix+7)
+					; dj / c0, (ix+8) w, (ix+9) page, (ix+10)
+					; rowstride (the kernels preserve IX)
 
-	;; the cell is visible in the sprite: vc0 <= col <= vc1 (cell columns)
+	;; the cell is visible in the sprite: (col - cmin) < ncols
 	ld a,(cc_col)
-	cp (ix+14)			; CF if col < vc0
-	jp c,cc_comp_next
-	cp (ix+15)			; col vs vc1: CF if col<vc1, Z if ==
-	jr c,cc_col_vis
-	jp nz,cc_comp_next		; col > vc1
-cc_col_vis:
+	sub (ix+0)
+	cp (ix+1)
+	jp nc,cc_comp_next
+	ld (cc_j),a			; col - cmin (byte cell: j is that + dj)
   IFDEF JSP_CELL_MODEL_PIXEL
+	ld a,(cc_col)
 	REPT JSP_GEOM_CELLSHIFT		; B0 = cc_col << CELLSHIFT
 	add a,a
 	ENDR
@@ -173,24 +201,9 @@ cc_col_ok:
 cc_seeded:
 
 ;; ==== MONO compositing slice ========================================
-	;; i = row - r0  (constant across the cell's Mode-1 byte-columns)
-	ld a,(cc_row)
-	sub (ix+0)
-	ld (cc_i),a
-
-	;; base_i = base + i*cs  (line offset, source column 0)
-	ld l,(ix+10)
-	ld h,(ix+11)			; HL = base
-	ld a,(cc_i)
-	or a
-	jr z,mono_no_i
-	ld b,a
-	ld d,0
-	ld e,(ix+4)			; DE = cs
-mono_i_add:
-	add hl,de
-	djnz mono_i_add
-mono_no_i:
+	;; base_i = rowgraph: the graphic of the row, source column 0
+	ld l,(ix+5)
+	ld h,(ix+6)
 	ld (mono_basei),hl
 
   IFDEF JSP_CELL_MODEL_PIXEL
@@ -213,13 +226,12 @@ mono_kloop:
 	ld hl,mono_k
 	ld a,(mono_bcol)
 	add a,(hl)			; bc = B0 + k
-	cp (ix+1)			; bc vs c0
+	sub (ix+7)			; j = bc - c0
 	jp c,mono_knext			; bc < c0 -> not covered
-	cp (ix+3)			; bc vs c1
-	jp z,mono_kin
-	jp nc,mono_knext		; bc > c1 -> not covered
+	cp (ix+8)			; j vs w
+	jr z,mono_kin
+	jp nc,mono_knext		; j > w: bc > c1 -> not covered
 mono_kin:
-	sub (ix+1)			; cc_j = bc - c0
 	ld (cc_j),a
 	call mono_slice_body
 mono_knext:
@@ -230,8 +242,8 @@ mono_knext:
 	jp c,mono_kloop
 	jp cc_comp_next
   ELSE
-	ld a,(cc_col)			; j = col - c0
-	sub (ix+1)
+	ld a,(cc_j)			; j = col - cmin + dj
+	add a,(ix+7)
 	ld (cc_j),a
 	ld hl,cc_scratch
 	ld (mono_dst),hl
@@ -241,7 +253,7 @@ mono_knext:
 
 ;; ---- mono_slice_body --------------------------------------------------
 ;; Composite one Mode-1 byte-column: inputs cc_j (screen-col index = bc-c0),
-;; cc_i / mono_basei, mono_dst (scratch slot), IX = frame sprite.  Expands the
+;; mono_basei, mono_dst (scratch slot), IX = frame entry +4.  Expands the
 ;; "this" + "left" 1bpp nibbles to Mode-1 and calls the middle kernel.
 ;; call/ret; the kernels preserve IX.
 mono_slice_body:
@@ -249,20 +261,25 @@ mono_slice_body:
 	ld a,(cc_j)
 	and 1
 	ld (mono_par),a			; this parity
+	;; src_col >= cols (the spill column, transparent) iff kind bit 6 and
+	;; j == w (lib/cpc/jsp_frame.asm)
+	bit 6,(ix+4)
+	jr z,mono_this_real
 	ld a,(cc_j)
-	srl a				; A = src_col = j>>1
-	cp (ix+7)			; src_col vs cols: CF if src_col < cols
-	jr c,mono_this_real
+	cp (ix+8)
+	jr nz,mono_this_real
 	ld de,mono_this			; src_col >= cols -> transparent spill
 	call mono_fill_transparent
 	jr mono_this_done
 mono_this_real:
+	ld a,(cc_j)
+	srl a				; A = src_col = j>>1
 	ld hl,(mono_basei)		; HL = base_i + src_col*rowstride
 	or a
 	jr z,mono_this_noadd
 	ld b,a
-	ld e,(ix+12)
-	ld d,(ix+13)			; DE = rowstride
+	ld e,(ix+10)
+	ld d,(ix+11)			; DE = rowstride
 mono_this_radd:
 	add hl,de
 	djnz mono_this_radd
@@ -286,8 +303,8 @@ mono_this_done:
 	or a
 	jr z,mono_left_noadd
 	ld b,a
-	ld e,(ix+12)
-	ld d,(ix+13)
+	ld e,(ix+10)
+	ld d,(ix+11)
 mono_left_radd:
 	add hl,de
 	djnz mono_left_radd
@@ -306,9 +323,8 @@ mono_left_done:
 	ld bc,(mono_dst)
 	ld hl,mono_this
 	ld de,mono_left
-	ld a,(ix+5)			; ismask2
-	or a
-	ld a,(ix+6)			; A = rotation page (the flags stay)
+	bit 7,(ix+4)			; kind: MASK2
+	ld a,(ix+9)			; A = rotation page (the flags stay)
 	jp nz,_JSP_DRAW_MASK2		; (its RET returns from mono_slice_body)
 	jp _JSP_DRAW_LOAD1
 
@@ -364,12 +380,11 @@ cc_do_draw:
 ;; ---- mono_expand_cell --------------------------------------------------
 ;; HL = 1bpp source cell ptr (line 0), DE = dest scratch, A = parity (0/1).
 ;; Expands 8 lines of the selected nibble to Mode-1 (pen 0/1).  ismask2 from
-;; (ix+5): load1 = 8 bytes (graph), mask2 = 16 bytes ((mask,graph) pairs).
+;; kind bit 7: load1 = 8 bytes (graph), mask2 = 16 bytes ((mask,graph) pairs).
 ;; Preserves IX; trashes A,BC,DE,HL.
 mono_expand_cell:
 	ld (mono_savepar),a
-	ld a,(ix+5)
-	or a
+	bit 7,(ix+4)			; kind: MASK2
 	jr nz,mono_exp_mask
 
 	;; --- load1: 8 lines, 1 graph byte each ---
@@ -450,10 +465,9 @@ mono_exp_m_lo:
 
 ;; ---- mono_fill_transparent --------------------------------------------
 ;; DE = dest scratch.  Fills a fully-transparent Mode-1 cell: load1 = 8x $00,
-;; mask2 = 8x ($FF,$00).  ismask2 from (ix+5).  Trashes A,B,DE.
+;; mask2 = 8x ($FF,$00).  MASK2: kind bit 7 (ix+4).  Trashes A,B,DE.
 mono_fill_transparent:
-	ld a,(ix+5)
-	or a
+	bit 7,(ix+4)			; kind: MASK2
 	jr nz,mft_mask
 	ld b,8				; load1: 8 zero graph bytes
 	xor a
@@ -512,11 +526,12 @@ cc_row:			db 0
 cc_col:			db 0
 cc_cell:		dw 0
 cc_covered:		db 0
-cc_i:			db 0
 cc_j:			db 0
 cc_loop_n:		db 0
 cc_slot:		dw 0
 cc_row_active_n:	db 0
+cc_r8:			dw 0		; row * 8 and row * 16, for the rowgraphs of the row
+cc_r16:			dw 0
 cc_scratch:		ds JSP_GEOM_COLBYTES*8	; 8 (byte/M2) or 16 (pixel M1)
 
 mono_basei:		dw 0
