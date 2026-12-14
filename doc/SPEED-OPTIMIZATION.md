@@ -148,12 +148,16 @@ SP1's 42,000 T of sprite moving.
 |                                             |      JSP |      SP1 |
 |---------------------------------------------|---------:|---------:|
 | Benchmark program image (code + data + bss) |  9,170 B |  7,530 B |
-| Fixed tables                                |  6,080 B | 13,612 B |
-| Total                                       | 15,250 B | 21,142 B |
+| Fixed tables                                |  6,080 B | 11,795 B |
+| Total                                       | 15,250 B | 19,325 B |
 
 JSP links every library module (SP1's figure only has the routines the
-benchmark uses), and SP1 additionally takes heap for its per-sprite
-structs, so the real gap is somewhat larger than the 5.9 KB shown.  This
+benchmark uses).  SP1's image already includes its 3,000-byte malloc heap
+for the per-sprite structs (`__malloc_block` in its bss), of which the
+benchmark's five sprites use about 1.2 KB.  (Corrected 2026-12-14: this
+table first gave SP1's fixed tables as 13,612 B, an addition error, and
+said the heap came on top; SP1's tables are 11,795 B, `0xD1ED-0xFFFF` per
+z88dk's `config_sp1.m4`.)  This
 is the number to protect: every technique below is costed in bytes as well
 as in T-states.
 
@@ -582,13 +586,15 @@ Memory, the same measure as [Memory at baseline](#memory-at-baseline):
 |                                             | JSP baseline | JSP final |      SP1 |
 |---------------------------------------------|-------------:|----------:|---------:|
 | Benchmark program image (code + data + bss) |      9,170 B |   9,957 B |  7,530 B |
-| Fixed tables                                |      6,080 B |   6,080 B | 13,612 B |
-| Total                                       |     15,250 B |  16,037 B | 21,142 B |
+| Fixed tables                                |      6,080 B |   6,080 B | 11,795 B |
+| Total                                       |     15,250 B |  16,037 B | 19,325 B |
 
 The optimized library costs 787 bytes more than the baseline (the unrolled
 direct kernels of stage 3, the unrolled kernels below the top sprite of
-stage 5, the tunings of stage 6) and stays 5,105 bytes below SP1, before
-SP1's per-sprite heap.
+stage 5, the tunings of stage 6) and stays 3,288 bytes below SP1 on this
+benchmark, SP1's heap included (corrected 2026-12-14, see
+[Memory at baseline](#memory-at-baseline); `doc/SP1-COMPARISON.md` has the
+detail).
 
 With a registry of 255 sprites (600 random redraws under `z88dk-ticks`,
 the harness of the stage reviews, measured on the merged tree), a redraw
