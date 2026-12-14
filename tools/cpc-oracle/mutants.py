@@ -156,11 +156,12 @@ def apply(src_dir, dst_dir, fname, edits):
     return None
 
 
-def first_mismatch(pair, n, seed):
-    """Run oracle.py's full plan until the first mismatch: (op, kind, ints, it, why) or None."""
+def first_mismatch(pairs, n, seed):
+    """Run oracle.py's full plan until the first mismatch: (op, kind, ints, it, why) or None.
+    pairs: one per harness layout (oracle.LAYOUTS); scenario it runs in pairs[it % len]."""
     for op, kind, cnt, ints in oracle.plan(n, True):
         for it in range(cnt):
-            why = pair.scenario(op, kind, seed, it, ints)[0]
+            why = pairs[it % len(pairs)].scenario(op, kind, seed, it, ints)[0]
             if why:
                 return op, kind, ints, it, why
     return None
@@ -197,17 +198,21 @@ def main():
         verdict = None
         if not err:
             for cfg in cfgs:
-                tag = cfg.replace(':', '_')
-                if cfg not in olds:
-                    oracle.build(a.out, 'old_' + tag, a.src, cfg, 16)
-                    olds.add(cfg)
-                try:
-                    oracle.build(a.out, 'mut_' + tag, msrc, cfg, 16)
-                except SystemExit:
-                    err = 'mutated build failed for %s' % cfg
+                pairs = []
+                for lay in range(len(oracle.LAYOUTS)):
+                    tag = '%s_l%d' % (cfg.replace(':', '_'), lay)
+                    if tag not in olds:
+                        oracle.build(a.out, 'old_' + tag, a.src, cfg, 16, lay)
+                        olds.add(tag)
+                    try:
+                        oracle.build(a.out, 'mut_' + tag, msrc, cfg, 16, lay)
+                    except SystemExit:
+                        err = 'mutated build failed for %s' % cfg
+                        break
+                    pairs.append(diff.Pair(a.out, 'old_' + tag, 'mut_' + tag, cfg, a.seed))
+                if err:
                     break
-                pair = diff.Pair(a.out, 'old_' + tag, 'mut_' + tag, cfg, a.seed)
-                hit = first_mismatch(pair, a.n, a.seed)
+                hit = first_mismatch(pairs, a.n, a.seed)
                 if hit:
                     op, kind, ints, it, why = hit
                     verdict = 'CAUGHT    %-13s %s/%s%s #%d: %s' % (

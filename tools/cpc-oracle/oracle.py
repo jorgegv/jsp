@@ -13,6 +13,10 @@ exit status 1 on any mismatch.
 and interrupts 2n);
 registry sizes other than the first run the kinds regfull, samerow, piled,
 chain and defer only.
+
+Every configuration and registry size is built in the harness layouts of
+LAYOUTS (where the C arrays cross a page boundary, and where the library's own
+code and data fall); scenario i of a kind runs in layout i % len(LAYOUTS).
 """
 import argparse
 import os
@@ -27,9 +31,20 @@ import diff
 import gen
 
 
-def build(out, name, src, cfg, regsize):
+# The harness layouts: bytes of jsp_sprite_registry (2-byte entries),
+# jsp_frame_sprites (16-byte entries) and jsp_cc_row_active (2-byte entries)
+# before the page boundary each one crosses, so the boundary falls after those
+# bytes (in the first entry, or between two), and bytes of padding between the
+# harness and the library (which moves the library's code and data)
+LAYOUTS = [(15, 13, 11, 0), (6, 5, 4, 7), (1, 9, 1, 3), (10, 2, 3, 12)]
+
+
+def build(out, name, src, cfg, regsize, layout=0):
     mode, cm = cfg.split(':')
-    r = subprocess.run([os.path.join(here, 'build.sh'), out, name, src, mode, cm, '-DREGSIZE=%d' % regsize],
+    kr, kf, kc, pad = LAYOUTS[layout]
+    opts = ['-DREGSIZE=%d' % regsize, '-DREG_ADDR=0x%04X' % (0x3100 - kr), '-DFS_ADDR=0x%04X' % (0x3200 - kf),
+            '-DCRA_ADDR=0x%04X' % (0x4300 - kc), '-DCODE_PAD=%d' % pad]
+    r = subprocess.run([os.path.join(here, 'build.sh'), out, name, src, mode, cm] + opts,
                        capture_output=True, text=True)
     if r.returncode != 0:
         print('BUILD FAILED %s %s:\n%s%s' % (name, cfg, r.stdout, r.stderr))
@@ -63,15 +78,17 @@ def main():
     t0 = time.time()
     for cfg in a.configs.split():
         for ri, rs in enumerate(int(x) for x in a.regsizes.split()):
-            tag = '%s_%s_r%d' % (cfg.replace(':', '_'), 'x', rs)
-            oldn, newn = 'old_' + tag, 'new_' + tag
-            build(a.out, oldn, a.old_src, cfg, rs)
-            build(a.out, newn, a.new_src, cfg, rs)
-            pair = diff.Pair(a.out, oldn, newn, cfg, a.seed)
+            pairs = []
+            for lay in range(len(LAYOUTS)):
+                tag = '%s_r%d_l%d' % (cfg.replace(':', '_'), rs, lay)
+                oldn, newn = 'old_' + tag, 'new_' + tag
+                build(a.out, oldn, a.old_src, cfg, rs, lay)
+                build(a.out, newn, a.new_src, cfg, rs, lay)
+                pairs.append(diff.Pair(a.out, oldn, newn, cfg, a.seed))
             fails = depth = cnt = 0
             to = tn = 0.0
             for op, kind, n, ints in plan(a.n, ri == 0):
-                f, d, x, y = diff.run_kind(pair, op, kind, n, a.seed, ints)
+                f, d, x, y = diff.run_kind(pairs, op, kind, n, a.seed, ints)
                 fails += f
                 cnt += n
                 depth = max(depth, d)

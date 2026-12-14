@@ -67,7 +67,7 @@ class Pair:
         self.old = Image(workdir, oldname, self.cfg)
         self.new = Image(workdir, newname, self.cfg)
         assert self.old.regsize == self.new.regsize
-        for k in ('_jsp_sprite_registry', '_jsp_frame_sprites', 'arg_sp', 'end_ix'):
+        for k in ('_jsp_sprite_registry', '_jsp_frame_sprites', '_jsp_cc_row_active', 'arg_sp', 'end_ix'):
             assert self.old.syms[k] == self.new.syms[k]
         self.base = cpco.base_memory(self.cfg, self.old.syms)
         self.unch = {}
@@ -250,16 +250,21 @@ class Pair:
         return op
 
 
-def run_kind(pair, op, kind, n, seed, ints=False, maxfail=3, out=sys.stdout):
+def run_kind(pairs, op, kind, n, seed, ints=False, maxfail=3, out=sys.stdout):
+    """pairs: one Pair, or a list (one per harness layout): scenario it runs in pairs[it % len]"""
+    if not isinstance(pairs, list):
+        pairs = [pairs]
+    pair = pairs[0]
     fails, depth, to, tn = 0, 0, 0.0, 0.0
     for it in range(n):
-        why, d, a, b = pair.scenario(op, kind, seed, it, ints)
+        why, d, a, b = pairs[it % len(pairs)].scenario(op, kind, seed, it, ints)
         depth, to, tn = max(depth, d), to + a, tn + b
         if why:
             fails += 1
             if fails <= maxfail:
-                print('MISMATCH cfg=%s op=%s kind=%s seed=%d it=%d%s: %s' % (
-                    pair.cfg.token, op, kind, seed, it, ' ints' if ints else '', '; '.join(why[:4])), file=out)
+                print('MISMATCH cfg=%s op=%s kind=%s seed=%d it=%d (layout %d)%s: %s' % (
+                    pair.cfg.token, op, kind, seed, it, it % len(pairs), ' ints' if ints else '',
+                    '; '.join(why[:4])), file=out)
     return fails, depth, to / max(n, 1), tn / max(n, 1)
 
 

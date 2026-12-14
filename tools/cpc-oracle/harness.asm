@@ -7,9 +7,12 @@
 ;;     the call with the arguments found at arg_*, and save IX, SP and AF' at the
 ;;     end (end_*) before stopping at entry_halt
 ;;   - stand-ins for what C provides in the real library: the variables and
-;;     tables sized by the registry (at FIXED addresses, each across a page
-;;     boundary: no code may assume a C array is page-aligned), the sprite types
-;;     and jsp_register_sprite (C semantics, preserves IX)
+;;     tables sized by the registry (each across a page boundary, at an address
+;;     set by the build: -DREG_ADDR, -DFS_ADDR, -DCRA_ADDR, the oracle's layouts;
+;;     no code may assume a C array is page-aligned), the sprite types and
+;;     jsp_register_sprite (C semantics, preserves IX)
+;;   - -DCODE_PAD=n bytes after the harness code, which move the library's code
+;;     and data by n bytes
 ;;   - the JSP table addresses of lib/jsp_data.c (CPC layout)
 ;;   - a legal user interrupt routine (entry_redraw_ei, diff.py --ints) that
 ;;     takes AF with EX AF,AF' and scribbles below the interrupted SP
@@ -76,6 +79,18 @@ ENDIF
 IFNDEF ROTTBL_PHASES
 	defc ROTTBL_PHASES = 7
 ENDIF
+IFNDEF REG_ADDR
+	defc REG_ADDR = 0x30F1		; REGSIZE*2 bytes, crosses 0x3100
+ENDIF
+IFNDEF FS_ADDR
+	defc FS_ADDR = 0x31F3		; REGSIZE*16 bytes, crosses 0x3200 inside an entry
+ENDIF
+IFNDEF CRA_ADDR
+	defc CRA_ADDR = 0x42F5		; REGSIZE*2 bytes, crosses 0x4300
+ENDIF
+IFNDEF CODE_PAD
+	defc CODE_PAD = 0
+ENDIF
 
 ;; lib/jsp_data.c, CPC layout
 	defc _jsp_rottbl = 0xB200
@@ -86,15 +101,15 @@ ENDIF
 	defc _jsp_imask_tbl = 0xB200 + ROTTBL_PHASES * 512
 
 ;; C-owned variables at fixed addresses (cpco.py reads them from the map)
-	defc _jsp_sprite_registry       = 0x30F1	; REGSIZE*2 bytes, crosses 0x3100
+	defc _jsp_sprite_registry       = REG_ADDR	; 0x3100 - 15 .. 0x3100 - 1
 	defc _jsp_sprite_registry_count = 0x3140
 	defc _JSP_TYPE_MASK2            = 0x3141
 	defc _JSP_TYPE_LOAD1            = 0x3142
 	defc _JSP_TYPE_IMASK            = 0x3143
 	defc _jsp_frame_count           = 0x3144
 	defc _jsp_current_rottbl_msb    = 0x3145
-	defc _jsp_frame_sprites         = 0x31F3	; REGSIZE*16 bytes, crosses 0x3200 inside an entry
-	defc _jsp_cc_row_active         = 0x42F5	; REGSIZE*2 bytes, crosses 0x4300
+	defc _jsp_frame_sprites         = FS_ADDR	; 0x3200 - 15 .. 0x3200 - 1
+	defc _jsp_cc_row_active         = CRA_ADDR	; 0x4300 - 15 .. 0x4300 - 1
 	defc arg_sp    = 0x4500
 	defc arg_x     = 0x4502			; 16-bit
 	defc arg_y     = 0x4504
@@ -273,3 +288,6 @@ _jsp_register_sprite:
 	inc a
 	ld (_jsp_sprite_registry_count),a
 	ret
+
+;; the library starts CODE_PAD bytes further on
+	defs CODE_PAD
