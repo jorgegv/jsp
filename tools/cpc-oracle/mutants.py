@@ -309,7 +309,9 @@ MUTANTS = [
     ('dc-kind-rot', 'jsp_draw_direct.asm', [(r'jp m,dc_load1_rot', 'jp p,dc_load1_rot', 1)], [A, '1:byte']),
     ('dc-tile', 'jsp_draw_direct.asm', [(r'add a,_jsp_btt % 256\n', 'add a,_jsp_btt % 256 + 2\n', 1)], [A, '1_imask:byte']),
     ('dc-tile-index', 'jsp_draw_direct.asm', [(r'(dc_mask:\n)\tadd hl,hl\n', r'\1', 1)], [A, '2_fast:byte']),
-    ('dc-tile-carry', 'jsp_draw_direct.asm', [(r'adc a,_jsp_btt / 256', 'ld a,_jsp_btt / 256\n\tadd a,h', 1)], [A, '2_fast:byte']),
+    # (the carry of the low-byte add is never set while the BTT starts a page,
+    # 0xA200: dropping it would be an equivalent mutant)
+    ('dc-tile-hi', 'jsp_draw_direct.asm', [(r'(\tld a,)h\n(\tadc a,_jsp_btt / 256)', r'\1l\n\2', 1)], [A, '2_fast:byte']),
     ('dc-m2nr-tile', 'jsp_draw_direct.asm', [(r'\tpop de(\t+; DE = background\n\tjp dk_mask2_n)', r'\tpop iy\n\tpush iy\n\tpop de\n\tinc de\1', 1)], [A, '2_fast:byte', '0_fast:byte']),
     ('dc-m2rot-tile', 'jsp_draw_direct.asm', [(r'(dc_mask2_rot:\n\tpush )de', r'\1hl', 1)], [A, '1:byte']),
     ('dc-l1nr-mul', 'jsp_draw_direct.asm', [(r'(dc_load1_nrn_mul:\n\tadd hl,de\n\tdec ixl\n\t)jr nz,dc_load1_nrn_mul', r'\1nop', 1)], ['2_fast:byte', '0:byte']),
