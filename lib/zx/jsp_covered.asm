@@ -304,6 +304,7 @@ cc_next:
 	pop hl				; where the scan goes on
 	pop bc
 	push bc				; B = L0 of the cell
+	jr z,cc_scan_top		; (the flags of dec (hl)) all below done
 cc_scan:
 	ld a,b
 	sub (hl)
@@ -320,11 +321,26 @@ cc_hit:					; A = col - cmin
 	ld e,(hl)			; DE -> the record's cell part
 	inc hl				; HL -> the next record
 	push hl
+	jr cc_record			; a record below the top one
+
+	;; the same scan, for the top record
+cc_scan_top:
+	ld a,b
+	sub (hl)
+	inc hl
+	cp (hl)
+	inc hl
+	jr c,cc_hit_t
+	inc hl
+	inc hl
+	jr cc_scan_top
+cc_hit_t:
+	ld d,(hl)
+	inc hl
+	ld e,(hl)
+	inc hl
+	push hl
 	ld c,a
-	ld a,(cc_n)
-	or a
-	ld a,c
-	jr nz,cc_record			; a record below the top one
 	;; the top one, MASK2: x-aligned through cc_record, rotated by the handler
 	inc de
 	inc de
