@@ -245,14 +245,19 @@ one configuration, and run the same call from the same random 64K image
 FTT, the type pointers, rotation and IMASK tables).  The C arrays the
 library shares with C (`jsp_sprite_registry`, `jsp_frame_sprites`,
 `jsp_cc_row_active`) each cross a page boundary, and every configuration is
-built in four harness layouts that put that boundary at different offsets
-(registry 15/6/1/10 bytes in, `jsp_frame_sprites` inside its first entry at
-field 13/5/9/2, `jsp_cc_row_active` 11/4/1/3 bytes in) and move the
-library's own code and data by 0/7/3/12 bytes; scenario i runs in layout
-i mod 4.  Afterwards (`diff.py`) the screen, the DTT, the return value, the
-registry and the sprite structs must be the same; IX, SP and AF' must be
-what the harness loaded (AF' only in runs without interrupts, whose routine
-changes it); and nothing else in the 64K may have changed (the image starts
+built in harness layouts derived from the map of a first build of NEW
+(`oracle.layouts()`): each moves the library's own code and data by a pad
+that puts one of its data objects (`cc_scratch`, the `mono_*` buffers,
+`rb_regptr`, `mr_rowptr`, every `rd_` / `cc_` / `defer_` word) across a
+page boundary, one layout per byte offset inside every object; there are
+16 at least, and round them the `jsp_frame_sprites` boundary falls after 1
+.. 16 bytes (every field of its first entry, then between two entries) and
+the registry's and `jsp_cc_row_active`'s after 1 .. 16 bytes too (20 to 58
+layouts per configuration).  The scenarios of a configuration go round the
+layouts one each in turn, across the whole plan.  Afterwards (`diff.py`)
+the screen, the DTT, the return value, the registry and the sprite structs
+must be the same; IX, SP and AF' must be what the harness loaded (AF'
+only in runs without interrupts, whose routine changes it); and nothing else in the 64K may have changed (the image starts
 from fixed pseudo-random bytes, so a stray write of any value shows).  It
 runs single redraws of 17 kinds of scenario
 (default, all dirty, sparse, no sprites, full registry, every sprite
@@ -273,22 +278,23 @@ the assembly of `lib/cpc`; the C modules it calls (`jsp_register_sprite`)
 are stood in for by the harness, and the C side (tiles, pool, init) is
 covered by the stress scenario.  `make cpc-oracle` on the baseline (OLD
 and NEW the same library): `ORACLE: PASS (81000 scenarios, 0 mismatches,
-619 s)`, deepest stack use 30 bytes.
+827 s)`, deepest stack use 30 bytes (619 s with the four fixed layouts it
+had before the map-driven ones).
 
 **2. Planted bugs** (`make cpc-oracle-mutants`,
-`tools/cpc-oracle/mutants.py`).  106 single-point bugs (86 written with the
-oracle, and 20 of the 21 the stage C0 review planted; its 21st is
-equivalent), each applied to a copy of `lib/cpc` and run against the
-pristine one in the configurations its code reaches: the DTT walk, the row
+`tools/cpc-oracle/mutants.py`).  119 single-point bugs (86 written with the
+oracle, 20 of the 21 the stage C0 review planted, its 21st being
+equivalent, and the 13 of the fix's verifier), each applied to a copy of
+`lib/cpc` and run against the pristine one in the configurations its code reaches: the DTT walk, the row
 tracking, the Mode-0 row padding, the background blit, the row sweep, the
 column and clip tests, the graph pointer, kernel dispatch, Model B's
 byte-column loop, every frame-entry field, the clip folding, the row-active
 cache, every clamp and mask of the dirty marking, the register call and
 return value, the screen blit, every kernel family (MASK2, LOAD1, IMASK,
 NR / LB / RB), the MONO expansion, and IX / AF' / below-SP hazards.  All
-106 are caught (`MUTANTS: PASS (106/106 caught, 0 survived, 0 errors,
-84 s)`).  The first run of the 86 caught 81: one survivor was an equivalent
-mutant (it only made the clip folding more conservative; replaced by one
+119 are caught (`MUTANTS: PASS (119/119 caught, 0 survived, 0 errors,
+229 s)`; 106 in 84 s with the four fixed layouts).  The first run of the
+86 caught 81: one survivor was an equivalent mutant (it only made the clip folding more conservative; replaced by one
 that does not), and the other four showed three blind spots of the oracle,
 now fixed (unregistered sprites were always generated with the registered
 flag set; clipped moves rarely crossed the edges of the clip rect; the
@@ -298,8 +304,11 @@ fixed (a library that relied on A = 0 or DE = 0 at entry passed), the C
 arrays sat at one address each (only one field of `jsp_frame_sprites`
 crossed a page), no deferred operation ran with interrupts on (a read below
 SP in `jsp_dtt_mark_rect` passed), and clip rects rarely had an edge
-exactly at the footprint's.  The list edits the baseline code by pattern, so
-each stage replaces the mutants of the code it rewrites with ones for the
+exactly at the footprint's.  The fix's verifier then showed that the four
+fixed harness layouts never put the library's own data across a page (three
+of its 13 mutants, 8-bit steps into `cc_scratch` and `jsp_frame_sprites`+11,
+survived): the layouts are map-driven since.  The list edits the baseline
+code by pattern, so each stage replaces the mutants of the code it rewrites with ones for the
 new code, keeping every category.
 
 **3. The stress scenario** (`tests/cpc/test_cpc_stress.c`, `make
@@ -328,7 +337,9 @@ registry and the tile table 2, `cc_scratch` 32, its Mode-0 pixel size);
 each layout is checked to put its objects on the boundary, runs with
 another interrupt period, and must give the baseline trail: a bug that one
 link layout hides (an 8-bit pointer step across a page) shows in
-another.  That is 39-91 layouts per configuration, 997 in all.  Mode 0 shapes
+another.  The last object of a section (the tile table, last in BSS) ends
+at the section's tail.  That is 41-91 layouts per configuration, 1027 in
+all.  Mode 0 shapes
 are narrower (tall 8x128 and wide 32x16 pixels instead of 16x128 and 64x16)
 so that the graphics fit the arena.  Planted bugs from the oracle's list are
 caught by it too (see the stage C0 log).
@@ -693,7 +704,9 @@ Tooling, anchors and baseline (branch `opt-cpc`):
 - `make cpc-oracle`: `ORACLE: PASS (81000 scenarios, 0 mismatches, 619 s)`,
   deepest stack use 30 bytes.
 - `make cpc-oracle-mutants`: `MUTANTS: PASS (106/106 caught, 0 survived,
-  0 errors, 84 s)`.
+  0 errors, 84 s)`; with the map-driven layouts and the fix verifier's 13:
+  `MUTANTS: PASS (119/119 caught, 0 survived, 0 errors, 229 s)`,
+  `cpc-oracle` `PASS (81000 scenarios, 0 mismatches, 827 s)`.
 - `make cpc-stress`: 18 of 18 `PASS`, three runs identical (trails
   recorded on the baseline library).
 - `make cpc-stress-layouts`: 18 of 18 `PASS`, 997 layouts in all (39-91
