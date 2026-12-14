@@ -418,7 +418,11 @@ position that puts a library table or object across a 256-byte page
 boundary, and every run must give the same trail: it catches bugs such as
 an 8-bit pointer step that one link layout hides.  With the stages 1-4
 library: `STRESS: PASS (1738 steps, hash E56759D5)` and `STRESS LAYOUTS:
-PASS (122 layouts)`.
+PASS (122 layouts)`.  With the final library (stages 1-6 merged): `STRESS:
+PASS (1738 steps, hash E56759D5)` and `STRESS LAYOUTS: PASS (226 layouts,
+1738 steps, hash E56759D5)`; the differential run `ACCEPT: 133080
+scenarios, 0 mismatches` and all 107 planted bugs of stages 5 and 6 (the
+implementers' and the reviewers') caught.
 
 During development every stage is also checked by a differential run under
 `z88dk-ticks`, which needs no emulator and does thousands of cases per
