@@ -84,7 +84,7 @@ class Knobs:
             self.clip, self.clip_weird = 1.0, 0.9
         elif k == 'huge':
             self.huge, self.edges = 0.5, 0.5
-            self.dirty = 0.6
+            self.dirty, self.dirty_rows = 0.6, 0.9
         elif k == 'samefp':
             self.xaligned, self.cellaligned, self.yaligned = 0.5, 0.5, 0.7
 
@@ -125,19 +125,15 @@ class Scenario:
     # ---- the pieces ----
     def gen_clip(self):
         c, r, k = self.cfg, self.rng, self.k
+        if r.random() < k.clip_weird * 0.3:
+            # empty at the top or left edge (row + height or col + width == 0),
+            # the other axis the whole screen
+            return [0, 0, c.cols, 0] if r.random() < 0.5 else [0, 0, 0, 25]
         if r.random() < k.clip_weird:
             row, col = r.randint(0, 255), r.randint(0, 255)
             w, h = r.choice([0, 0, 1, 255, r.randint(0, 255)]), r.choice([0, 1, 255, r.randint(0, 255)])
             if r.random() < 0.5:
                 row, col = r.randint(0, 24), r.randint(0, c.cols - 1)
-            if r.random() < 0.2:    # at the top / left edge, often empty: row + h, col + w == 0
-                row = 0
-                if r.random() < 0.5:
-                    h = 0
-            if r.random() < 0.2:
-                col = 0
-                if r.random() < 0.5:
-                    w = 0
             if r.random() < 0.3:
                 w = (256 - col) & 0xFF              # col + width == 256 exactly
         else:
@@ -211,15 +207,16 @@ class Scenario:
         if r.random() < k.yaligned:
             y &= 0xF8
         if r.random() < k.huge:
-            h = r.randint(0, 3)
+            h = r.choice([0, 1, 2, 2, 2, 3])     # 2: the wrap edges of jsp_frame.asm
             if h == 0:
                 rows, cols = r.randint(200, 255), 1     # one column: reads stay near the pointer
             elif h == 1:
                 cols, rows = r.randint(120, 255), 1
-            elif h == 2:    # c1 = c0 + w wraps 8 bits, back into c0's cell (pixel model):
-                cols, rows = 255, 1     # w = 255 (254 aligned), c0 odd, shifted; or
-                if r.random() < 0.5:    # MONO: 2 * cols wraps 8 bits (no spill column)
-                    cols = r.randint(128, 140)
+            elif h == 2:    # c1 = c0 + w wraps 8 bits, back into c0's cell (pixel
+                # model): w = 255 (254 aligned), c0 odd, shifted; MONO: W = 2 * cols
+                # wraps 8 bits (no spill column), the column j == w on screen
+                cols, rows = (r.randint(128, 140) if c.mono else 255), 1
+                y = r.randint(0, 190)   # on screen
                 x = ((2 * r.randint(0, 20) + 1) << c.shift) | r.randint(min(1, c.ppb - 1), c.ppb - 1)
             else:
                 x = r.randint(0, 0xFFFF)
