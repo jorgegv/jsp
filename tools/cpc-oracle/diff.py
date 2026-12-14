@@ -275,8 +275,14 @@ class Pair:
             # a move within about a cell: the footprint stays or just changes
             # (first byte or cell column, the y alignment class, the cell row)
             cw = 8 if c.cm == 'pixel' else c.ppb
-            x = (w16(sc.mem, sp + 2) + rng.randint(-cw - 1, cw + 1)) & 0xFFFF
-            y = (sc.mem[sp + 4] + rng.choice([0, 0, rng.randint(-9, 9)])) & 0xFF
+            xo = w16(sc.mem, sp + 2)
+            if rng.random() < 0.5:      # within the same cell column
+                x = (xo & ~(cw - 1)) | rng.randint(0, cw - 1)
+            else:
+                x = (xo + rng.randint(-cw - 1, cw + 1)) & 0xFFFF
+            # (y: kept, or moved a little; up by 1-7 from an aligned y adds a
+            # row above that the old footprint does not have)
+            y = (sc.mem[sp + 4] + rng.choice([0, 0, 0, rng.randint(-9, 9), -rng.randint(1, 7)])) & 0xFF
         elif rng.random() < 0.3:    # a small move: the footprint may stay
             x = (w16(sc.mem, sp + 2) + rng.randint(-3, 3)) & 0xFFFF
             y = (sc.mem[sp + 4] + rng.randint(-3, 3)) & 0xFF

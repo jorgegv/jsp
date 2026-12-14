@@ -85,7 +85,7 @@ class Knobs:
         elif k == 'huge':
             self.huge, self.edges = 0.5, 0.5
         elif k == 'samefp':
-            self.xaligned, self.cellaligned, self.yaligned = 0.5, 0.5, 0.5
+            self.xaligned, self.cellaligned, self.yaligned = 0.5, 0.5, 0.7
 
 
 class Scenario:
