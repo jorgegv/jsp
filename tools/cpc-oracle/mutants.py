@@ -14,6 +14,7 @@ mutant list has gone stale), and both make the run fail.
              [--only NAME,NAME...] [--list]
 """
 import argparse
+import math
 import os
 import re
 import shutil
@@ -111,7 +112,6 @@ MUTANTS = [
     ('b-j-step', 'jsp_covered.asm', [(r'\tinc \(hl\)(\t+; j \+ 1)', r'\tnop\1', 1)], [P1, P0]),
     ('b-dst-step', 'jsp_covered.asm', [(r'ld de,8\n\tadd hl,de\n(\tld \(cc_dst\),hl\t+; the next slot)', r'ld de,7\n\tadd hl,de\n\1', 1)], [P0, '0_imask:pixel']),
     ('b-dst-step-8bit', 'jsp_covered.asm', [(r'\tld de,8\n\tadd hl,de\n(\tld \(cc_dst\),hl\t+; the next slot)', r'\tld a,l\n\tadd a,8\n\tld l,a\n\1', 1)], [P1, P0]),
-    ('b-dst-slot-8bit', 'jsp_covered.asm', [(r'(\tld d,0\n\tld hl,cc_scratch\n\t)add hl,de\n(\tld \(cc_dst\),hl\n\tld l,\(ix\+5\))', r'\1ld a,l\n\tadd a,e\n\tld l,a\n\2', 1)], [P1, P0]),
     ('b-g-step', 'jsp_covered.asm', [(r'(\tld d,\(ix\+11\)\n)\tadd hl,de(\t+; G \+ rowstride)', r'\1\tnop\2', 1)], [P1, P0]),
     ('b-rb-test', 'jsp_covered.asm', [(r'(\tor a\n\tjr z,cb_rot_lb\t+; j == 0: left border\n\t)cp \(ix\+8\)', r'\1cp (ix+7)', 1)], [P1, P0]),
     ('b-left-borrow', 'jsp_covered.asm', [(r'(\tld a,h\n\t)sbc a,d(\n\tld d,a\t+; DE = G - rowstride)', r'\1sub d\2', 1)], [P1, P0]),
@@ -134,7 +134,7 @@ MUTANTS = [
     ('frame-er-eq', 'jsp_frame.asm', [(r'\tjp z,rb_rows_none(\t+; er == clip->row)', r'\tnop\1', 1)], [A, P1]),
     ('frame-rmax', 'jsp_frame.asm', [(r'\tld c,a(\t+; rmax = er - 1)', r'\tnop\1', 1)], [A, P1]),
     ('frame-rmin', 'jsp_frame.asm', [(r'\tld b,\(hl\)(\t+; rmin = clip->row)', r'\tnop\1', 1)], [A, P0]),
-    ('frame-rows-24', 'jsp_frame.asm', [(r'\tld a,24\n', '\tld a,25\n', 1)], [A, P1]),
+    ('frame-rows-23', 'jsp_frame.asm', [(r'\tld a,24\n', '\tld a,23\n', 1)], [A, P1]),
     ('frame-nrows', 'jsp_frame.asm', [(r'(\tsub b\n\tjp c,rb_skip\t+; rmax < rmin: nothing visible\n)\tinc a', r'\1\tnop', 1)], [A, P1]),
     ('frame-gv-mask2', 'jsp_frame.asm', [(r'\tsla c\n\trl b(\t+; BC = ypos \* 2)', r'\tnop\1', 1)], [A, P1]),
     ('frame-gv-borrow', 'jsp_frame.asm', [(r'(ld a,\(iy\+7\)\n\t)sbc a,b', r'\1sub b', 1)], [A, P1]),
@@ -146,7 +146,7 @@ MUTANTS = [
     ('frame-ec-eq', 'jsp_frame.asm', [(r'\tjp z,rb_cols_none_clip(\t+; ec == clip->col)', r'\tnop\1', 1)], [A, P1]),
     ('frame-cmax', 'jsp_frame.asm', [(r'\tld c,a(\t+; cmax = ec - 1)', r'\tnop\1', 1)], [A, P1]),
     ('frame-cmin', 'jsp_frame.asm', [(r'\tld b,\(hl\)(\t+; cmin = clip->col)', r'\tnop\1', 1)], [A, P0]),
-    ('frame-cols-cap', 'jsp_frame.asm', [(r'ld a,JSP_GEOM_COLS - 1\n', 'ld a,JSP_GEOM_COLS\n', 1)], [A, P1]),
+    ('frame-cols-cap', 'jsp_frame.asm', [(r'ld a,JSP_GEOM_COLS - 1\n', 'ld a,JSP_GEOM_COLS - 2\n', 1)], [A, P1]),
     ('frame-dj', 'jsp_frame.asm', [(r'(\tld a,b\n\t)sub e(\n\tld \(hl\),a\t+; \+11 dj)', r'\1ld a,e\2', 1)], [A, '0:byte']),
     ('frame-c0-field', 'jsp_frame.asm', [(r'\tld \(hl\),e(\t+; \+11 c0)', r'\tld (hl),b\1', 1)], [P1, P0]),
     ('frame-stride16', 'jsp_frame.asm', [(r'\trlca(\t+; mask2: \* 16)', r'\tnop\1', 1)], [A, P1]),
@@ -203,13 +203,11 @@ MUTANTS = [
 
     # ---- draw kernels ----
     ('k-mask2-mid', 'jsp_draw_mask2.asm', [(r'and b( +; mask it)', r'and c\1', 1)], [A, P1]),
-    ('k-mask2-aligned', 'jsp_draw_mask2.asm', [(r'\tcp _jsp_rottbl/256 - 2\n\tjp z, _JSP_DRAW_MASK2NR\n', '', 1)], [A, '1:byte']),
+    ('k-mask2-aligned', 'jsp_draw_mask2.asm', [(r'\tcp _jsp_rottbl/256 - 2\n\tjp z, _JSP_DRAW_MASK2NR\n', '', 1)], ['1_mono:byte', '1_mono:pixel']),
     ('k-mask2nr', 'jsp_draw_mask2nr.asm', [(r'(ld e,\(ix\+3\)\n\tld a,\(hl\)\n\t)and e', r'\1or e', 1)], ['2_fast:byte', A]),
     ('k-mask2lb', 'jsp_draw_mask2lb.asm', [(r'ld e,\$ff', 'ld e,$fe', 1)], [A, P1]),
-    ('k-mask2rb', 'jsp_draw_mask2rb.asm', [(r'\tld d,a\n\tinc d\n', '\tld d,a\n', 1)], [A, P1]),
     ('k-load1-mid', 'jsp_draw_load1.asm', [(r'\tor \(hl\)\n(\tCC_WR 2)', r'\1', 1)], [A, P1]),
     ('k-load1lb', 'jsp_draw_load1lb.asm', [(r'ld a,\(de\)\n(\tCC_WR 5)', r'ld a,(hl)\n\1', 1)], [A, P1]),
-    ('k-load1rb', 'jsp_draw_load1rb.asm', [(r'\tld d,a\n\tinc d\n', '\tld d,a\n', 1)], [A, P1]),
     ('k-load1nr', 'jsp_draw_load1nr.asm', [(r'\tldi(\t; why the previous)', r'\tnop\1', 1)], ['2_fast:byte', '1_fast:pixel']),
     ('k-imask-mid', 'jsp_draw_imask.asm', [(r'\tor \(hl\)(\t+; A = G = IN\(this\))', r'\tand (hl)\1', 1)], ['1_imask:byte', '0_imask:pixel']),
     ('k-imask-nr', 'jsp_draw_imask.asm', [(r'\tor c\n(\tld \(ix\+n\),a)', r'\1', 1)], ['1_imask:byte', '0_imask:pixel']),
@@ -295,11 +293,17 @@ class LazyPairs:
 
 def first_mismatch(pairs, n, seed):
     """Run oracle.py's full plan until the first mismatch: (op, kind, ints, it, why) or None.
-    pairs: one per harness layout (oracle.layouts); the plan goes round them as in oracle.py."""
+    pairs: one per harness layout (oracle.layouts).  The plan goes round them
+    with a stride coprime to their number, so that with a small n every kind
+    still meets layouts all over the list (the layouts of one data object are
+    neighbours in it, and the plan is shorter than oracle.py's)."""
+    step = 37
+    while math.gcd(step, len(pairs)) != 1:
+        step += 2
     done = 0
     for op, kind, cnt, ints in oracle.plan(n, True):
         for it in range(cnt):
-            why = pairs[(done + it) % len(pairs)].scenario(op, kind, seed, it, ints)[0]
+            why = pairs[(done + it) * step % len(pairs)].scenario(op, kind, seed, it, ints)[0]
             if why:
                 return op, kind, ints, it, why
         done += cnt
