@@ -11,14 +11,25 @@ moving and animated sprites all render correctly.  This matches the SP1
 sprite library's observable semantics (see `doc/legacy/RECOMPOSITE-REDESIGN.md`
 for the full rationale).
 
+The model, the tables and the public API (`include/jsp.h`) are the same on
+the ZX Spectrum and on the Amstrad CPC: one program source builds for both.
+The code in `lib/` is shared; the redraw, the per-frame precompute, the
+deferred sprite operations and the drawing kernels are per platform, in
+`lib/zx/` or `lib/cpc/` (the Makefile builds `lib/$(JSP_TARGET)/`).  The
+sections below describe the ZX implementation; the last section,
+"AMSTRAD CPC TARGET", says where the CPC differs.
+
 ## ENGINE MEMORY AREAS
+
+(Sizes for the ZX's 32x24-cell screen; the CPC ones are in the CPC section.)
 
 - BTT: Background tiles table: a table of 768 pointers to the background tiles
   (only background, no sprites) for each screen cell - 1536 bytes.  For a
   foreground cell, the BTT holds the foreground tile graphic.
 
 - DTT: Dirty tiles table: a table of 768 bits (_not_ bytes), indicating what
-  tiles need to be redrawn on each frame - 96 bytes
+  tiles need to be redrawn on each frame - 96 bytes.  `jsp_redraw()` clears
+  each DTT byte as it reads it, so the table is all 0 when it returns
 
 - FTT: Foreground tiles table: a table of 768 bits (_not_ bytes), indicating what
   tiles are on top of all sprites and should not be overwritten by them - 96 bytes
@@ -38,7 +49,8 @@ map below), with the program area and free RAM contiguous below it.
 - Normal graphic definition ( M x N chars ), MASK2 (mask+graphics) or LOAD1
   (graphics only) format.
 
-- A sprite descriptor (`struct jsp_sprite_s`, ~13 bytes) holding size,
+- A sprite descriptor (`struct jsp_sprite_s`: 13 bytes on the ZX, 14 on the
+  CPC, whose X coordinate is 16-bit) holding size,
   position, flags, pixel pointer, type, colour and an optional clip rect.
   No drawing buffer is needed: sprites composite straight to the screen.
 
@@ -84,8 +96,12 @@ nothing and the value is undefined (it is whatever the sprite's
 `flags.registered` bit holds).  Checking it is up to the caller, as with
 `jsp_sprite_alloc()` returning NULL.
 
-The footprint of a sprite is `(rows+1) x (cols+1)` cells (the `+1` accounts
-for sub-cell pixel shifting).
+The footprint of a sprite is `rows x cols` cells, plus one row when `ypos`
+is not a multiple of 8 and one column when `xpos` is not (the extra cell
+takes the sub-cell pixel shift).  The deferred operations always mark the
+extra column dirty (`lib/zx/jsp_sprite_defer.asm`); the redraw composites
+it only when the sprite is shifted (`lib/zx/jsp_frame.asm`).  A move that
+keeps the same footprint cells marks them once.
 
 ## WORKFLOW FOR REDRAWING THE SCREEN — `jsp_redraw()`
 
@@ -95,69 +111,106 @@ content.  The screen is never left in an intermediate "background only"
 state, so sprites do not flicker — every screen write is a plain store of
 final pixels, never an erase.
 
-It runs in three steps:
+It runs in two steps (ZX code; the CPC section says where the CPC differs):
 
-**1. Per-frame precompute — `jsp_redraw_begin()`.**  Walks the sprite
-registry and, for every *active* sprite, fills one `jsp_sprite_frame`
-entry in `jsp_frame_sprites[]`: the sprite's footprint rectangle
-(`r0,c0,r1,c1`) plus the constants the compositor needs (rotation-table
-selector, pixel base pointer, row stride, cell size, colour).  Doing this
-once per frame keeps it out of the per-cell path.
+**1. Per-frame precompute — `jsp_redraw_begin()` (`lib/zx/jsp_frame.asm`).**
+Walks the sprite registry and, for every initialized and *active* sprite,
+fills one `struct jsp_zx_frame` entry (16 bytes, `include/jsp.h`) in
+`jsp_zx_frames[]`, in registry order: the sprite's *visible rectangle* —
+its footprint cut to the screen and to its clip rectangle, so no cell is
+ever tested against the clip — plus the constants the cell code needs
+(MASK2 or LOAD1, shifted or not, rotation-table page, graphic base, column
+stride, colour pre-merged as `attr = (attr & cm) | pre`).  A sprite with
+nothing visible gets no entry.  Doing this once per frame keeps it out of
+the per-cell path.
 
-**2. The DTT walk (assembly, `lib/jsp_redraw.asm`).**  Walks the DTT byte
-by byte, skipping zero bytes (the common case) and, more importantly,
-skipping them without losing place — the 96 *groups* are always iterated
-in order even though most are clean.  For each dirty cell:
+**2. The DTT walk (`lib/zx/jsp_redraw.asm`).**  Walks the DTT a character
+row (4 bytes) at a time; a clean row costs one test of its 4 bytes.  Each
+dirty DTT byte is cleared as it is read, so there is no separate clearing
+step.  For a dirty row of a frame with sprites, the walk first builds the
+row's **sprite list** (`jsp_zx_row_list`): one record per frame entry whose
+visible rows hold the row, in registry order (= z-order), then an end
+marker; each listed entry also gets its graphic pointer for the row.  A
+dirty row right below a listed one reuses that list when no frame entry
+starts or ends between the two rows (decided by a change map built at
+most once per redraw).  Then, for each dirty cell of the row:
 
-- **foreground cell, or no active sprite covers it** — the common case
-  (the whole initial redraw, every sprite trail): blit the cell's BTT tile
-  and BAT attribute straight to the screen.  No scratch buffer, no copy.
-- **a sprite covers it** — hand the cell to the C helper
-  `jsp_redraw_covered_cell()`: it seeds an 8-byte scratch with the BTT
-  tile, composites every covering frame-sprite in z-order (registration
-  order, back to front), merges sprite colour into the attribute, and
-  writes the cell with a single store.
+- **foreground cell, or no record of the row's list holds its column** —
+  the common case (the whole initial redraw, every sprite trail): blit the
+  cell's BTT tile and BAT attribute straight to the screen.  A row that no
+  sprite crosses does this for every dirty cell and never reads the FTT;
+  in a row with sprites each dirty DTT byte is split once with its FTT
+  byte.
+- **one sprite covers it** — drawn straight to the screen by the kernels of
+  `lib/zx/jsp_draw_direct.asm`: the attribute (BAT merged with the
+  sprite's colour) first, then the 8 pixel bytes, a MASK2 sprite reading
+  its background from the BTT tile.  No scratch buffer.
+- **two or more sprites cover it** — `lib/zx/jsp_covered.asm` folds the
+  attribute over every covering sprite in z-order and writes it.  If the
+  top sprite is LOAD1 it hides everything below, and only it is drawn.  If
+  it is MASK2, the sprites below it are composited in z-order into an
+  8-byte scratch (the bottom one over the BTT tile), and the top one is
+  drawn straight to the screen by the kernels of
+  `lib/zx/jsp_draw_direct.asm` with the scratch as its background.
 
-Coverage is a plain rectangle test against the precomputed
-`jsp_frame_sprites[]` entries.
-
-**3.** The DTT is cleared for the next frame.
+The cell code of a row is chosen when its list is ready: background only
+(no record), one record, records that share no column (the first record
+that holds a cell's column is its only sprite), or the general loop that
+counts the sprites of each cell.
 
 Compositing in z-order means sprite B over sprite A produces `bg+A+B`.
-Foreground cells keep the plain background tile, so sprites pass *behind*
+Foreground cells show only their BTT tile, so sprites pass *behind*
 them.  Only dirty cells are touched, so a stationary sprite whose cells
 are not invalidated keeps its pixels (differential update); if another
 sprite moves through one of its cells, that cell becomes dirty and both
 sprites are recomposited there.
 
-The DTT-walk hot loop is assembly; the per-frame precompute and the
-per-covered-cell compositing are C (`lib/jsp_composite.c`).  The actual
-pixel rotation/masking is still done by the original SP1 `sp1_draw_*`
-assembler kernels.
+On the ZX the whole redraw is assembly: the walk, the per-frame precompute
+and the cell code.  `lib/jsp_composite.c` only holds the frame entries and
+the row list.  The pixel kernels keep SP1's rotation-table method: for a
+sprite at `xpos & 7 = s`, a 256-byte page of `jsp_rottbl` gives each byte
+shifted right by `s`, and the next page the bits that it pushes into the
+next cell.
 
-## MEMORY MAPS
+## REGISTERS AND INTERRUPTS (ZX)
+
+- `IX` is preserved by every JSP function (`jsp_redraw()` saves and
+  restores it; the cell code uses it).
+- `IY` is not preserved: see below.
+- The alternate `BC'`/`DE'`/`HL'` set is used inside `jsp_redraw()` (by
+  `jsp_redraw_begin()` and by the build of the row lists): an interrupt
+  routine that can run during `jsp_redraw()` must preserve it.  `AF'` is
+  never used by the library.
+- Do not call JSP functions from an interrupt routine that can interrupt
+  other JSP calls: marking a cell dirty is a read-modify-write of the DTT
+  (`jsp_dtt_mark_dirty()` even patches its own code), and `jsp_redraw()`
+  clears each DTT byte as it reads it.
 
 **IY and the ZX ROM interrupt routine.** The Spectrum ROM's IM 1 interrupt
 routine expects IY = `0x5C3A` (the system variables): it does `inc (iy+0x40)`
 when FRAMES wraps, and its keyboard scan writes system variables through IY
 when a key is pressed. JSP does not preserve IY:
 
-- assembly: `jsp_redraw()`, through `jsp_redraw_covered_cell`
-  (`lib/zx/jsp_covered.asm`) whenever a sprite covers a dirty cell; and
-  `jsp_draw_sprite()` / `jsp_move_sprite()` for a sprite with a clip
-  rectangle, through `mark_footprint` (`lib/zx/jsp_sprite_defer.asm`).
+- assembly: `jsp_redraw()` changes IY on every call with at least one
+  registered sprite (`jsp_redraw_begin()` holds the sprite in IY,
+  `lib/zx/jsp_frame.asm`), and the row lists and the cell code use it
+  too. The deferred operations (`lib/zx/jsp_sprite_defer.asm`) do not
+  use IY, but a draw/move of a sprite that is not registered yet calls the
+  C function `jsp_register_sprite()`, which does.
 - C: zsdcc uses IY as a scratch register in the library's C code too. In the
   current build: `jsp_sprite_set_color`, `jsp_apply_sprite_color`, `jsp_sprite_set_clip`,
   `jsp_move_sprite_frame`, `jsp_delete_background_tile`, `jsp_print_set_pos`,
   `jsp_print_string`, `jsp_sprite_alloc` and the sprite registry functions, so
   also `jsp_init()`, `jsp_sprite_free()` and the first `jsp_draw_sprite()` /
-  `jsp_move_sprite()` of a sprite. That list depends on the compiler: treat any
-  JSP call as changing IY.
+  `jsp_move_sprite()` of a sprite (and any draw/move while the registry is
+  full). That list depends on the compiler: treat any JSP call as changing IY.
 
 So if the ROM IM 1 routine is active, run JSP calls with interrupts disabled:
 DI before them, then reload IY with `0x5C3A` and EI after them (an EI alone
 leaves the wrong IY for the next interrupt). Or use IM 2 with your own ISR that
 does not use IY.
+
+## MEMORY MAPS
 
 The five JSP tables form one contiguous block (ROTTBL + BTT + DTT + FTT +
 BAT); the program area and free RAM sit contiguously below the block.
@@ -196,6 +249,10 @@ slot 3 (`C000-FFFF`) free of JSP data:
 | 5D00-A83F | free for program code and data                    |
 
 - These structures should not be in contended memory, since they must be checked at top speed.
+- The ZX redraw relies on the alignments of both layouts, checked at compile
+  time in `lib/jsp_data.c`: the rotation tables and the BTT start a page, the
+  BAT starts at offset `0x40` of a page, the DTT fills the last 96 bytes of
+  a page and the FTT lies in the same page below it.
 
 ## AMSTRAD CPC TARGET
 
