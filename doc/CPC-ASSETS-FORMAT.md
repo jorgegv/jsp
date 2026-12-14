@@ -295,32 +295,38 @@ pen 1 = set / pen 0 = clear; one 8-pixel source byte writes two Mode-1 screen
 bytes, since Mode 1 = 4 px/byte). The conversion lives in the kernel, never in
 the stored asset.
 
-**DECIDED (Phase 6.1).** Reuse the **Mode-1 nibble `jsp_rottbl`** (3 phases, the
-same table full Mode 1 uses) and put the 1bpp→Mode-1 expansion in the blitter.
-Rationale: the expansion (a few nibble-mask instructions per byte) is cheap, and
-reusing the already-verified Mode-1 table + middle kernels is far lower risk than
-a bespoke MONO table.  Concretely:
+**DECIDED (Phase 6.1), superseded by stage C5 (X5,
+`doc/CPC-SPEED-OPTIMIZATION.md`).**  Phase 6.1 reused the Mode-1 nibble
+`jsp_rottbl` and expanded each covered column's 1bpp nibbles into Mode-1
+scratch cells for the Mode-1 middle kernels (`lib/cpc/jsp_covered_mono.asm`,
+deleted in C5).  Since C5 the expansion is folded into MONO's own kernels:
 
-- The MONO covered-cell compositor (`lib/cpc/jsp_covered_mono.asm`, guarded
-  `IFDEF CPC_MODE1_MONO`; the full-colour `jsp_covered.asm` is guarded
-  `IFNDEF CPC_MODE1_MONO`) maps each Mode-1 **screen** cell `j = col - c0` to a
-  1bpp **source** column `j>>1` and a nibble `j&1` (0 = source px 7..4 → this
-  cell, 1 = source px 3..0).  It expands the 8 lines of the selected nibble
-  (and of the left screen cell's nibble, for the shift carry) into two transient
-  Mode-1 scratch cells, then calls the **existing Mode-1 middle kernel**.  Because
-  the left scratch is always supplied (zeroed at the sprite's left edge), MONO
-  needs only the middle `mask2`/`load1` kernels — no `lb`/`rb` variants.
-- The per-nibble expansion is exactly the `tools/gfxgen.pl --platform cpc` byte transform:
-  `graph_hi=g&0xF0`, `graph_lo=(g&0x0F)<<4`; `mask_hi=(m&0xF0)|((m&0xF0)>>4)`,
-  `mask_lo=((m&0x0F)<<4)|(m&0x0F)`.
+- **The rotation tables of a MONO build are the 1bpp ones** (the Mode-2 /
+  ZX formula, phases 1..3: `IN(s,v) = v >> s`, `CARRY(s,v) = v << (8-s)`;
+  `include/jsp_rottbl_formula.h`), the same 3 page pairs (1,536 bytes) as
+  before.  The asset format does not change.
+- `lib/cpc/jsp_draw_mono.asm` maps each Mode-1 **screen** column `j = col - c0`
+  to the 1bpp **source** column `q = j >> 1` and nibble `ps = j & 1` (0 = source
+  px 7..4).  It rotates the 1bpp bytes themselves, `R = IN(s, b[q]) |
+  CARRY(s, b[q-1])`, and takes the nibble `ps` of `R` into the high nibble of
+  the Mode-1 byte (pen 1 = set, pen 0 = clear: the low nibble is 0).  MASK2
+  composites in that nibble over the background's nibble; LOAD1 writes it.
+  This is byte for byte what Phase 6.1's expansion + Mode-1 table + Mode-1
+  kernel gave (`tests/cpc/shift_test_mode1_mono.c` checks the identity
+  exhaustively).  `b[-1]` and the spill column are a dummy column (MASK2
+  `(0xFF, 0)` pairs, LOAD1 zeros), so no border kernels are needed.
+- A cell one sprite covers is drawn straight to the screen, the background
+  read from the 1bpp tile's nibble (`col & 1`, or the cell's slot in the
+  pixel model); in a cell with two or more the sprites below the top one are
+  composited into a Mode-1 scratch seeded with the expanded tile (`mc_col`),
+  and the top one is drawn over it to the screen.
 - `jsp_frame.asm` widens the MONO footprint to `c1 = c0 + (xrot ? 2*cols : 2*cols-1)`
   (each 1bpp column spans two Mode-1 screen cells); `cols` stays the 1bpp count.
-- Nothing is stored expanded — the conversion is transient, per covered cell.
+- Nothing is stored expanded.
 - **Tiles are 1bpp too.**  Background/foreground tiles reuse the same plain 1bpp
   (Mode-2) assets and halve their memory.  The BTT holds the 1bpp tile pointer;
-  the blit expands `nibble(col & 1)` of the 8-byte tile into Mode-1 bytes
-  (graph-only, `mono_tile_expand` in `jsp_covered_mono.asm`, called from the bg
-  path in `jsp_redraw.asm` and from the covered-cell seed/uncovered fallback).
+  the blit (`jsp_redraw.asm`, unrolled) expands `nibble(col & 1)` of the 8-byte
+  tile into Mode-1 bytes (graph-only).
   A 1bpp 8-px tile spans two Mode-1 screen cells, so `parity = col & 1` (= even
   col → left 4 px, odd col → right 4 px; `cell & 1 == col & 1` since `row*80` is
   even).  A uniform fill — the same `for c: draw(r,c,tile)` loop as Mode 2 —
@@ -328,8 +334,8 @@ a bespoke MONO table.  Concretely:
   placed at an even col so its halves land in cells `2k`/`2k+1`.  No per-cell
   parity storage is needed and the 80-col grid / 1-pointer-per-cell BTT are
   unchanged.
-- Validated by `make cpc-shift-test-mode1-mono` (the expansion + combine vs a
-  true monochrome shift) and visually in cap32 (`make cpc-run-test TEST=sprite MODE=1_mono`:
+- Validated by `make cpc-shift-test-mode1-mono` (the engine's nibble of the
+  rotated 1bpp bytes vs a true monochrome shift and vs the Phase 6.1 pipeline) and visually in cap32 (`make cpc-run-test TEST=sprite MODE=1_mono`:
   masked 1bpp balls over a seamless 1bpp tile background, all xrot 0–3 clean).
 
 (This is distinct from full Mode 1 above, whose assets are genuinely 4-colour

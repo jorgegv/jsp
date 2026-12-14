@@ -56,11 +56,16 @@ class Config:
         self.cells = 25 * self.cols
         self.cell_bytes = 8 * self.colbytes
 
-    def rottbl(self, mem):
-        """The rotation tables (and the _IMASK LUT) as jsp_init builds them."""
+    def rottbl(self, mem, onebpp=False):
+        """The rotation tables (and the _IMASK LUT) as jsp_init builds them.
+        onebpp: the 1bpp ones (v >> i, v << (8 - i)) whatever the mode: MONO's
+        since stage C5 (X5), which an OLD library before it (467b30b) did not
+        use (see with_code)."""
         for i in range(1, self.phases + 1):
             for v in range(256):
-                if self.shift == 1:
+                if onebpp:
+                    a, b = ((256 * v) >> i) // 256, ((256 * v) >> i) % 256
+                elif self.shift == 1:
                     a, b = (v & 0xAA) >> 1, (v & 0x55) << 1
                 elif self.shift == 2:
                     a = (v & (((0x0F << i) & 0x0F) * 0x11)) >> i
@@ -135,6 +140,13 @@ def base_memory(cfg, syms, seed=0x5EED):
 
 def with_code(mem, image):
     m = bytearray(mem)
+    # A MONO library from stage C5 on (X5) shifts the 1bpp bytes with the 1bpp
+    # rotation tables (include/jsp_rottbl_formula.h); it says so with the
+    # constant JSP_MONO_ROTTBL_1BPP (lib/cpc/jsp_draw_mono.asm).  The OLD
+    # library (467b30b) keeps the Mode-1 ones of base_memory.  Each image is
+    # only ever compared with its own tables.
+    if image.cfg.mono and 'JSP_MONO_ROTTBL_1BPP' in image.syms:
+        image.cfg.rottbl(m, onebpp=True)
     m[ORG:ORG + len(image.code)] = image.code
     return m
 
