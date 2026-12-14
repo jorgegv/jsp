@@ -19,12 +19,12 @@
 ;; byte), so H never has to be swapped to the LUT page and back.  The graph
 ;; pointer therefore lives in BC (ld a,(bc)); IX = left graph def, IY = dst slot.
 ;;
-;; Four kernels, same signatures as the MASK2 family so the covered-cell
-;; compositor only swaps the call target:
-;;   _jsp_draw_imask   (dst, graph, graph_left)  middle column: IN(this)|CARRY(left)
-;;   _jsp_draw_imasknr (dst, graph)              no rotation (xrot==0 aligned)
-;;   _jsp_draw_imasklb (dst, graph)              left border:  IN(this) only
-;;   _jsp_draw_imaskrb (dst, graph)              right border: CARRY(this) only
+;; Four kernels, entered with registers like the MASK2 family's, so the
+;; covered-cell compositor only swaps the call target (BC = dst):
+;;   _JSP_DRAW_IMASK    middle column: IN(this)|CARRY(left)
+;;   _JSP_DRAW_IMASKNR  no rotation (xrot==0 aligned)
+;;   _JSP_DRAW_IMASKLB  left border:  IN(this) only
+;;   _JSP_DRAW_IMASKRB  right border: CARRY(this) only
 
 	IFDEF JSP_TARGET_CPC
 	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
@@ -34,17 +34,11 @@
 	INCLUDE "jsp_cpc_geom.inc"	; JSP_GEOM_COLBYTES
 	INCLUDE "jsp_cc_store.inc"	; CC_RD/CC_WR — absolute (Model A/M2) or (iy+n)
 
-	public _jsp_draw_imask
-	public _jsp_draw_imasknr
-	public _jsp_draw_imasklb
-	public _jsp_draw_imaskrb
 	public _JSP_DRAW_IMASKNR
 	public _JSP_DRAW_IMASK
 	public _JSP_DRAW_IMASKLB
 	public _JSP_DRAW_IMASKRB
 
-	extern _jsp_rottbl
-	extern _jsp_current_rottbl_msb
 	extern _jsp_imask_tbl
 	extern cc_scratch
 
@@ -103,26 +97,9 @@
 	ENDM
 
 ;; ===========================================================================
-;; void jsp_draw_imask( uint8_t *dst, uint8_t *graph, uint8_t *graph_left )
-;;     __smallc __z88dk_callee;   Trashes DE'!
+;; middle column.  A = rottbl page, HL = graph, DE = left graph, BC = dst
 ;; ===========================================================================
-_jsp_draw_imask:
-	exx
-	pop de				; save ret addr
-	exx
-	ld a,(_jsp_current_rottbl_msb)	; A = rottbl page
-	pop de				; DE = left graphic def ptr
-	pop hl				; HL = graphic def ptr
-	pop bc				; BC = dst
-	exx
-	push de				; restore ret addr
-	exx
-
-;; register entry: A = rottbl page, HL = graph, DE = left graph, BC = dst
 _JSP_DRAW_IMASK:
-	cp _jsp_rottbl/256 - 2		; xrot==0 aligned -> no-rotate kernel
-	jp z, _JSP_DRAW_IMASKNR
-
 	push ix				; save caller's IX (frame sprite)
 	push de
 	pop ix				; IX = left graphic def
@@ -148,15 +125,8 @@ _JSP_DRAW_IMASK:
 	ret
 
 ;; ===========================================================================
-;; void jsp_draw_imasknr( uint8_t *dst, uint8_t *graph ) __smallc __z88dk_callee;
-;; Also the aligned target of the mid/lb kernels (entry _JSP_DRAW_IMASKNR:
-;; HL = graph, BC = dst).
+;; no rotation.  HL = graph, BC = dst
 ;; ===========================================================================
-_jsp_draw_imasknr:
-	pop de				; save ret addr
-	pop hl				; HL = graphic def ptr
-	pop bc				; BC = dst
-	push de				; restore ret addr
 _JSP_DRAW_IMASKNR:
 	push ix				; save caller's IX
 	push bc
@@ -177,21 +147,10 @@ _JSP_DRAW_IMASKNR:
 	ret
 
 ;; ===========================================================================
-;; void jsp_draw_imasklb( uint8_t *dst, uint8_t *graph ) __smallc __z88dk_callee;
 ;; Left border (leftmost column): G = IN(this) only (no left neighbour).
+;; A = rottbl page, HL = graph, BC = dst
 ;; ===========================================================================
-_jsp_draw_imasklb:
-	pop de				; save ret addr
-	ld a,(_jsp_current_rottbl_msb)
-	pop hl				; HL = graphic def ptr
-	pop bc				; BC = dst
-	push de				; restore ret addr
-
-;; register entry: A = rottbl page, HL = graph, BC = dst
 _JSP_DRAW_IMASKLB:
-	cp _jsp_rottbl/256 - 2		; aligned -> no-rotate kernel
-	jp z, _JSP_DRAW_IMASKNR
-
 	IF JSP_GEOM_COLBYTES > 1
 	push bc
 	pop iy				; IY = dst slot
@@ -212,22 +171,10 @@ _JSP_DRAW_IMASKLB:
 	ret
 
 ;; ===========================================================================
-;; void jsp_draw_imaskrb( uint8_t *dst, uint8_t *graph ) __smallc __z88dk_callee;
 ;; Right border (overflow column): G = CARRY(this) only (last column's spill).
-;; HL on entry = the last real column's graph def (dispatch passes pdc=cols-1).
+;; A = rottbl page (of the column), HL = the last real column's graph, BC = dst
 ;; ===========================================================================
-_jsp_draw_imaskrb:
-	pop de				; save ret addr
-	ld a,(_jsp_current_rottbl_msb)
-	pop hl				; HL = graphic def ptr (last column)
-	pop bc				; BC = dst
-	push de				; restore ret addr
-
-;; register entry: A = rottbl page, HL = graph (last column), BC = dst
 _JSP_DRAW_IMASKRB:
-	cp _jsp_rottbl/256 - 2		; aligned -> no spill: nothing to draw
-	ret z
-
 	IF JSP_GEOM_COLBYTES > 1
 	push bc
 	pop iy				; IY = dst slot

@@ -16,41 +16,15 @@
 	INCLUDE "jsp_cpc_geom.inc"	; JSP_GEOM_COLBYTES
 	INCLUDE "jsp_cc_store.inc"	; CC_RD16/CC_WR — absolute (Model A/M2) or (iy+n) (Model B)
 
-	public _JSP_DRAW_MASK2LB
 	public _JSP_DRAW_MASK2LB_ALT
-	public _jsp_draw_mask2lb
 
-	extern _JSP_DRAW_MASK2NR
-	extern _jsp_rottbl
-	extern _jsp_current_rottbl_msb
 	extern cc_scratch		; Model A / M2: fixed buffer, absolute (the
 					; two-byte reads fold into ld bc,(nn)).
 					; Model B M1/M0: per-column slot in BC -> IY.
 
-;; void jsp_draw_mask2lb( uint8_t *dst, uint8_t *graph ) __smallc __z88dk_callee;
-;; trashes BC' !!
-_jsp_draw_mask2lb:
-	pop de		; save ret addr
-
-	ld a,(_jsp_current_rottbl_msb)		; a = hor rot table
-
-	pop hl		; hl = graphic def ptr
-	pop bc		; bc = graphic disp
-
-	push de		;; restore ret addr
-
-;  a = hor rot table
-; bc = graphic disp
-; hl = graphic def ptr
-; de = left graphic def ptr
-
-_JSP_DRAW_MASK2LB:
-
-	cp _jsp_rottbl/256 - 2
-	jp z, _JSP_DRAW_MASK2NR
-
-	ld d,a
-
+;; Register entry (rotated sprites only): D = rotation page (left border) or
+;; the next one (right border, HL = the last column), HL = graph,
+;; BC = dst.  Uses B'.
 _JSP_DRAW_MASK2LB_ALT:
 
 	;  d = shift table

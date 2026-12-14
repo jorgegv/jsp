@@ -8,22 +8,8 @@
 	section code_compiler
 
 	public _JSP_DRAW_MASK2NR
-	public _jsp_draw_mask2nr
 
-;; void jsp_draw_mask2nr( uint8_t *dst, uint8_t *graph ) __smallc __z88dk_callee;
-
-_jsp_draw_mask2nr:
-	pop de		; save ret addr
-
-	pop hl		; hl = graphic def ptr
-	pop bc		; bc = graphic disp
-
-	push de		;; restore ret addr
-
-;  a = hor rot table
-; bc = graphic disp
-; hl = graphic def ptr
-
+;; Register entry: HL = graph, (mask, graph) pairs; BC = dst
 _JSP_DRAW_MASK2NR:
 
 	; hl = sprite def = (mask,graph) pairs

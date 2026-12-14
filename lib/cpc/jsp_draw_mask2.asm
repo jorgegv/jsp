@@ -17,40 +17,24 @@
 	INCLUDE "jsp_cc_store.inc"	; CC_RD/CC_WR — absolute (Model A/M2) or (iy+n) (Model B)
 
 	public _JSP_DRAW_MASK2
-	public _jsp_draw_mask2
 
-	extern _JSP_DRAW_MASK2NR
-	extern _jsp_rottbl
-	extern _jsp_current_rottbl_msb
 	extern cc_scratch		; Model A / M2: fixed buffer, absolute (13T).
 					; Model B M1/M0: per-column slot in BC -> IY (19T).
+	IFDEF CPC_MODE1_MONO
+	extern _JSP_DRAW_MASK2NR
+	extern _jsp_rottbl
+	ENDIF
 
-;; void jsp_draw_mask2( uint8_t *dst, uint8_t *graph, uint8_t *graph_left ) __smallc __z88dk_callee;
-;; Trashes DE' !!!
-_jsp_draw_mask2:
-	exx
-	pop de		; save ret addr
-	exx
-
-	ld a,(_jsp_current_rottbl_msb)		; a = hor rot table
-
-	pop de		; de = left graphic def ptr
-	pop hl		; hl = graphic def ptr
-	pop bc		; bc = graphic disp
-
-	exx
-	push de		;; restore ret addr
-	exx
-
-;  a = hor rot table
-; bc = graphic disp
-; hl = graphic def ptr
-; de = left graphic def ptr
-
+;; Register entry (the only one; the redraw calls it for a rotated sprite):
+;;  A = rotation page, HL = graph, DE = graph of the column on the left
+;;  (both (mask, graph) pairs), BC = dst
 _JSP_DRAW_MASK2:
 
+	IFDEF CPC_MODE1_MONO
+	; MONO calls this kernel for x-aligned sprites too: no rotation
 	cp _jsp_rottbl/256 - 2
 	jp z, _JSP_DRAW_MASK2NR
+	ENDIF
 
 	push ix	; save
 

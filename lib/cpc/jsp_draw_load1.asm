@@ -17,41 +17,25 @@
 	INCLUDE "jsp_cc_store.inc"	; CC_WR — absolute (Model A/M2) or (iy+n) (Model B)
 
 	public _JSP_DRAW_LOAD1
-	public _jsp_draw_load1
 
-	extern _JSP_DRAW_LOAD1NR
-	extern _jsp_current_rottbl_msb
-	extern _jsp_rottbl
 	extern cc_scratch		; Model A / M2: dst is the fixed 8-byte buffer,
 					; written absolutely (13T).  Model B M1/M0: dst is
 					; a per-byte-column slot passed in BC -> IY (19T).
+	IFDEF CPC_MODE1_MONO
+	extern _JSP_DRAW_LOAD1NR
+	extern _jsp_rottbl
+	ENDIF
 
-; void jsp_draw_load1( uint8_t *dst, uint8_t *graph, uint8_t *graph_left ) __smallc __z88dk_callee;
-; Trashes DE'!
-_jsp_draw_load1:
-	exx
-	pop de		; save ret addr
-	exx
-
-	ld a,(_jsp_current_rottbl_msb)		; a = hor rot table
-
-	pop de		; de = left graphic def ptr
-	pop hl		; hl = graphic def ptr
-	pop bc		; bc = graphic disp
-
-	exx
-	push de		;; restore ret addr
-	exx
-
-;  a = hor rot table
-; bc = graphic disp
-; hl = graphic def ptr
-; ix = left graphic def ptr
-
+;; Register entry (the only one; the redraw calls it for a rotated sprite):
+;;  A = rotation page, HL = graph, DE = graph of the column on the left,
+;;  BC = dst
 _JSP_DRAW_LOAD1:
 
+	IFDEF CPC_MODE1_MONO
+	; MONO calls this kernel for x-aligned sprites too: no rotation
 	cp _jsp_rottbl/256 - 2
 	jp z, _JSP_DRAW_LOAD1NR
+	ENDIF
 
 	push ix	; save
 

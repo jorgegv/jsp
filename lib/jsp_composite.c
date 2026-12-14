@@ -48,10 +48,7 @@ uint8_t             jsp_zx_row_list[ JSP_ZX_ROW_LIST_BYTES ];
 
 #else   // CPC
 
-// jsp_cc_row_active[] is the covered-cell compositor's row-sweep set (the
-// frame sprites whose rows span the current row).
 struct jsp_sprite_frame jsp_frame_sprites[ JSP_SPRITE_REGISTRY_SIZE ];
 uint8_t                 jsp_frame_count;
-struct jsp_sprite_frame *jsp_cc_row_active[ JSP_SPRITE_REGISTRY_SIZE ];
 
 #endif

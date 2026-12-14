@@ -110,15 +110,6 @@ __at( FTT_ADDR ) uint8_t jsp_ftt[ JSP_FTT_BYTES ];
 __at( BAT_ADDR ) uint8_t jsp_bat[ JSP_GRID_CELLS ];
 #endif
 
-// rottbl parameter does not change while drawing a full sprite, so better
-// to set it up in a global once at the beginning instead of passing it
-// around as a parameter.
-// CPC only: lib/cpc/jsp_covered*.asm sets it for each composited sprite.  The
-// ZX redraw hands the rotation page to its kernels in a register, and nothing
-// on ZX reads or writes this byte: it is not built there.
-#ifndef JSP_TARGET_ZX
-uint8_t jsp_current_rottbl_msb;
-#endif
 
 // Sprite type tags.  In the recompositing model the compositing code is C
 // and selects the draw primitives directly, so a type is just a distinct

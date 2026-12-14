@@ -16,38 +16,13 @@
 	INCLUDE "jsp_cpc_geom.inc"	; JSP_GEOM_COLBYTES
 	INCLUDE "jsp_cc_store.inc"	; CC_WR — absolute (Model A/M2) or (iy+n) (Model B)
 
-	public _JSP_DRAW_LOAD1LB
 	public _JSP_DRAW_LOAD1LB_ALT
-	public _jsp_draw_load1lb
 
-	extern _JSP_DRAW_LOAD1NR
-	extern _jsp_current_rottbl_msb
-	extern _jsp_rottbl
 	extern cc_scratch		; Model A / M2: fixed buffer, absolute (13T).
 					; Model B M1/M0: per-column slot in BC -> IY (19T).
 
-; void jsp_draw_load1lb( uint8_t *dst, uint8_t *graph ) __smallc __z88dk_callee;
-_jsp_draw_load1lb:
-	pop de		; save ret addr
-
-	ld a,(_jsp_current_rottbl_msb)		; a = hor rot table
-
-	pop hl		; hl = graphic def ptr
-	pop bc		; bc = graphic disp
-
-	push de		;; restore ret addr
-
-;  a = hor rot table
-; bc = graphic disp
-; hl = graphic def ptr
-
-_JSP_DRAW_LOAD1LB:
-
-	cp _jsp_rottbl/256 - 2
-	jp z, _JSP_DRAW_LOAD1NR
-
-	ld d,a
-
+;; Register entry (rotated sprites only): D = rotation page (left border) or
+;; the next one (right border, HL = the last column), HL = graph, BC = dst
 _JSP_DRAW_LOAD1LB_ALT:
 
 	;  d = shift table
