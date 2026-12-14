@@ -11,9 +11,10 @@ CPC.
 - Hard constraint: the optimized library renders exactly what the current one
   renders, frame for frame, byte for byte, in every configuration, and leaves
   the same set of cells dirty (see [Correctness](#correctness)).
-- The public API (`include/jsp.h`) does not change (one exception, X1:
-  the internal `jsp_bat` declaration becomes ZX-only, so the ZX header is
-  unchanged after preprocessing), and the ZX target is not touched (every
+- The public API (`include/jsp.h`) does not change (two exceptions, in
+  C4: X1, the internal `jsp_bat` declaration becomes ZX-only, so the ZX
+  header is unchanged after preprocessing; and the stale CPC-only
+  declarations are removed or corrected, user decision 2026-12-14), and the ZX target is not touched (every
   ZX binary byte-identical).
 - Speed first: a technique with a clear speed gain is kept whatever its
   byte cost, as long as total memory (program image + fixed tables) stays
@@ -27,7 +28,7 @@ CPC.
 | C1    | Dirty-table walk and background cells (T1-T5)                                 | done, reviewed, merged |
 | C2    | Covered-cell path: row lists, folded clip, frame entry, register kernels (T6-T9, T14, X3) | done, reviewed, merged |
 | C3    | Deferred operations (T12, T13, T13b, X6)                                      | done, reviewed, merged |
-| C4    | Direct-to-screen kernels (T10), BAT dropped (X1), memory recovery (T15)       | planned |
+| C4    | Direct-to-screen kernels (T10), BAT dropped (X1), memory recovery (T15)       | done    |
 | C5    | Multi-sprite cells, Model B blit, MONO expansion (T11, X4, X5)                | planned |
 | C6    | Sprite-major pass (T16) and small tunings (T17, X2), decided on measurements  | planned |
 
@@ -682,7 +683,9 @@ A stage is accepted when, for every one of the 18 configurations:
 - the results log has T and NOPs per iteration (mixed and all-MASK2) per
   technique, and the bytes it costs, from `make cpc-bench-all`;
 - `include/jsp.h` is unchanged (from C4: but for the ZX-only guard around
-  `jsp_bat`, X1) and every ZX binary is byte-identical;
+  `jsp_bat`, X1, and the removal or correction of its stale CPC-only
+  declarations, user decision 2026-12-14) and every ZX binary is
+  byte-identical;
 - program image + fixed tables stay well below SP1's in every
   configuration (speed first: a byte cost is accepted for a clear speed
   gain).
@@ -721,6 +724,11 @@ C0:
 | 2026-12-14 | C2 covered cells (`opt-cpc-c2`, C1 + C3 merged) | `1` pixel | 188,822 | 53,543 | 212,389 | 7,056 B |
 | 2026-12-14 | C2 covered cells (`opt-cpc-c2`, C1 + C3 merged) | `0` pixel | 291,613 | 82,665 | 330,958 | 7,472 B |
 | 2026-12-14 | C2 covered cells (`opt-cpc-c2`, C1 + C3 merged) | all 18 | see [Stage C2](#stage-c2-covered-cells-t6-t9-t14-x3) | | | |
+| 2026-12-14 | C4 direct-to-screen, BAT dropped, memory recovery (`opt-cpc-c4`) | `2` pixel | 97,748 | 27,691 | 111,262 | 6,807 B |
+| 2026-12-14 | C4 direct-to-screen, BAT dropped, memory recovery (`opt-cpc-c4`) | `2` byte | 97,748 | 27,691 | 111,263 | 6,801 B |
+| 2026-12-14 | C4 direct-to-screen, BAT dropped, memory recovery (`opt-cpc-c4`) | `1` pixel | 155,041 | 43,886 | 175,558 | 7,394 B |
+| 2026-12-14 | C4 direct-to-screen, BAT dropped, memory recovery (`opt-cpc-c4`) | `0` pixel | 237,285 | 67,086 | 268,438 | 7,814 B |
+| 2026-12-14 | C4 direct-to-screen, BAT dropped, memory recovery (`opt-cpc-c4`) | all 18 | see [Stage C4](#stage-c4-direct-to-screen-kernels-bat-dropped-memory-recovery-t10-x1-t15) | | | |
 
 ### Stage C0
 
@@ -1388,3 +1396,333 @@ Acceptance (final state `ee2eac3`, anchors of `opt-cpc` `86e79f9` merged):
 - `include/jsp.h` unchanged; the 21 ZX binaries (`main.tap`, the 16
   regression taps, the 4 demos) byte-identical to `5df2cc3`'s.
 - Image smaller than the baseline in every configuration, tables unchanged.
+
+### Stage C4: direct-to-screen kernels, BAT dropped, memory recovery (T10, X1, T15)
+
+Branch `opt-cpc-c4`, on C2 (`4687468`, its final head `e95d1a6` merged).
+One commit per technique (T15 in two), each measured with `make
+cpc-bench-all` on its own commit, from C2's figures (the "C2" column, the
+same library as `4687468`):
+
+| Commit | Technique | What changed |
+|--------|-----------|--------------|
+| `c9bbca6` | T10 | A dirty cell one sprite covers is drawn straight to the screen.  After the first covering entry of the row list, the sprite loop looks for a second one (`cc_second`, `lib/cpc/jsp_covered.asm`); with none, `dc_single` (`lib/cpc/jsp_draw_direct.asm`, new) draws it with unrolled screen kernels: each byte reads the background from the BTT tile (MASK2 / IMASK; LOAD1 never reads it), is composited, and is written to the screen once, the screen pointer stepped `+0x800` per line (`ld a,b` / `add a,8` / `ld b,a`).  Kernels of the build's set only: LOAD1 + MASK2 in Modes 2, 1, 0 (no rotation, border, middle: 6), LOAD1 + IMASK in the `_imask` modes (6), LOAD1 + MASK2 no rotation in FAST (2).  The byte model (and Mode 2 pixel) jumps into the kernel, whose tail goes back to the sprite loop; the pixel model (M1, M0) copies the tile's byte columns before and after the sprite's range and calls a kernel per byte column of the range.  Cells with two or more sprites keep the scratch; MONO keeps the scratch for every cell (below). |
+| `bd04cb5` | X1 | The BAT dropped on the CPC, as the plan's X1 says: `jsp_bat` (its definition in `lib/jsp_data.c`, the declaration in `include/jsp.h`, `jsp_init_bat` and its call in `lib/jsp_init.c`, the writes of `jsp_tile_put` and `jsp_clear_rect` in `lib/jsp_tiles.c`) inside `#ifdef JSP_TARGET_ZX`; `jsp_clear_rect` with `JSP_RFLAG_COLOUR` alone still marks its cells dirty; the stack at `0xA000` (`REGISTER_SP` in `CPC_CFLAGS`, `TAR__register_sp` in `tests/cpc/ticks_crt0.asm`); the oracle harness and `cpco.py` without the BAT, the host tile test without its `jsp_bat`, `doc/CPC-USAGE.md` with the new build line and memory map. |
+| `bfdb796` | T15 (dead code) | Deleted: `lib/cpc/jsp_draw_mask2rb.asm` and `lib/cpc/jsp_draw_load1rb.asm` (no caller since C2's T9; checked: no reference in `lib/`, `tests/`, `tools/`, `demos/` other than `include/jsp.h`'s prototypes), the `__smallc` entries of every kernel (`jsp_draw_mask2`, `_mask2nr`, `_mask2lb`, `_load1`, `_load1nr`, `_load1lb`, `_imask`, `_imasknr`, `_imasklb`, `_imaskrb`: nothing calls them), the non-`_ALT` LB register entries, `jsp_current_rottbl_msb` (only those entries read it), the x-aligned redirects at the top of the rotating kernels (the redraw calls them for rotated sprites only; kept in MONO, which calls the middle kernels for any sprite), and the storage of `jsp_cc_row_active` (`lib/jsp_composite.c`; nothing uses it since C2). |
+| `74b4ae2` | tools | The C2 review's blind spot: `jsp_frame_sprites`' boundary after 1 .. 32 bytes in the oracle's layouts and the stress-layout sweep; the mutant of the `cc_more` skip path (and MONO's); the oracle and mutant tools delete their build trees (below). |
+| `6937046` | T15 (scratch kernels) | The scratch kernels only serve cells with two or more sprites (and MONO), so they are made small: a border column is the middle kernel next to a dummy column (`cc_dummy_m2`: (0xFF, 0) pairs, `cc_dummy_0`: zeros; the left border is (this, dummy), the right border (dummy, the last column)), which draws what the border kernels drew because every CPC rotation page pair has CARRY(p, 0xFF) = ~IN(p, 0xFF) and IN(p, 0) = CARRY(p, 0) = 0 (a rotation moves each pixel either into the byte or out of it); `lib/cpc/jsp_draw_mask2lb.asm`, `lib/cpc/jsp_draw_load1lb.asm` and the IMASK LB / RB kernels deleted.  The MASK2, LOAD1 and IMASK middle kernels and the MASK2 and IMASK x-aligned ones are loops of 8 lines outside MONO (MONO keeps them unrolled: it composites every covered cell in the scratch). |
+| `823925f` | `include/jsp.h` | The stale CPC-only declarations gone (user decision 2026-12-14): the `__smallc` kernel prototypes (`jsp_draw_mask2` ... `jsp_draw_load1rb`), `jsp_current_rottbl_msb`, `jsp_cc_row_active`, `jsp_redraw_covered_cell`; the CPC `struct jsp_sprite_frame` with its real fields (those of `lib/cpc/jsp_frame.asm`, still 16 bytes), whose size and offsets `lib/jsp_composite.c` now asserts at compile time; the tools' references to the two removed symbols marked as the OLD library's. |
+| `12e1f35` | merge | `speed-optimization` merged in: the C2 review's corrections of this document (STATUS, the alternate-register contract) and `DEMO_N_mask2_25 = 7`, which the ZX identity check's reference taps were built with. |
+| `d12fafc` | tools | Mutant fixes from the acceptance run (below). |
+| `db5411b` | tests | The stress program's arena one page up, `0x6300-0x9700` (was `0x6200-0x9600`; `tests/cpc/test_cpc_stress.c`, the overlap check of `tools/cpc-stress.sh`): `0` pixel's program ends at `0x6159`, and the stress-layout pads of 167 bytes and more pushed it into the arena (`FAIL - the program (to 0x6201) overlaps the arena`).  A whole page keeps every page offset of the arena's pieces and its PRNG bytes, so the scenario is the same: all 18 trails pass unchanged.  The other configurations end at `0x5FD7` or lower. |
+| `5901a9e` | tools | The C4 review's finding: `cc_second`'s three 8-bit-step mutants, which `d12fafc` had dropped, back and killed by a fixed scenario at registry 20 (below). |
+| `72bdefc` | docs | `README.md` and `doc/ENGINE.md`: the CPC memory map after X1 (block `0xA000-0xBFFF`, no BAT, `REGISTER_SP=0xA000`). |
+
+**B mixed, T per iteration** (gain against the previous commit; last
+column against C2):
+
+| Config | C2 | T10 | X1 | T15 dead | T15 kernels | vs C2 |
+|--------|---:|---:|---:|---:|---:|---:|
+| `2` pixel | 117,916 | 97,264 (-20,652) | 97,255 (-9) | 97,259 (+4) | 97,748 (+489) | -17.1% |
+| `1` pixel | 188,822 | 154,046 (-34,776) | 154,046 (+0) | 154,017 (-29) | 155,041 (+1,024) | -17.9% |
+| `1_mono` pixel | 346,838 | 346,838 (+0) | 346,835 (-3) | 346,828 (-7) | 346,829 (+1) | -0.0% |
+| `0` pixel | 291,613 | 234,596 (-57,017) | 234,584 (-12) | 234,506 (-78) | 237,285 (+2,779) | -18.6% |
+| `2_fast` pixel | 98,894 | 83,224 (-15,670) | 83,215 (-9) | 83,212 (-3) | 83,263 (+51) | -15.8% |
+| `0_fast` pixel | 226,752 | 178,606 (-48,146) | 178,616 (+10) | 178,616 (+0) | 179,141 (+525) | -21.0% |
+| `1_fast` pixel | 148,510 | 122,690 (-25,820) | 122,690 (+0) | 122,690 (+0) | 122,770 (+80) | -17.3% |
+| `1_imask` pixel | 185,072 | 150,527 (-34,545) | 150,527 (+0) | 150,494 (-33) | 151,468 (+974) | -18.2% |
+| `0_imask` pixel | 281,650 | 225,605 (-56,045) | 225,613 (+8) | 225,514 (-99) | 228,092 (+2,578) | -19.0% |
+| `2` byte | 117,916 | 97,264 (-20,652) | 97,255 (-9) | 97,259 (+4) | 97,748 (+489) | -17.1% |
+| `1` byte | 174,815 | 140,018 (-34,797) | 140,031 (+13) | 140,016 (-15) | 141,023 (+1,007) | -19.3% |
+| `1_mono` byte | 345,023 | 345,023 (+0) | 345,022 (-1) | 345,023 (+1) | 345,022 (-1) | -0.0% |
+| `0` byte | 290,310 | 232,462 (-57,848) | 232,461 (-1) | 232,395 (-66) | 235,040 (+2,645) | -19.0% |
+| `2_fast` byte | 98,894 | 83,224 (-15,670) | 83,212 (-12) | 83,215 (+3) | 83,263 (+48) | -15.8% |
+| `0_fast` byte | 242,248 | 186,597 (-55,651) | 186,585 (-12) | 186,586 (+1) | 186,983 (+397) | -22.8% |
+| `1_fast` byte | 146,045 | 116,172 (-29,873) | 116,172 (+0) | 116,169 (-3) | 116,231 (+62) | -20.4% |
+| `1_imask` byte | 171,225 | 137,137 (-34,088) | 137,146 (+9) | 137,128 (-18) | 138,088 (+960) | -19.4% |
+| `0_imask` byte | 280,556 | 225,460 (-55,096) | 225,470 (+10) | 225,386 (-84) | 227,880 (+2,494) | -18.8% |
+
+**B mixed, NOPs (caprice32 model)**
+
+| Config | C2 | T10 | X1 | T15 dead | T15 kernels | vs C2 |
+|--------|---:|---:|---:|---:|---:|---:|
+| `2` pixel | 33,788 | 27,555 (-6,233) | 27,555 (+0) | 27,554 (-1) | 27,691 (+137) | -18.0% |
+| `1` pixel | 53,543 | 43,594 (-9,949) | 43,594 (+0) | 43,588 (-6) | 43,886 (+298) | -18.0% |
+| `1_mono` pixel | 99,894 | 99,894 (+0) | 99,894 (+0) | 99,894 (+0) | 99,894 (+0) | +0.0% |
+| `0` pixel | 82,665 | 66,284 (-16,381) | 66,284 (+0) | 66,257 (-27) | 67,086 (+829) | -18.8% |
+| `2_fast` pixel | 28,279 | 23,697 (-4,582) | 23,697 (+0) | 23,697 (+0) | 23,709 (+12) | -16.2% |
+| `0_fast` pixel | 64,911 | 51,099 (-13,812) | 51,099 (+0) | 51,099 (+0) | 51,266 (+167) | -21.0% |
+| `1_fast` pixel | 42,426 | 34,994 (-7,432) | 34,994 (+0) | 34,994 (+0) | 35,022 (+28) | -17.5% |
+| `1_imask` pixel | 52,438 | 42,502 (-9,936) | 42,502 (+0) | 42,495 (-7) | 42,774 (+279) | -18.4% |
+| `0_imask` pixel | 79,803 | 63,638 (-16,165) | 63,638 (+0) | 63,608 (-30) | 64,350 (+742) | -19.4% |
+| `2` byte | 33,788 | 27,555 (-6,233) | 27,555 (+0) | 27,554 (-1) | 27,691 (+137) | -18.0% |
+| `1` byte | 50,158 | 39,666 (-10,492) | 39,666 (+0) | 39,661 (-5) | 39,945 (+284) | -20.4% |
+| `1_mono` byte | 99,846 | 99,846 (+0) | 99,846 (+0) | 99,846 (+0) | 99,846 (+0) | +0.0% |
+| `0` byte | 83,298 | 65,658 (-17,640) | 65,658 (+0) | 65,638 (-20) | 66,386 (+748) | -20.3% |
+| `2_fast` byte | 28,279 | 23,697 (-4,582) | 23,697 (+0) | 23,697 (+0) | 23,709 (+12) | -16.2% |
+| `0_fast` byte | 69,691 | 53,346 (-16,345) | 53,346 (+0) | 53,346 (+0) | 53,469 (+123) | -23.3% |
+| `1_fast` byte | 41,943 | 33,194 (-8,749) | 33,194 (+0) | 33,194 (+0) | 33,216 (+22) | -20.8% |
+| `1_imask` byte | 49,106 | 38,746 (-10,360) | 38,746 (+0) | 38,741 (-5) | 39,008 (+267) | -20.6% |
+| `0_imask` byte | 80,505 | 63,579 (-16,926) | 63,579 (+0) | 63,557 (-22) | 64,238 (+681) | -20.2% |
+
+**B all-MASK2, T**
+
+| Config | C2 | T10 | X1 | T15 dead | T15 kernels | vs C2 |
+|--------|---:|---:|---:|---:|---:|---:|
+| `2` pixel | 129,824 | 110,716 (-19,108) | 110,707 (-9) | 110,712 (+5) | 111,262 (+550) | -14.3% |
+| `1` pixel | 212,389 | 174,366 (-38,023) | 174,366 (+0) | 174,337 (-29) | 175,558 (+1,221) | -17.3% |
+| `1_mono` pixel | 389,502 | 389,502 (+0) | 389,499 (-3) | 389,492 (-7) | 389,493 (+1) | -0.0% |
+| `0` pixel | 330,958 | 265,092 (-65,866) | 265,079 (-13) | 265,002 (-77) | 268,438 (+3,436) | -18.9% |
+| `2_fast` pixel | 106,747 | 88,954 (-17,793) | 88,945 (-9) | 88,942 (-3) | 89,021 (+79) | -16.6% |
+| `0_fast` pixel | 257,506 | 195,245 (-62,261) | 195,254 (+9) | 195,254 (+0) | 196,655 (+1,401) | -23.6% |
+| `1_fast` pixel | 163,940 | 130,715 (-33,225) | 130,715 (+0) | 130,715 (+0) | 131,000 (+285) | -20.1% |
+| `1_imask` pixel | 201,674 | 164,433 (-37,241) | 164,433 (+0) | 164,390 (-43) | 165,408 (+1,018) | -18.0% |
+| `0_imask` pixel | 314,116 | 249,959 (-64,157) | 249,968 (+9) | 249,858 (-110) | 252,813 (+2,955) | -19.5% |
+| `2` byte | 129,824 | 110,716 (-19,108) | 110,707 (-9) | 110,712 (+5) | 111,263 (+551) | -14.3% |
+| `1` byte | 196,542 | 163,933 (-32,609) | 163,946 (+13) | 163,930 (-16) | 165,165 (+1,235) | -16.0% |
+| `1_mono` byte | 386,095 | 386,095 (+0) | 386,094 (-1) | 386,095 (+1) | 386,094 (-1) | -0.0% |
+| `0` byte | 327,945 | 269,832 (-58,113) | 269,830 (-2) | 269,764 (-66) | 273,046 (+3,282) | -16.7% |
+| `2_fast` byte | 106,747 | 88,954 (-17,793) | 88,942 (-12) | 88,945 (+3) | 89,021 (+76) | -16.6% |
+| `0_fast` byte | 273,338 | 210,074 (-63,264) | 210,062 (-12) | 210,064 (+2) | 211,120 (+1,056) | -22.8% |
+| `1_fast` byte | 161,643 | 127,752 (-33,891) | 127,752 (+0) | 127,748 (-4) | 127,962 (+214) | -20.8% |
+| `1_imask` byte | 186,305 | 156,225 (-30,080) | 156,234 (+9) | 156,208 (-26) | 157,259 (+1,051) | -15.6% |
+| `0_imask` byte | 311,517 | 257,891 (-53,626) | 257,900 (+9) | 257,809 (-91) | 260,719 (+2,910) | -16.3% |
+
+**B all-MASK2, NOPs**
+
+| Config | C2 | T10 | X1 | T15 dead | T15 kernels | vs C2 |
+|--------|---:|---:|---:|---:|---:|---:|
+| `2` pixel | 37,094 | 31,337 (-5,757) | 31,337 (+0) | 31,336 (-1) | 31,490 (+154) | -15.1% |
+| `1` pixel | 59,935 | 49,215 (-10,720) | 49,215 (+0) | 49,210 (-5) | 49,569 (+359) | -17.3% |
+| `1_mono` pixel | 111,703 | 111,703 (+0) | 111,703 (+0) | 111,703 (+0) | 111,703 (+0) | +0.0% |
+| `0` pixel | 93,376 | 74,862 (-18,514) | 74,862 (+0) | 74,836 (-26) | 75,876 (+1,040) | -18.7% |
+| `2_fast` pixel | 30,440 | 25,451 (-4,989) | 25,451 (+0) | 25,451 (+0) | 25,472 (+21) | -16.3% |
+| `0_fast` pixel | 73,326 | 56,076 (-17,250) | 56,076 (+0) | 56,076 (+0) | 56,522 (+446) | -22.9% |
+| `1_fast` pixel | 46,649 | 37,414 (-9,235) | 37,414 (+0) | 37,414 (+0) | 37,507 (+93) | -19.6% |
+| `1_imask` pixel | 56,812 | 46,194 (-10,618) | 46,194 (+0) | 46,184 (-10) | 46,468 (+284) | -18.2% |
+| `0_imask` pixel | 88,352 | 70,136 (-18,216) | 70,136 (+0) | 70,103 (-33) | 70,948 (+845) | -19.7% |
+| `2` byte | 37,094 | 31,337 (-5,757) | 31,337 (+0) | 31,336 (-1) | 31,490 (+154) | -15.1% |
+| `1` byte | 56,199 | 46,392 (-9,807) | 46,392 (+0) | 46,388 (-4) | 46,735 (+347) | -16.8% |
+| `1_mono` byte | 111,389 | 111,389 (+0) | 111,389 (+0) | 111,389 (+0) | 111,389 (+0) | +0.0% |
+| `0` byte | 93,733 | 76,350 (-17,383) | 76,350 (+0) | 76,330 (-20) | 77,264 (+934) | -17.6% |
+| `2_fast` byte | 30,440 | 25,451 (-4,989) | 25,451 (+0) | 25,451 (+0) | 25,472 (+21) | -16.3% |
+| `0_fast` byte | 78,240 | 60,474 (-17,766) | 60,474 (+0) | 60,474 (+0) | 60,807 (+333) | -22.3% |
+| `1_fast` byte | 46,233 | 36,727 (-9,506) | 36,727 (+0) | 36,727 (+0) | 36,798 (+71) | -20.4% |
+| `1_imask` byte | 53,236 | 43,987 (-9,249) | 43,987 (+0) | 43,979 (-8) | 44,259 (+280) | -16.9% |
+| `0_imask` byte | 88,847 | 72,520 (-16,327) | 72,520 (+0) | 72,496 (-24) | 73,277 (+781) | -17.5% |
+
+**Image** (`__tail - __head` of the benchmark, bytes):
+
+| Config | C2 | T10 | X1 | T15 dead | T15 kernels | vs C2 |
+|--------|---:|---:|---:|---:|---:|---:|
+| `2` pixel | 6,501 | 7,571 (+1,070) | 7,466 (-105) | 7,335 (-131) | 6,807 (-528) | +306 B |
+| `1` pixel | 7,056 | 8,153 (+1,097) | 8,051 (-102) | 7,920 (-131) | 7,394 (-526) | +338 B |
+| `1_mono` pixel | 6,866 | 6,866 (+0) | 6,764 (-102) | 6,643 (-121) | 6,438 (-205) | -428 B |
+| `0` pixel | 7,472 | 8,571 (+1,099) | 8,471 (-100) | 8,340 (-131) | 7,814 (-526) | +342 B |
+| `2_fast` pixel | 5,755 | 6,045 (+290) | 5,940 (-105) | 5,899 (-41) | 5,827 (-72) | +72 B |
+| `0_fast` pixel | 6,766 | 7,184 (+418) | 7,084 (-100) | 7,043 (-41) | 6,971 (-72) | +205 B |
+| `1_fast` pixel | 6,232 | 6,648 (+416) | 6,546 (-102) | 6,505 (-41) | 6,433 (-72) | +201 B |
+| `1_imask` pixel | 7,096 | 8,147 (+1,051) | 8,045 (-102) | 7,916 (-129) | 7,221 (-695) | +125 B |
+| `0_imask` pixel | 7,205 | 8,258 (+1,053) | 8,158 (-100) | 8,029 (-129) | 7,334 (-695) | +129 B |
+| `2` byte | 6,495 | 7,565 (+1,070) | 7,460 (-105) | 7,329 (-131) | 6,801 (-528) | +306 B |
+| `1` byte | 6,914 | 7,984 (+1,070) | 7,879 (-105) | 7,748 (-131) | 7,220 (-528) | +306 B |
+| `1_mono` byte | 6,744 | 6,744 (+0) | 6,639 (-105) | 6,518 (-121) | 6,327 (-191) | -417 B |
+| `0` byte | 7,213 | 8,283 (+1,070) | 8,178 (-105) | 8,047 (-131) | 7,519 (-528) | +306 B |
+| `2_fast` byte | 5,749 | 6,039 (+290) | 5,934 (-105) | 5,893 (-41) | 5,821 (-72) | +72 B |
+| `0_fast` byte | 6,502 | 6,792 (+290) | 6,687 (-105) | 6,646 (-41) | 6,574 (-72) | +72 B |
+| `1_fast` byte | 6,085 | 6,375 (+290) | 6,270 (-105) | 6,229 (-41) | 6,157 (-72) | +72 B |
+| `1_imask` byte | 6,959 | 7,962 (+1,003) | 7,857 (-105) | 7,728 (-129) | 7,026 (-702) | +67 B |
+| `0_imask` byte | 6,951 | 7,954 (+1,003) | 7,849 (-105) | 7,720 (-129) | 7,018 (-702) | +67 B |
+
+The full redraw (phase A) is the same in every commit and configuration
+(it has no sprite).
+
+**T10.**  The benchmark's covered cells are almost all single-sprite cells,
+so T10 takes 15.6-23.0% off the mixed workload outside MONO (`2` pixel
+117,916 to 97,264 T, `0` pixel 291,613 to 234,596 T), more than the plan's
+15,000-18,000 T in Mode 2 (20,652 T) and much more in the pixel model,
+whose cell is 2 or 4 byte columns (34,776 T in `1` pixel, 57,017 T in `0`
+pixel).  It costs 1,000-1,100 bytes in the rotating builds (six kernels,
+8 lines unrolled, and the handlers), 290-420 in FAST.
+
+**MONO keeps the scratch path** (decided on measurement).  Profiled on C2
+(mixed workload), the copy of the scratch to the screen that a direct MONO
+cell would save is 25,990 T of 345,023 (7.5%, `1_mono` byte) and 34,145 T
+of 346,838 (9.8%, pixel); the expansion of the sprite's 1bpp columns into
+Mode-1 scratch cells (`mono_slice_body`, 156,884 / 162,898 T, 45-47%) and of
+the background tile stay either way, and they are what X5 (stage C5)
+replaces by expanding in the kernels.  A MONO screen path built now would
+use kernels that X5 rewrites; it goes with X5.
+
+**X1.**  No time change (±13 T: code moved); 102-105 bytes less code in
+every configuration (`jsp_init_bat`, the BAT writes), and the 2,000 / 1,000
+/ 500 bytes of the BAT leave the fixed tables.  The memory map (Mode 2, the
+largest case; the stack moves 2 KB up):
+
+| Address | Before C4 | After C4 |
+|---------|-----------|----------|
+| `0xC000-0xFFFF` | screen | screen |
+| `0xB200-0xBFFF` | rotation tables (+ IMASK LUT) | rotation tables (+ IMASK LUT) |
+| `0xA200-0xB19F` | BTT | BTT |
+| `0xA100-0xA1F9` | DTT | DTT |
+| `0xA000-0xA0F9` | FTT | FTT |
+| `0x9800-0x9FCF` | BAT (unused on the CPC) | program, data, free RAM and stack |
+| `0x1200-0x97FF` | program, data, free RAM, stack from `0x9800` down | the same, stack from `0xA000` down |
+
+The fixed tables per configuration lose the BAT column of the
+[baseline table](#memory-at-baseline): 8,084 B in Mode 2 (was 10,084),
+6,036 / 3,786 B in Mode 1 byte / pixel, 5,012 / 1,662 B in Mode 0 byte /
+pixel, 4,500 / 4,500 / 2,250 / 1,150 B in FAST (byte / M2 / M1 / M0
+pixel), and 256 bytes more in the `_imask` builds (the LUT).  A program
+still built with `REGISTER_SP=0x9800` keeps working, without the 2 KB.
+
+**T15.**  The dead code (`bfdb796`) costs nothing in time (±100 T: code moved)
+and saves 121-131 bytes in the rotating and MONO builds, 41 in FAST (the
+two deleted RB files were 15 bytes each by then; the rest is the
+`__smallc` entries, the LB register entries and the redirects).  The compact scratch kernels (`6937046`) save 526-528
+bytes in the rotating builds, 695-702 in the `_imask` ones, 191-205 in MONO
+and 72 in FAST, and cost what the plan expected of a loop in the cells
+that still use the scratch (two or more sprites, 0.4 cells per iteration
+in the benchmark), on the mixed workload: 489 T in Mode 2 (0.5%),
+960-1,024 T in Mode 1 (0.6-0.7%), 2,494-2,779 T in Mode 0 (1.1-1.2%),
+48-525 T in FAST, none in MONO (which keeps the unrolled kernels); a little
+more on the all-MASK2 one.  Together T15 takes back 657-831 bytes of the
+1,003-1,099 T10 added outside FAST and MONO; the stage's net image cost
+over C2 is 67-342 bytes, and with the BAT gone every configuration uses
+less memory than after C2 (table below).  `6937046` is a separate commit:
+if speed is wanted over those bytes it reverts on its own.
+
+Image + fixed tables after the stage (bytes; C2's in brackets):
+
+| Config | Image | Fixed tables | Total | vs C2 |
+|--------|------:|-------------:|------:|------:|
+| `2` pixel | 6,807 (6,501) | 8,084 (10,084) | 14,891 (16,585) | -1,694 |
+| `1` pixel | 7,394 (7,056) | 3,786 (4,786) | 11,180 (11,842) | -662 |
+| `1_mono` pixel | 6,438 (6,866) | 3,786 (4,786) | 10,224 (11,652) | -1,428 |
+| `0` pixel | 7,814 (7,472) | 1,662 (2,162) | 9,476 (9,634) | -158 |
+| `2_fast` pixel | 5,827 (5,755) | 4,500 (6,500) | 10,327 (12,255) | -1,928 |
+| `0_fast` pixel | 6,971 (6,766) | 1,150 (1,650) | 8,121 (8,416) | -295 |
+| `1_fast` pixel | 6,433 (6,232) | 2,250 (3,250) | 8,683 (9,482) | -799 |
+| `1_imask` pixel | 7,221 (7,096) | 4,042 (5,042) | 11,263 (12,138) | -875 |
+| `0_imask` pixel | 7,334 (7,205) | 1,918 (2,418) | 9,252 (9,623) | -371 |
+| `2` byte | 6,801 (6,495) | 8,084 (10,084) | 14,885 (16,579) | -1,694 |
+| `1` byte | 7,220 (6,914) | 6,036 (8,036) | 13,256 (14,950) | -1,694 |
+| `1_mono` byte | 6,327 (6,744) | 6,036 (8,036) | 12,363 (14,780) | -2,417 |
+| `0` byte | 7,519 (7,213) | 5,012 (7,012) | 12,531 (14,225) | -1,694 |
+| `2_fast` byte | 5,821 (5,749) | 4,500 (6,500) | 10,321 (12,249) | -1,928 |
+| `0_fast` byte | 6,574 (6,502) | 4,500 (6,500) | 11,074 (13,002) | -1,928 |
+| `1_fast` byte | 6,157 (6,085) | 4,500 (6,500) | 10,657 (12,585) | -1,928 |
+| `1_imask` byte | 7,026 (6,959) | 6,292 (8,292) | 13,318 (15,251) | -1,933 |
+| `0_imask` byte | 7,018 (6,951) | 5,268 (7,268) | 12,286 (14,219) | -1,933 |
+
+Every configuration's total is 158-2,417 bytes below C2's, whose memory
+the earlier stages accepted as well below SP1's.
+
+Mutants: 271 (C2: 190).  87 new: T10's 68 (`t10-*`, `dc-*`, `dcb-*`,
+`dk-*`: the second-sprite test, every handler path of both cell models,
+every kernel of the three sets, the pixel model's range, copies and column
+steps, AF' and below-SP hazards), T15's 17 (`a-*`, `b-*`, `k-dummy-*`,
+`kl-*`: the dummy columns and border dispatch, the looped kernels' counts,
+steps and operations) and 2 for 8-bit steps of the further-entries scan
+(`spr-more-link-inc-l`, the C2 review's, and MONO's
+`mono-more-link-inc-l`).  The 6 mutants of the deleted border code
+(`a-rb-page`, `a-imask-rb`, `k-mask2lb`, `k-load1lb`, `k-imask-rb`,
+`k-imask-border-or`) are gone and `a-mid-left` is rewritten for the new
+code; 5 of the unrolled kernels (`k-mask2-mid`, `k-mask2nr`,
+`k-load1-mid`, `k-load1-ix5`, `k-mask2-ix3`) are retargeted to MONO, the
+only builds that still assemble that code, `k-imask-nr` to the looped
+kernel, and `k-imask-lut` plants a page the IMASK file still knows
+(`_jsp_imask_tbl/256-1`: T15 took its `_jsp_rottbl` extern).
+
+A page-crossing mutant can now name the harness layouts it runs in
+(`mutants.py`: a fifth element, `{'kf': {...}}` for the
+`jsp_frame_sprites` boundary, `{'obj': (label, {...})}` for a data object
+of the library), so that the run's short plan (n 8) meets the boundary:
+after T10 a list-scan step or a Model B slot runs only in cells with two
+or more sprites, and `v-b-dst-8bit`, `spr-more-link-inc-l` and
+`mono-more-link-inc-l` survived the plan spread over all the layouts; in
+their own layouts each is caught.  The three 8-bit-step mutants of
+`cc_second`'s scan (`t10-first-link-inc-l`, `t10-second-inc-l`,
+`t10-second-link-inc-l`: the first entry's link, the second entry's
+`ncols` and link) survive the plan even in the layouts that put the step
+across the boundary: at registry 16, the plan's, the wrong pointer reads
+the random bytes beyond the table, the scan soon finds something that
+looks like a covering entry, and the cell takes the scratch path, which
+draws the same image.  They are not equivalent: with a registry of 17 or
+more, frame entries k and k + 16 share a page offset, so a wrong step
+inside entry 16 reads entry 0's real link, left by an earlier row's list,
+reaches the end marker and draws a two-sprite cell with one sprite (the C4
+review's reproduction).  `mutants.py` runs them in that scenario instead of
+the plan (a fifth element `{'second_scan': (kf, kind)}`, `second_scan()`):
+registry 20, `jsp_frame_sprites`' boundary after 6 / 5 / 7 bytes, sprites
+0 and 1 on row 0 (entry 0 -> entry 1 -> end), sprites 16 and 17 over one
+cell of row 5 (or sprite 2 and 17 over it, sprite 16 elsewhere on the
+row).  Each is caught in `2` byte (12-13 screen bytes differ) and in `1`
+pixel (7-8); the unmutated library against itself in the same scenario
+shows no difference.
+
+Anchors changed by this stage (the C2 review's blind spot): the oracle's
+harness layouts now put `jsp_frame_sprites`' page boundary after 1 .. 32
+bytes (`oracle.py`: inside entry 0 or entry 1; was 1 .. 16, entry 0
+only), and `cpc-stress-layouts` sweeps 32 bytes of it: a list scan past
+the first entry (`cc_more`, `cc_second`) steps the fields of a later entry,
+which no layout put across a page before.  The stale `jsp_cc_row_active`
+entries of `cpc-stress-layouts.pl` and `zx-stress-layouts.pl` are gone (no
+library has that table now); the oracle harness keeps it and
+`jsp_current_rottbl_msb` for the OLD library (`467b30b`), which uses both.
+`tools/cpc-oracle/build.sh` deletes the source
+copy of each build, `oracle.py` the binaries of a configuration when it is
+done, `mutants.py` its whole output directory (a full run left about
+370,000 files).
+
+Acceptance on the final library (`12e1f35`: `lib/` and `include/` as in
+`db5411b`, the branch head before this write-up; its images are those of
+`6937046`, checked in `2` pixel, `0` pixel and `1_imask` byte: same image
+size and the same T and NOPs to the decimal):
+
+- `make cpc-oracle` (OLD = `467b30b`, `--n 60`, registry sizes 16, 1, 20):
+  `ORACLE: PASS (103680 scenarios, 0 mismatches)`, 248-256 map-driven
+  layouts per configuration.  Deepest stack use 28 bytes (C2: 28).  The
+  redraw takes 0.41-0.65 of the baseline's T in the oracle's scenarios.
+- `make cpc-oracle-mutants` (on `5901a9e`): `PASS (271/271 caught)`.  The
+  run on `12e1f35`'s tools had 264/271 caught: `k-imask-lut` did not build
+  (it planted `_jsp_rottbl`, which T15 took out of the IMASK file), and the
+  six page-crossing mutants above survived; `d12fafc` fixed the first and
+  ran three of the six in their own layouts (caught), `5901a9e` runs the
+  other three in the review's scenario (caught).
+- `make cpc-stress`: 18/18 `PASS`, trails unchanged, on `12e1f35` and again
+  with `db5411b`'s arena (the same hashes).
+- `make cpc-stress-layouts`, the full set on every configuration (the stage
+  touches tile code, X1): 18/18 `PASS` (214-251 layouts each, trails
+  unchanged): 16 on `12e1f35`; `0` pixel failed there on the arena check
+  (above) and passed on `db5411b` (244 layouts), where `0` byte ran too.
+- `make cpc-tests` (cap32): `PASS` (artifact and clip AE 0).
+- `include/jsp.h`: the X1 guard and the cleanup above, nothing else; the
+  21 ZX binaries (`main.tap`, the 16 regression taps, the 4 demos) of
+  `12e1f35` byte-identical to those built from `speed-optimization` (a
+  tree whose files outside `lib/cpc`, `tools/` and `doc/` are those of
+  `b838ca3`, the commit merged here).  Before the
+  merge of `speed-optimization`, `demo_mask2_25.tap` differed: the branch
+  still had `DEMO_N_mask2_25 = 6`.
+- Image + fixed tables below C2's in every configuration (table above).
+
+Notes for users of the library:
+
+- `jsp_redraw` now uses IY in every configuration (single-sprite cells:
+  the background tile and graph pointers) and the alternate set in the
+  `_imask` builds (BC', DE', HL' in the middle kernel), as before; IX and
+  AF' are preserved.
+- The CPC has no BAT: `jsp_bat` is not declared for the CPC any more (a
+  program that used it does not build), the `attr` arguments of
+  `jsp_init`, `jsp_tile_put` and `jsp_clear_rect` are ignored, and the stack
+  goes to `0xA000` (`-pragma-define:REGISTER_SP=0xA000`).
+- `include/jsp.h` no longer declares, for the CPC, the `__smallc` kernel
+  wrappers (`jsp_draw_mask2` ... `jsp_draw_load1rb`),
+  `jsp_current_rottbl_msb`, `jsp_cc_row_active` and
+  `jsp_redraw_covered_cell`, none of which exists any more (a program that
+  used them did not link before either), and its CPC
+  `struct jsp_sprite_frame` shows the real 16-byte layout (the fields of
+  `lib/cpc/jsp_frame.asm`; `lib/jsp_composite.c` asserts its size and
+  offsets at compile time).  The acceptance rule's `include/jsp.h`
+  exception now covers this cleanup (user decision 2026-12-14); the ZX
+  binaries are byte-identical with and without it.

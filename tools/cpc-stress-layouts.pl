@@ -20,7 +20,8 @@
 # more there is one layout per byte offset k = 1 .. K, in which the object lies
 # across a page boundary after its first k bytes:
 #   - a table listed in %sweep: K = the size of one entry, so the boundary
-#     falls inside its first entry at every offset, then between its first two;
+#     falls inside its first entry at every offset, then between its first two
+#     (jsp_frame_sprites: two entries, so it falls inside the second one too);
 #   - any other object: K = its extent - 1 (every offset inside it), 16 at most.
 # A layout that serves several objects is run once.
 #
@@ -51,8 +52,8 @@ use warnings;
 
 # the tables of the library: bytes per entry
 my %sweep = (
-    _jsp_frame_sprites   => 16,
-    _jsp_cc_row_active   => 2,
+    _jsp_frame_sprites   => 32, # two entries: the boundary inside entry 1 too (a list scan
+                                # past entry 0 steps the fields of a later entry)
     _jsp_sprite_registry => 2,
     _jsp_tile_table      => 2,
     cc_scratch           => 32, # the compositing buffer, COLBYTES * 8 bytes: every offset inside it

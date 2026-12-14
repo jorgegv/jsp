@@ -315,9 +315,9 @@ horizontal granularity.
 
 **CPC memory map (largest case — Mode 2; all modes packed below the `C000`
 screen).**  Sizes: ROTTBL ≤ 3584 B (Mode 2; Mode 1 1536, Mode 0 512, FAST 0),
-BTT 4000, DTT 250, FTT 250, BAT 2000 (still allocated but unused, §6).  These
+BTT 4000, DTT 250, FTT 250; no BAT (the CPC has no attribute RAM).  These
 are the Mode-2 sizes; under the default pixel-cell model Mode 1 has half the
-cells and Mode 0 a quarter, so BTT/DTT/FTT shrink accordingly.  Block `9800-BFFF`:
+cells and Mode 0 a quarter, so BTT/DTT/FTT shrink accordingly.  Block `A000-BFFF`:
 
 | Range     | Contents                                                |
 |-----------|---------------------------------------------------------|
@@ -325,11 +325,10 @@ cells and Mode 0 a quarter, so BTT/DTT/FTT shrink accordingly.  Block `9800-BFFF
 | A200-B19F | Background Tiles Table, BTT (4000 B)                    |
 | A100-A1F9 | Dirty Tiles Table, DTT (250 bytes)                      |
 | A000-A0F9 | Foreground Tiles Table, FTT (250 bytes)                 |
-| 9800-9FCF | Background Attribute Table, BAT (2000 B, unused)        |
-| below     | program code/data + stack (forced `REGISTER_SP=0x9800`) |
+| below     | program code/data + stack (forced `REGISTER_SP=0xA000`) |
 
 The firmware-default stack sits high (~`B000-BFFF`) and would overlap the
-rottbl, so the CPC build forces `REGISTER_SP=0x9800` (stack grows down below the
+rottbl, so the CPC build forces `REGISTER_SP=0xA000` (stack grows down below the
 block).  Both ROMs are kept off (code at `0x1200`, in the lower-ROM region).
 
 **Build / verify.**  The Makefile drives the matrix: `make cpc-run-test

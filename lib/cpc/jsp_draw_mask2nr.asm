@@ -8,22 +8,8 @@
 	section code_compiler
 
 	public _JSP_DRAW_MASK2NR
-	public _jsp_draw_mask2nr
 
-;; void jsp_draw_mask2nr( uint8_t *dst, uint8_t *graph ) __smallc __z88dk_callee;
-
-_jsp_draw_mask2nr:
-	pop de		; save ret addr
-
-	pop hl		; hl = graphic def ptr
-	pop bc		; bc = graphic disp
-
-	push de		;; restore ret addr
-
-;  a = hor rot table
-; bc = graphic disp
-; hl = graphic def ptr
-
+;; Register entry: HL = graph, (mask, graph) pairs; BC = dst
 _JSP_DRAW_MASK2NR:
 
 	; hl = sprite def = (mask,graph) pairs
@@ -33,6 +19,21 @@ _JSP_DRAW_MASK2NR:
 
 	push bc
 	pop ix	; ix = dst buffer
+
+	IFNDEF CPC_MODE1_MONO
+	;; Looped (stage C4, T15): only a cell with two or more sprites is
+	;; composited in the scratch.  Per line: ( dst & mask ) | graph
+	ld b,8
+_JSPMask2NRLoop:
+	ld a,(hl)
+	and (ix+0)
+	inc hl
+	or (hl)
+	inc hl
+	ld (ix+0),a
+	inc ix
+	djnz _JSPMask2NRLoop
+	ELSE				; MONO: unrolled
 
 	; 0
 	ld e,(ix+0)
@@ -98,6 +99,8 @@ _JSP_DRAW_MASK2NR:
 	or (hl)
 	inc hl
 	ld (ix+7),a
+
+	ENDIF				; looped / MONO unrolled
 
 	pop ix	; restore!
 	ret

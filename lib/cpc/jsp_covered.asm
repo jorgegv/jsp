@@ -65,6 +65,7 @@
 	extern rd_row_cell
 	extern rd_bg_cell
 	extern rd_bg_blit
+	extern dc_single		; a cell one sprite covers (lib/cpc/jsp_draw_direct.asm)
 	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST
 	; FAST (byte-aligned): only the no-rotate kernels exist; the rotating
 	; kernels are not assembled (see lib/cpc/jsp_draw_*.asm).
@@ -72,18 +73,14 @@
 	extern _JSP_DRAW_MASK2NR
 	ELSE
 	extern _JSP_DRAW_LOAD1
-	extern _JSP_DRAW_LOAD1LB_ALT
 	extern _JSP_DRAW_LOAD1NR
 	; The transparent kernel family is MASK2 normally, or IMASK (graph-only,
 	; LUT-derived mask) in _IMASK builds.
 	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
 	extern _JSP_DRAW_IMASK
-	extern _JSP_DRAW_IMASKLB
-	extern _JSP_DRAW_IMASKRB
 	extern _JSP_DRAW_IMASKNR
 	ELSE
 	extern _JSP_DRAW_MASK2
-	extern _JSP_DRAW_MASK2LB_ALT
 	extern _JSP_DRAW_MASK2NR
 	ENDIF
 	ENDIF
@@ -96,19 +93,24 @@
 ;; The kernels, at their register entry points (no arguments on the stack):
 ;;   mid       A = rotation page, HL = graph, DE = graph of the column on the
 ;;             left, BC = dst
-;;   lb (_ALT) D = rotation page, HL = graph, BC = dst
-;;   rb        the lb kernel with D = the next page, HL = the last column
-;;   IMASK lb / rb: A = rotation page (rb: the page of the column), HL, BC
 ;;   nr        HL = graph, BC = dst
 ;; dst is the byte column's scratch slot (pixel cell) or cc_scratch (byte
 ;; cell, where the rotating kernels write cc_scratch directly).  The kernels
-;; destroy A, BC, DE, HL (and IY, B' in some): nothing is kept in them.
+;; destroy A, BC, DE, HL (and IY in some): nothing is kept in them.
+;;
+;; A border column is drawn by the middle kernel next to a dummy column
+;; (cc_dummy_m2: (mask 0xFF, graph 0) pairs; cc_dummy_0: graph 0): the left
+;; border is ( this, left = dummy ), the right border ( this = dummy, left =
+;; the last column ).  That is what the border kernels drew, because every
+;; CPC rotation page pair has CARRY( p, 0xFF ) = ~IN( p, 0xFF ) and
+;; IN( p, 0 ) = CARRY( p, 0 ) = 0 (a rotation moves every pixel either into
+;; the byte or out of it).
 
-;; CC_DRAW_ROT <prefix>: the rotated cases of one kernel family.
-;; In: HL -> w (+12), DE = rowgraph, C = j, BC is reloaded (pixel cell:
-;; from cc_dst).  Ends with a jump to cc_kernel_done.
-	MACRO CC_DRAW_ROT kmid, klb, imask
-	LOCAL cc_rot_lb, cc_rot_rb, cc_rot_mid, cc_rot_mid_mul, cc_rot_rb_mul, cc_rot_rb_last
+;; CC_DRAW_ROT <middle kernel>, <dummy column>: a rotated sprite.
+;; In: HL -> w (+12), DE = rowgraph, C = j, BC is reloaded.  Ends with a jump
+;; to cc_kernel_done.
+	MACRO CC_DRAW_ROT kmid, dummy
+	LOCAL cc_rot_lb, cc_rot_mul, cc_rot_left, cc_rot_go
 	ld a,c
 	or a
 	jr z,cc_rot_lb			; j == 0: left border
@@ -120,51 +122,30 @@
 	inc hl
 	ld h,(hl)
 	ld l,a				; HL = rowstride (the flags stay)
-	ld a,b				; A = rotation page
-	jr z,cc_rot_rb
-	;; middle: left = rowgraph + (j - 1) * rowstride, this = left + rowstride
+	ex de,hl			; HL = rowgraph, DE = rowstride
+	push af				; Z: right border
 	dec c
-	jr z,cc_rot_mid
-	ex de,hl
-cc_rot_mid_mul:
+	jr z,cc_rot_left
+cc_rot_mul:
 	add hl,de
 	dec c
-	jr nz,cc_rot_mid_mul
-	ex de,hl
-cc_rot_mid:
-	add hl,de			; HL = this column, DE = the one on its left
-	CC_LOAD_DST
-	call kmid
-	jp cc_kernel_done
+	jr nz,cc_rot_mul		; HL = left = rowgraph + (j - 1) * rowstride
+cc_rot_left:
+	pop af
+	ld a,b				; A = rotation page
+	ex de,hl			; DE = left, HL = rowstride
+	add hl,de			; HL = this = left + rowstride
+	jr nz,cc_rot_go
+	ld hl,dummy			; right border: this = the dummy column
+	jr cc_rot_go
 cc_rot_lb:
 	inc hl
-	ld a,(hl)			; rotation page
-	ex de,hl			; HL = rowgraph
+	ld a,(hl)			; A = rotation page
+	ex de,hl			; HL = this = rowgraph
+	ld de,dummy			; left border: left = the dummy column
+cc_rot_go:
 	CC_LOAD_DST
-	IF imask
-	call klb			; A = page
-	ELSE
-	ld d,a
-	call klb			; D = page
-	ENDIF
-	jp cc_kernel_done
-cc_rot_rb:
-	ex de,hl			; HL = rowgraph, DE = rowstride
-	dec c
-	jr z,cc_rot_rb_last
-cc_rot_rb_mul:
-	add hl,de
-	dec c
-	jr nz,cc_rot_rb_mul
-cc_rot_rb_last:				; HL = rowgraph + (w - 1) * rowstride
-	CC_LOAD_DST
-	IF imask
-	call _JSP_DRAW_IMASKRB		; A = page (it takes the next one itself)
-	ELSE
-	inc a				; the next rotation page
-	ld d,a
-	call klb
-	ENDIF
+	call kmid
 	jp cc_kernel_done
 	ENDM
 
@@ -192,11 +173,11 @@ cc_nr_col:
 	jp cc_kernel_done
 	ENDM
 
-;; CB_DRAW_ROT <prefix>: the rotated cases of one kernel family, pixel cell.
+;; CB_DRAW_ROT <middle kernel>, <dummy column>: a rotated sprite, pixel cell.
 ;; In: HL = G (the graph of sprite column j), BC = dst, IX -> the entry's +4.
 ;; Ends with a jump to cb_done.
-	MACRO CB_DRAW_ROT kmid, klb, imask
-	LOCAL cb_rot_lb, cb_rot_rb
+	MACRO CB_DRAW_ROT kmid, dummy
+	LOCAL cb_rot_lb, cb_rot_go
 	ld a,(cb_j)
 	or a
 	jr z,cb_rot_lb			; j == 0: left border
@@ -212,27 +193,14 @@ cc_nr_col:
 	ld d,a				; DE = G - rowstride: the column on the left
 	pop af
 	ld a,(ix+9)			; A = rotation page (the flags stay)
-	jr z,cb_rot_rb
-	call kmid			; middle: HL = this column, DE = the left one
-	jp cb_done
-cb_rot_rb:
-	ex de,hl			; HL = the last column (j - 1 = w - 1)
-	IF imask
-	call _JSP_DRAW_IMASKRB		; A = page (it takes the next one itself)
-	ELSE
-	inc a				; the next rotation page
-	ld d,a
-	call klb
-	ENDIF
-	jp cb_done
+	jr nz,cb_rot_go
+	ld hl,dummy			; right border: this = the dummy column
+	jr cb_rot_go
 cb_rot_lb:
 	ld a,(ix+9)			; A = rotation page
-	IF imask
-	call klb
-	ELSE
-	ld d,a
-	call klb
-	ENDIF
+	ld de,dummy			; left border: left = the dummy column
+cb_rot_go:
+	call kmid
 	jp cb_done
 	ENDM
 
@@ -278,7 +246,34 @@ cc_first_found:
 	inc a				; ncols 0xFF: the end marker
 	jp z,rd_bg_cell			; no sprite covers the cell
 
-	;; ---- covered cell: the scratch starts as the BTT tile ----
+	;; ---- does another entry of the list hold the column? ----
+	push hl				; HL -> the first one's ncols (+5)
+	inc hl
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a				; HL -> the next entry's +4
+cc_second:
+	ld a,b
+	sub (hl)			; col - cmin
+	inc hl
+	cp (hl)				; below ncols?
+	jr c,cc_second_found
+	inc hl
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a				; HL -> the next entry's +4
+	jp cc_second
+cc_second_found:
+	ld a,(hl)
+	inc a				; ncols 0xFF: the end marker, no other one
+	pop hl				; HL -> the first one's ncols
+	ld a,e				; A = col - cmin (the flags stay)
+	jp z,dc_single			; one sprite: straight to the screen
+					; (lib/cpc/jsp_draw_direct.asm)
+
+	;; ---- two or more sprites: the scratch starts as the BTT tile ----
 	;; The kernels destroy BC: the loop's B and C wait on the stack.
 	push bc
 	IF JSP_GEOM_COLBYTES > 1
@@ -393,18 +388,18 @@ cb_mask_nr:
 	ELSE
 	jp c,cb_mask
 	jp p,cb_load1_nr
-	CB_DRAW_ROT _JSP_DRAW_LOAD1, _JSP_DRAW_LOAD1LB_ALT, 0
+	CB_DRAW_ROT _JSP_DRAW_LOAD1, cc_dummy_0
 cb_load1_nr:
 	call _JSP_DRAW_LOAD1NR
 	jp cb_done
 cb_mask:
 	jp p,cb_mask_nr
 	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
-	CB_DRAW_ROT _JSP_DRAW_IMASK, _JSP_DRAW_IMASKLB, 1
+	CB_DRAW_ROT _JSP_DRAW_IMASK, cc_dummy_0
 cb_mask_nr:
 	call _JSP_DRAW_IMASKNR
 	ELSE
-	CB_DRAW_ROT _JSP_DRAW_MASK2, _JSP_DRAW_MASK2LB_ALT, 0
+	CB_DRAW_ROT _JSP_DRAW_MASK2, cc_dummy_m2
 cb_mask_nr:
 	call _JSP_DRAW_MASK2NR
 	ENDIF
@@ -449,17 +444,17 @@ cc_mask_nr:
 	ELSE
 	jp c,cc_mask
 	jp p,cc_load1_nr
-	CC_DRAW_ROT _JSP_DRAW_LOAD1, _JSP_DRAW_LOAD1LB_ALT, 0
+	CC_DRAW_ROT _JSP_DRAW_LOAD1, cc_dummy_0
 cc_load1_nr:
 	CC_DRAW_NR _JSP_DRAW_LOAD1NR
 cc_mask:
 	jp p,cc_mask_nr
 	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
-	CC_DRAW_ROT _JSP_DRAW_IMASK, _JSP_DRAW_IMASKLB, 1
+	CC_DRAW_ROT _JSP_DRAW_IMASK, cc_dummy_0
 cc_mask_nr:
 	CC_DRAW_NR _JSP_DRAW_IMASKNR
 	ELSE
-	CC_DRAW_ROT _JSP_DRAW_MASK2, _JSP_DRAW_MASK2LB_ALT, 0
+	CC_DRAW_ROT _JSP_DRAW_MASK2, cc_dummy_m2
 cc_mask_nr:
 	CC_DRAW_NR _JSP_DRAW_MASK2NR
 	ENDIF
@@ -500,6 +495,18 @@ cc_more_found:
 	add hl,de			; HL = cell
 	ld de,cc_scratch
 	jp rd_bg_blit			; then the next dirty cell (rd_bg_done)
+
+	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST
+	ELSE
+	section code_compiler
+;; the dummy columns of a border (read only)
+cc_dummy_0:		defs 8, 0	; LOAD1 / IMASK: no graph
+	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
+	ELSE
+cc_dummy_m2:		defb 0xFF, 0, 0xFF, 0, 0xFF, 0, 0xFF, 0	; MASK2: transparent
+			defb 0xFF, 0, 0xFF, 0, 0xFF, 0, 0xFF, 0
+	ENDIF
+	ENDIF
 
 	section data_compiler
 	IF JSP_GEOM_COLBYTES > 1

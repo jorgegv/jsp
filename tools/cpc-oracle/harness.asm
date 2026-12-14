@@ -35,18 +35,17 @@
 	public _jsp_dtt
 	public _jsp_ftt
 	public _jsp_btt
-	public _jsp_bat
 	public _jsp_rottbl
 	public _jsp_imask_tbl
 	public _jsp_frame_sprites
 	public _jsp_frame_count
-	public _jsp_cc_row_active
+	public _jsp_cc_row_active		; OLD library (467b30b) only
 	public _jsp_sprite_registry
 	public _jsp_sprite_registry_count
 	public _JSP_TYPE_MASK2
 	public _JSP_TYPE_LOAD1
 	public _JSP_TYPE_IMASK
-	public _jsp_current_rottbl_msb
+	public _jsp_current_rottbl_msb		; OLD library (467b30b) only
 	public entry_redraw
 	public entry_redraw_ei
 	public isr
@@ -109,7 +108,6 @@ ENDIF
 	defc _jsp_btt    = 0xA200
 	defc _jsp_dtt    = 0xA100
 	defc _jsp_ftt    = 0xA000
-	defc _jsp_bat    = 0x9800
 	defc _jsp_imask_tbl = 0xB200 + ROTTBL_PHASES * 512
 
 ;; C-owned variables at fixed addresses (cpco.py reads them from the map)

@@ -226,13 +226,10 @@ extern uint8_t	jsp_imask_tbl[];	// implicit-mask LUT: graph byte -> mask byte
 extern uint8_t	*jsp_btt[];
 extern uint8_t	jsp_dtt[];
 extern uint8_t	jsp_ftt[];
+#ifdef JSP_TARGET_ZX
 extern uint8_t	jsp_bat[];
-extern uint8_t	*jsp_default_bg_tile;
-#ifndef JSP_TARGET_ZX
-// CPC only: the rotation page of the sprite being composited (ZX passes it
-// to its kernels in a register)
-extern uint8_t  jsp_current_rottbl_msb;
 #endif
+extern uint8_t	*jsp_default_bg_tile;
 
 extern uint8_t JSP_TYPE_LOAD1[];
 extern uint8_t JSP_TYPE_MASK2[];
@@ -285,42 +282,34 @@ extern uint8_t jsp_zx_row_list[ JSP_ZX_ROW_LIST_BYTES ];
 
 #else   // CPC
 
-// Per-sprite per-frame precomputed compositing data.  jsp_redraw_begin()
-// fills one entry for each active sprite once per frame, so the per-cell
-// composite path does not recompute per-sprite constants.  Field offsets
-// are fixed (the asm redraw reads r0/c0/r1/c1 at +0..+3).
+// CPC: per-sprite per-frame precomputed compositing data.  jsp_redraw_begin()
+// (lib/cpc/jsp_frame.asm) fills one entry, in registry order, for each
+// sprite that is initialized, active and visible.  Only lib/cpc reads and
+// writes the fields, at fixed offsets (asserted in lib/jsp_composite.c);
+// cs = cell graphic size (16 MASK2, 8 LOAD1 / IMASK).
 struct jsp_sprite_frame {
-    uint8_t  r0, c0;            // ofs +0,+1  footprint origin cell
-    uint8_t  r1, c1;            // ofs +2,+3  last drawn row/col (inclusive)
-    uint8_t  cs;                // ofs +4     cell graphic size (8 or 16)
-    uint8_t  ismask2;           // ofs +5
-    uint8_t  rottbl_msb;        // ofs +6
-    uint8_t  cols;              // ofs +7
-    uint8_t  color;             // ofs +8
-    uint8_t  color_mask;        // ofs +9
-    uint8_t *base;              // ofs +10    pixel base (pixels - yrot*cs/8)
-    uint16_t rowstride;         // ofs +12    (rows+1)*cs  (8-line col pad)
-    struct jsp_rect *clip;      // ofs +14    sp->clip, NULL if footprint wholly inside it
+    // visible rectangle: the footprint cut to the clip rectangle and to the
+    // screen (never empty), in cells
+    uint8_t  rmin, nrows;       // ofs +0,+1  rows rmin .. rmin + nrows - 1
+    uint8_t *gv;                // ofs +2     pixels - ypos * (cs >> 3): row r's graphic is gv + r * cs
+    uint8_t  cmin, ncols;       // ofs +4,+5  cell columns cmin .. cmin + ncols - 1
+    uint8_t *next;              // ofs +6     the row list's link (the next entry's +4), set by jsp_redraw
+    uint8_t  kind;              // ofs +8     bit 7: MASK2 / IMASK (else LOAD1); bit 6: rotated
+    uint8_t *rowgraph;          // ofs +9     gv + row * cs, set by jsp_redraw for its row
+    uint8_t  dj;                // ofs +11    cmin - c0 (one byte column per cell) / c0 (pixel model, M1 / M0)
+    uint8_t  w;                 // ofs +12    c1 - c0: the footprint's byte columns are c0 .. c0 + w
+    uint8_t  page;              // ofs +13    rotation table page of the x phase (not a table page if 0)
+    uint16_t rowstride;         // ofs +14    (rows + 1) * cs  (8-line column pad)
 };
 
 extern struct jsp_sprite_frame jsp_frame_sprites[ JSP_SPRITE_REGISTRY_SIZE ];
 extern uint8_t                 jsp_frame_count;
-// Covered-cell row-sweep set (pointers into jsp_frame_sprites[]), used only
-// by the asm jsp_redraw_covered_cell.
-extern struct jsp_sprite_frame *jsp_cc_row_active[ JSP_SPRITE_REGISTRY_SIZE ];
 
 #endif  // JSP_TARGET_ZX
 
 // Precompute the frame entries / jsp_frame_count for every active
 // registered sprite. Called once per frame at the start of jsp_redraw.
 void jsp_redraw_begin( void );
-
-#ifndef JSP_TARGET_ZX
-// Render one sprite-covered cell (composite + draw). Implemented in
-// jsp_composite.asm; called by the asm jsp_redraw with rowcol =
-// (row << 8) | col.
-void jsp_redraw_covered_cell( uint16_t rowcol ) __z88dk_fastcall;
-#endif
 
 // 1 if cell (row,col) is inside rect (cell coordinates), else 0
 uint8_t jsp_cell_in_rect( uint8_t row, uint8_t col, struct jsp_rect *rect );
@@ -352,20 +341,5 @@ void jsp_draw_screen_tile_attr( uint8_t row, uint8_t col, uint8_t *pix, uint8_t 
 // some utility functions
 void jsp_memzero( void *dst, uint16_t numbytes ) __smallc __z88dk_callee;
 void jsp_memcpy( void *dst, void *src, uint16_t numbytes ) __smallc __z88dk_callee;
-
-#ifndef JSP_TARGET_ZX
-// drawing wrappers for hijacked SP1 functions (thanks Alvin ;-) ).  CPC
-// only: the ZX redraw has its own kernels (lib/zx/jsp_draw_direct.asm and
-// lib/zx/jsp_covered.asm), entered with register arguments
-void jsp_draw_mask2( uint8_t *dst, uint8_t *graph, uint8_t *graph_left ) __smallc __z88dk_callee;
-void jsp_draw_mask2nr( uint8_t *dst, uint8_t *graph ) __smallc __z88dk_callee;
-void jsp_draw_mask2lb( uint8_t *dst, uint8_t *graph ) __smallc __z88dk_callee;
-void jsp_draw_mask2rb( uint8_t *dst, uint8_t *graph ) __smallc __z88dk_callee;
-
-void jsp_draw_load1( uint8_t *dst, uint8_t *graph, uint8_t *graph_left ) __smallc __z88dk_callee;
-void jsp_draw_load1nr( uint8_t *dst, uint8_t *graph ) __smallc __z88dk_callee;
-void jsp_draw_load1lb( uint8_t *dst, uint8_t *graph ) __smallc __z88dk_callee;
-void jsp_draw_load1rb( uint8_t *dst, uint8_t *graph ) __smallc __z88dk_callee;
-#endif
 
 #endif // _JSP_H

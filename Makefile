@@ -564,12 +564,12 @@ zx-demos-max-sp1: $(DEMOS:%=$(BUILD_DIR)/democal_sp1_%.tap)
 ## CPC compile configuration
 ## ============================================================================
 
-# REGISTER_SP=0x9800 places the stack just below the JSP data block (BAT base):
+# REGISTER_SP=0xA000 places the stack just below the JSP data block (FTT base):
 # the firmware default SP sits high and would overlap the rottbl, corrupting it.
 CPC_MODE	?= 2
 CPC_CFLAGS	= -DJSP_TARGET_CPC -Ca-DJSP_TARGET_CPC \
 		  -DCPC_MODE$(CPC_MODE) -Ca-DCPC_MODE$(CPC_MODE) \
-		  -pragma-define:REGISTER_SP=0x9800 \
+		  -pragma-define:REGISTER_SP=0xA000 \
 		  -SO2 --max-allocs-per-node200000 -I$(INCLUDE_DIR) \
 		  $(CPC_EXTRA_CFLAGS)
 # Appended to CPC_CFLAGS for ad-hoc/perf builds (e.g. CPC_EXTRA_CFLAGS=-DTIME_LIMITED=1000).

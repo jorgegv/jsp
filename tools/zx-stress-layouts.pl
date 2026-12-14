@@ -49,7 +49,6 @@ use warnings;
 # the tables of the library: bytes per entry
 my %sweep = (
     _jsp_frame_sprites   => 16,
-    _jsp_cc_row_active   => 2,
     _jsp_sprite_registry => 2,
     rd_rowtab            => 2,
     _jsp_tile_table      => 2,

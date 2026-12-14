@@ -283,8 +283,8 @@ always 1 px.
   the ZX, so the tile grid is the screen width ÷ 8: **80×25 / 40×25 / 20×25** in
   Mode 2 / 1 / 0. You never deal with bytes-per-pixel or shift phases — the engine
   handles them internally.
-- **Memory map / linking:** JSP's data block lives at `0x9800–0xBFFF` (just below
-  the `0xC000` screen). The build forces `-pragma-define:REGISTER_SP=0x9800`
+- **Memory map / linking:** JSP's data block lives at `0xA000–0xBFFF` (just below
+  the `0xC000` screen). The build forces `-pragma-define:REGISTER_SP=0xA000`
   (stack grows down below the block) and keeps both ROMs off with code placed low
   (≈`0x1200`).
 

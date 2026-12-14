@@ -5,7 +5,7 @@
 # for one CPC configuration into <outdir>/<name>.bin + <outdir>/<name>.map,
 # linked at 0x1200.  The sources are copied to <outdir>/<name>.src/lib/cpc first
 # (lib/cpc/jsp_frame.asm includes "lib/cpc/jsp_cpc_geom.inc" by that path), so
-# nothing is written beside them.  Options go to the assembler (harness:
+# nothing is written beside them; that copy is deleted after the build.  Options go to the assembler (harness:
 # -DREGSIZE=n).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -37,3 +37,7 @@ LANG=C z88dk-z80asm -b -m -r0x1200 -I. -Ilib/cpc -DJSP_TARGET_CPC -D$def -D$cdef
 # z80asm names the map after the first source file
 [ -f harness.map ] && mv harness.map "$out/$name.map"
 [ -f "$out/$name.map" ] || { echo "no map for $name" >&2; exit 1; }
+# the copied sources and the objects are not needed any more: a run builds
+# thousands of these trees, so they go (the .bin and .map stay)
+cd "$out"
+rm -rf "$bd"
