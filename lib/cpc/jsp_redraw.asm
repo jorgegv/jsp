@@ -92,6 +92,7 @@
 	public rd_row_cell
 	public rd_bg_cell
 	public rd_bg_done
+	public rd_byte_done
 	extern rd_smc_head		; (lib/cpc/jsp_covered*.asm)
 	public rd_list_end
 	IFNDEF CPC_MODE1_MONO

@@ -65,6 +65,7 @@
 	extern rd_row_cell
 	extern rd_bg_cell
 	extern rd_bg_blit
+	extern dc_single		; a cell one sprite covers (lib/cpc/jsp_draw_direct.asm)
 	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST
 	; FAST (byte-aligned): only the no-rotate kernels exist; the rotating
 	; kernels are not assembled (see lib/cpc/jsp_draw_*.asm).
@@ -278,7 +279,34 @@ cc_first_found:
 	inc a				; ncols 0xFF: the end marker
 	jp z,rd_bg_cell			; no sprite covers the cell
 
-	;; ---- covered cell: the scratch starts as the BTT tile ----
+	;; ---- does another entry of the list hold the column? ----
+	push hl				; HL -> the first one's ncols (+5)
+	inc hl
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a				; HL -> the next entry's +4
+cc_second:
+	ld a,b
+	sub (hl)			; col - cmin
+	inc hl
+	cp (hl)				; below ncols?
+	jr c,cc_second_found
+	inc hl
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a				; HL -> the next entry's +4
+	jp cc_second
+cc_second_found:
+	ld a,(hl)
+	inc a				; ncols 0xFF: the end marker, no other one
+	pop hl				; HL -> the first one's ncols
+	ld a,e				; A = col - cmin (the flags stay)
+	jp z,dc_single			; one sprite: straight to the screen
+					; (lib/cpc/jsp_draw_direct.asm)
+
+	;; ---- two or more sprites: the scratch starts as the BTT tile ----
 	;; The kernels destroy BC: the loop's B and C wait on the stack.
 	push bc
 	IF JSP_GEOM_COLBYTES > 1
