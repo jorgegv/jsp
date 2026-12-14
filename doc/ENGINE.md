@@ -163,7 +163,8 @@ The cell code of a row is chosen when its list is ready: background only
 (no record), one record, 2 to 3 records (`RD_DJ_MAX`) that share no column
 (the first record that holds a cell's column is its only sprite), or the
 general loop that counts the sprites of each cell (records that share a
-column, and every list of more than 3 records, untested).
+column, and every list of more than 3 records, without the shared-column
+test).
 
 Compositing in z-order means sprite B over sprite A produces `bg+A+B`.
 Foreground cells show only their BTT tile, so sprites pass *behind*
