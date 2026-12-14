@@ -1,21 +1,34 @@
 ;; CPC jsp_covered — sprite loop of a dirty byte and covered-cell compositor
 ;; (assembly).
 ;;
-;; CPC port of lib/zx/jsp_covered.asm (before its direct-to-screen kernels).
+;; CPC port of lib/zx/jsp_covered.asm.
 ;; The second half of the redraw of a row that sprites cross (the walk is
 ;; lib/cpc/jsp_redraw.asm): the dirty cells of a DTT byte that are not
 ;; foreground are looked up in the row's sprite list (the frame entries whose
 ;; visible rows hold the row, linked by jsp_redraw from rd_smc_head through
 ;; their next field, ended by rd_list_end).  A cell that no entry of the list
-;; holds is a background cell (rd_bg_cell, in jsp_redraw.asm).  A covered
-;; cell is composited here:
+;; holds is a background cell (rd_bg_cell, in jsp_redraw.asm).  A cell that
+;; one entry holds is drawn straight to the screen (dc_single, in
+;; lib/cpc/jsp_draw_direct.asm).  A cell that two or more hold (T11):
 ;;
-;;   - seed a scratch with the BTT background tile (8 * COLBYTES bytes)
-;;   - composite every covering sprite in z-order (the order of the list),
-;;     calling the jsp_draw_* kernels at their register entry points
-;;   - copy the scratch to the screen (rd_bg_blit, in jsp_redraw.asm)
+;;   - the top sprite (the last covering entry) is drawn straight to the
+;;     screen by the kernels of lib/cpc/jsp_draw_direct.asm, with a scratch
+;;     as its background (dc_top / dc_single_bg)
+;;   - the sprites below it are composited first, in z-order (the order of
+;;     the list), into that scratch (8 * COLBYTES bytes), calling the
+;;     jsp_draw_* kernels at their register entry points; the scratch starts
+;;     as the BTT tile, unless a LOAD1 sprite below the top one fills the
+;;     cell: compositing then starts at the topmost such sprite, which hides
+;;     everything below it
+;;   - a LOAD1 top sprite that fills the cell is drawn alone (dc_single)
 ;;
 ;; The CPC has no attribute RAM: no colour merge, no attribute store.
+;;
+;; MONO (CPC_MODE1_MONO, stage C5, X5): the same, with MONO's kernels
+;; (lib/cpc/jsp_draw_mono.asm: dc_single, dc_top, dc_single_bg, and mc_col
+;; for the sprites below the top one); the scratch holds Mode-1 bytes and
+;; starts as the 1bpp tile expanded (its high half in an even column, its
+;; low half in an odd one; both, one per slot, in the pixel model).
 ;;
 ;; Frame entry fields (lib/cpc/jsp_frame.asm), offsets used here:
 ;;   +4 cmin  +5 ncols  +6 next(w)  +8 kind  +9 rowgraph(w)
@@ -25,37 +38,48 @@
 ;; yet looked at, bit 0 = cell B; never entered with C == 0):
 ;;
 ;;   void sprite_row_cell( row, col ) {          // one iteration of rd_spr_bits
-;;       covered = 0;
-;;       for ( f = head; ; f = f->next ) {
-;;           if ( (uint8_t)( col - f->cmin ) >= f->ncols )
-;;               continue;                       // column not in the entry
-;;           if ( f == rd_list_end )             // ncols 0xFF
-;;               break;
-;;           if ( !covered++ )
-;;               memcpy( cc_scratch, jsp_btt[ cell ], 8 * COLBYTES );
-;;           // byte cell: one byte column, j = col - cmin + dj, dst cc_scratch
-;;           // pixel cell: every byte column bc = B0 .. B0 + COLBYTES - 1 of
-;;           // the cell (B0 = col << CELLSHIFT) with 0 <= j = bc - c0 <= w,
-;;           // dst = cc_scratch + 8 * ( bc - B0 )
-;;           if ( !( f->kind & 0x40 ) )          // x-aligned (and FAST)
-;;               draw_nr( dst, f->rowgraph + j * f->rowstride );
-;;           else if ( j == 0 )                  // left border
-;;               draw_lb( dst, f->rowgraph, f->page );
-;;           else if ( j == f->w )               // right border: last column,
-;;               draw_rb( dst, f->rowgraph + ( j - 1 ) * f->rowstride, f->page );
-;;           else {                              // middle
-;;               left = f->rowgraph + ( j - 1 ) * f->rowstride;
-;;               draw( dst, left + f->rowstride, left, f->page );
+;;       n = the entries of the list that hold the column, in list order:
+;;           (uint8_t)( col - f->cmin ) < f->ncols, the end marker aside
+;;       if ( n == 0 )
+;;           background_cell( row, col );        // rd_bg_cell
+;;       else if ( n == 1 )
+;;           single_sprite_cell( f, screen, jsp_btt[ cell ] );   // dc_single
+;;       else {
+;;           top = the last of them;
+;;           start = the last of them that is LOAD1 and fills the cell
+;;               (pixel cell: c0 <= B0 && c0 + w >= B0 + COLBYTES - 1), or
+;;               the first of them if there is none
+;;           if ( start == top )                 // LOAD1 on top
+;;               single_sprite_cell( top, screen, jsp_btt[ cell ] );
+;;           else {
+;;               if ( start is not LOAD1 )
+;;                   memcpy( cc_scratch, jsp_btt[ cell ], 8 * COLBYTES );
+;;               for ( f = start .. the one below top, covering only )
+;;                   composite( f, cc_scratch );         // cc_record
+;;               single_sprite_cell( top, screen, cc_scratch );
 ;;           }
 ;;       }
-;;       if ( !covered )
-;;           background_cell( row, col );        // rd_bg_cell
-;;       else
-;;           copy cc_scratch to the cell's screen address
+;;   }
+;;
+;;   // composite: the cell's byte columns in the sprite into the scratch
+;;   void composite( f, dst ) {
+;;       // byte cell: one byte column, j = col - cmin + dj, dst cc_scratch
+;;       // pixel cell: every byte column bc = B0 .. B0 + COLBYTES - 1 of
+;;       // the cell (B0 = col << CELLSHIFT) with 0 <= j = bc - c0 <= w,
+;;       // dst = cc_scratch + 8 * ( bc - B0 )
+;;       if ( !( f->kind & 0x40 ) )              // x-aligned (and FAST)
+;;           draw_nr( dst, f->rowgraph + j * f->rowstride );
+;;       else if ( j == 0 )                      // left border
+;;           draw( dst, f->rowgraph, dummy, f->page );
+;;       else if ( j == f->w )                   // right border: last column
+;;           draw( dst, dummy, f->rowgraph + ( j - 1 ) * f->rowstride, f->page );
+;;       else {                                  // middle
+;;           left = f->rowgraph + ( j - 1 ) * f->rowstride;
+;;           draw( dst, left + f->rowstride, left, f->page );
+;;       }
 ;;   }
 
 	IFDEF JSP_TARGET_CPC
-	IFNDEF CPC_MODE1_MONO		; MONO uses lib/cpc/jsp_covered_mono.asm instead
 
 	INCLUDE "jsp_cpc_geom.inc"	; JSP_GEOM_COLS / COLBYTES / CELLSHIFT
 
@@ -64,8 +88,19 @@
 	;; its end, the copy to the screen
 	extern rd_row_cell
 	extern rd_bg_cell
-	extern rd_bg_blit
-	extern dc_single		; a cell one sprite covers (lib/cpc/jsp_draw_direct.asm)
+	;; a cell one sprite covers, and the top sprite of a cell with more
+	;; (lib/cpc/jsp_draw_direct.asm; MONO: lib/cpc/jsp_draw_mono.asm)
+	extern dc_single
+	IF JSP_GEOM_COLBYTES > 1
+	extern dc_single_bg
+	ELSE
+	extern dc_top
+	ENDIF
+	IFDEF CPC_MODE1_MONO
+	;; MONO: a sprite's byte column composited into a Mode-1 scratch slot
+	;; (lib/cpc/jsp_draw_mono.asm)
+	extern mc_col
+	ELSE
 	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST
 	; FAST (byte-aligned): only the no-rotate kernels exist; the rotating
 	; kernels are not assembled (see lib/cpc/jsp_draw_*.asm).
@@ -82,6 +117,7 @@
 	ELSE
 	extern _JSP_DRAW_MASK2
 	extern _JSP_DRAW_MASK2NR
+	ENDIF
 	ENDIF
 	ENDIF
 
@@ -273,8 +309,14 @@ cc_second_found:
 	jp z,dc_single			; one sprite: straight to the screen
 					; (lib/cpc/jsp_draw_direct.asm)
 
-	;; ---- two or more sprites: the scratch starts as the BTT tile ----
-	;; The kernels destroy BC: the loop's B and C wait on the stack.
+	;; ---- two or more sprites (T11) ----
+	;; In: HL -> the first covering entry's ncols (+5), A = its col - cmin.
+	;; First pass over the covering entries: the top one (the last of the
+	;; list) and start, the topmost LOAD1 entry that fills the cell (a
+	;; LOAD1 sprite writes every byte of its byte columns: nothing below it
+	;; shows), or the first entry if there is none.  D counts the entries
+	;; from start to the top.  The kernels destroy BC: the loop's B and C
+	;; wait on the stack.
 	push bc
 	IF JSP_GEOM_COLBYTES > 1
 	ld a,b				; B0 = col << CELLSHIFT
@@ -283,25 +325,147 @@ cc_second_found:
 	ENDR
 	ld (cc_bcol),a
 	ENDIF
+	ld a,e
+	ld (cc_start),hl
+	ld (cc_starta),a
+	ld d,0
+	ld c,1				; C = 1: the scratch is seeded with the tile
+cc_m_entry:				; HL -> a covering entry's ncols (+5), A = col - cmin
 	push hl
+	pop ix				; IX -> +5: the top one so far
+	ld iyl,a			; IYL = its col - cmin
+	bit 7,(ix+3)			; kind: MASK2 / IMASK?
+	jr nz,cc_m_count
+	IF JSP_GEOM_COLBYTES > 1
+	ld a,(cc_bcol)
+	sub (ix+6)			; j0 = B0 - c0
+	jr c,cc_m_count			; the sprite starts right of the cell's first byte column
+	neg
+	add a,(ix+7)			; w - j0 (the cell is covered: j0 <= w)
+	cp JSP_GEOM_COLBYTES-1
+	jr c,cc_m_count			; ... or ends left of its last one
+	ENDIF
+	ld (cc_start),hl		; a LOAD1 sprite that fills the cell
+	ld a,iyl
+	ld (cc_starta),a
+	ld d,0
+	ld c,d				; C = 0: no seed
+cc_m_count:
+	inc d
+	inc hl
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a				; HL -> the next entry's +4
+cc_m_scan:
+	ld a,b
+	sub (hl)			; col - cmin
+	inc hl
+	cp (hl)				; below ncols?
+	jr c,cc_m_found
+	inc hl
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a				; HL -> the next entry's +4
+	jp cc_m_scan
+cc_m_found:
+	ld e,a
+	ld a,(hl)
+	inc a				; ncols 0xFF: the end marker
+	ld a,e
+	jr nz,cc_m_entry
+
+	;; IX -> the top entry's ncols (+5), IYL = its col - cmin
+	dec d
+	jr nz,cc_m_below
+	;; the top one is a LOAD1 sprite that fills the cell: drawn alone,
+	;; straight to the screen
+	ld a,iyl
+	pop bc				; the loop's B and C
+	push ix
+	pop hl
+	jp dc_single
+
+	;; D sprites below the top one, from start, are composited in the
+	;; scratch; the top one is then drawn straight to the screen with the
+	;; scratch as its background (cc_top_draw)
+cc_m_below:
+	ld (cc_top),ix
+	ld a,iyl
+	ld (cc_topa),a
+	ld a,d
+	ld (cc_cnt),a
+	dec c
+	jr nz,cc_m_noseed		; start is a LOAD1 sprite: no seed
+	;; the scratch starts as the BTT tile
 	ld hl,(rd_row_cell)		; the row's first cell index
 	ld c,b
 	ld b,0
 	add hl,bc			; HL = cell = row * COLS + col
 	add hl,hl
-	ld bc,_jsp_btt
-	add hl,bc			; HL = &jsp_btt[ cell ]
+	ld de,_jsp_btt
+	add hl,de			; HL = &jsp_btt[ cell ] (C = col stays)
 	ld a,(hl)
 	inc hl
 	ld h,(hl)
 	ld l,a				; HL = the tile
-	ld a,e				; A = col - cmin
+	IFDEF CPC_MODE1_MONO
+	;; MONO: the 1bpp tile expanded to Mode-1 bytes (its high nibble):
+	;; the tile's high half in an even column (pixel cell: slot 0), its
+	;; low half in an odd one (slot 1)
+	ld de,cc_scratch
+	ld b,8
+	IF JSP_GEOM_COLBYTES > 1
+cc_m_seed:
+	ld a,(hl)
+	and 0xF0
+	ld (de),a			; slot 0
+	ld a,(hl)
+	add a,a
+	add a,a
+	add a,a
+	add a,a
+	push hl
+	ld hl,8
+	add hl,de
+	ld (hl),a			; slot 1
+	pop hl
+	inc hl
+	inc de
+	djnz cc_m_seed
+	ELSE
+	bit 0,c				; C = col
+	jr nz,cc_m_seed_odd
+cc_m_seed_even:
+	ld a,(hl)
+	and 0xF0
+	ld (de),a
+	inc hl
+	inc de
+	djnz cc_m_seed_even
+	jr cc_m_noseed
+cc_m_seed_odd:
+	ld a,(hl)
+	add a,a
+	add a,a
+	add a,a
+	add a,a
+	ld (de),a
+	inc hl
+	inc de
+	djnz cc_m_seed_odd
+	ENDIF
+	ELSE
 	ld de,cc_scratch
 	;; contiguous copy: LDIs (16 T a byte) beat LDIR (21 T)
 	REPT JSP_GEOM_COLBYTES*8
 	ldi
 	ENDR
-	pop hl				; HL -> the entry's ncols (+5)
+	ENDIF
+cc_m_noseed:
+	ld hl,(cc_start)		; HL -> start's ncols (+5)
+	ld a,(cc_starta)		; A = its col - cmin
 
 ;; ---- one covering entry: composite its sprite's slice into the scratch ----
 ;; In: HL -> the entry's ncols (+5), A = col - cmin; the loop's BC on the stack
@@ -375,6 +539,12 @@ cb_g0:
 	dec c
 	jr nz,cb_g0			; HL = G = rowgraph + j0 * rowstride
 cb_col:
+	IFDEF CPC_MODE1_MONO
+	ld a,(cb_j)
+	ld e,a				; E = j
+	ld iy,(cc_dst)			; IY = the slot
+	call mc_col
+	ELSE
 	ld (cb_g),hl
 	ld bc,(cc_dst)			; BC = dst
 	ld a,(ix+4)			; kind
@@ -404,6 +574,7 @@ cb_mask_nr:
 	call _JSP_DRAW_MASK2NR
 	ENDIF
 	ENDIF
+	ENDIF				; MONO
 cb_done:
 	ld hl,cb_n
 	dec (hl)
@@ -421,6 +592,19 @@ cb_done:
 	jp cb_col
 	ELSE
 ;; ===== byte-cell model: one byte column per cell =====
+	IFDEF CPC_MODE1_MONO
+	dec hl
+	dec hl
+	dec hl
+	dec hl
+	push hl
+	pop ix				; IX -> +4
+	add a,(ix+7)
+	ld e,a				; E = j = col - cmin + dj
+	ld iy,cc_scratch
+	call mc_col
+	jp cc_kernel_done
+	ELSE
 	ld c,a				; C = col - cmin
 	ld b,(hl)			; B = kind
 	inc hl
@@ -459,44 +643,54 @@ cc_mask_nr:
 	CC_DRAW_NR _JSP_DRAW_MASK2NR
 	ENDIF
 	ENDIF
+	ENDIF				; MONO
 
 	ENDIF			; JSP_GEOM_COLBYTES > 1
 
 cc_kernel_done:
 
-	;; ---- the other entries of the list that hold the cell's column ----
+	;; ---- the next entry of the list that holds the cell's column, up to
+	;; the top one (which is always further: no end marker is met) ----
 	pop hl				; HL -> the next entry's +4
 	pop bc
 	push bc				; B = col
+	ld a,(cc_cnt)
+	dec a
+	jr z,cc_top_draw		; the sprites below the top one are done
+	ld (cc_cnt),a
 cc_more:
 	ld a,b
 	sub (hl)
 	inc hl
 	cp (hl)
-	jr c,cc_more_found
+	jp c,cc_record			; A = col - cmin, HL -> its ncols
 	inc hl
 	ld a,(hl)
 	inc hl
 	ld h,(hl)
 	ld l,a
 	jp cc_more
-cc_more_found:
-	ld e,a
-	ld a,(hl)
-	inc a				; ncols 0xFF: the end marker
-	ld a,e
-	jp nz,cc_record
 
-	;; ---- end marker: copy the scratch to the screen ----
-	pop bc				; the loop's B and C
+	;; ---- the top sprite, straight to the screen over the scratch ----
+cc_top_draw:
+	IF JSP_GEOM_COLBYTES > 1
+	ld hl,(cc_top)
+	dec hl
+	push hl
+	pop ix				; IX -> the top entry's +4
 	ld hl,(rd_row_cell)
 	ld e,b
 	ld d,0
 	add hl,de			; HL = cell
-	ld de,cc_scratch
-	jp rd_bg_blit			; then the next dirty cell (rd_bg_done)
+	ld de,cc_scratch		; its background
+	jp dc_single_bg
+	ELSE
+	ld hl,(cc_top)			; HL -> the top entry's ncols (+5)
+	ld a,(cc_topa)			; A = its col - cmin
+	jp dc_top
+	ENDIF
 
-	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST
+	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST || CPC_MODE1_MONO
 	ELSE
 	section code_compiler
 ;; the dummy columns of a border (read only)
@@ -509,6 +703,11 @@ cc_dummy_m2:		defb 0xFF, 0, 0xFF, 0, 0xFF, 0, 0xFF, 0	; MASK2: transparent
 	ENDIF
 
 	section data_compiler
+cc_start:		dw 0		; start: the first entry composited (its +5)
+cc_starta:		db 0		; its col - cmin
+cc_top:			dw 0		; the top entry (its +5)
+cc_topa:		db 0		; its col - cmin
+cc_cnt:			db 0		; entries below the top one left to composite
 	IF JSP_GEOM_COLBYTES > 1
 cc_bcol:		db 0		; B0 = first screen byte-column of the cell
 cb_j:			db 0		; sprite column of the byte column
@@ -519,5 +718,4 @@ cc_dst:			dw 0		; the byte column's scratch slot (kernel dst)
 ;; Wide enough for the cell: COLBYTES*8 = 8 (Model A/M2) or 16/32 (Model B M1/M0).
 cc_scratch:		ds JSP_GEOM_COLBYTES*8
 
-	ENDIF			; IFNDEF CPC_MODE1_MONO
 	ENDIF			; JSP_TARGET_CPC

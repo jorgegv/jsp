@@ -11,8 +11,8 @@
 ;;     straight to the screen.  A cell's line-0 address is
 ;;     0xC000 + (cell << CELLSHIFT) (= 0xC000 + row * 80 + col * COLBYTES),
 ;;     its 8 lines step +0x800.  No attribute on the CPC.
-;;   - covered: composited in a scratch and copied to the screen
-;;     (rd_spr_bits, lib/cpc/jsp_covered*.asm)
+;;   - covered: drawn by the sprite loop (rd_spr_bits,
+;;     lib/cpc/jsp_covered.asm)
 ;;
 ;; The walk state lives in registers; the walk knows its row, so the cell
 ;; index and the column come from a per-row constant (rd_row_cell), the BTT
@@ -84,20 +84,35 @@
 	extern _jsp_ftt
 	extern _jsp_btt
 	extern _jsp_frame_sprites
-	extern rd_spr_bits		; sprite loop of a dirty byte (lib/cpc/jsp_covered*.asm)
+	extern rd_spr_bits		; sprite loop of a dirty byte (lib/cpc/jsp_covered.asm)
 
 	public _jsp_redraw
 	;; for the sprite loop: the row's first cell, the background cell, the
 	;; end of a cell, the row list
 	public rd_row_cell
 	public rd_bg_cell
-	public rd_bg_done
 	public rd_byte_done
-	extern rd_smc_head		; (lib/cpc/jsp_covered*.asm)
+	extern rd_smc_head		; (lib/cpc/jsp_covered.asm)
 	public rd_list_end
-	IFNDEF CPC_MODE1_MONO
-	public rd_bg_blit
+
+;; RD_BG_COLUMN: the 8 bytes at DE to the 8 lines of the byte column whose
+;; line 0 is HL (DE, HL end at line 7).  Pixel model: BC = 0x800.
+	MACRO RD_BG_COLUMN
+	REPT 7
+	ld a,(de)
+	ld (hl),a
+	inc de				; a tile may straddle a page
+	IF JSP_GEOM_COLBYTES > 1
+	add hl,bc			; next pixel line: + 0x800
+	ELSE
+	ld a,h
+	add a,8
+	ld h,a				; next pixel line: + 0x800
 	ENDIF
+	ENDR
+	ld a,(de)
+	ld (hl),a
+	ENDM
 
 ;; COLS = 5 << RD_COLS_SHIFT (80 / 40 / 20): row * COLS = (5 * row) << RD_COLS_SHIFT
 	defc RD_COLS_SHIFT = 4 - JSP_GEOM_CELLSHIFT
@@ -306,13 +321,13 @@ rd_smc_rows:
 ;; It leaves as soon as C is 0: the cells above the last dirty one cost
 ;; nothing.  It must never be entered with C == 0 (it would not end).
 ;; There are two bit loops: the background loop (rd_bg_bits) and the
-;; sprite loop (rd_spr_bits, lib/cpc/jsp_covered*.asm), which sends the cells
+;; sprite loop (rd_spr_bits, lib/cpc/jsp_covered.asm), which sends the cells
 ;; no sprite covers to the background cell.  Both leave through
 ;; rd_byte_done.
 ;;
 ;; Self-modified operands:
 ;;   rd_smc_rows: the rows left (patched by rd_walk_dirty)
-;;   rd_smc_head: the row's sprite list (lib/cpc/jsp_covered*.asm, patched by
+;;   rd_smc_head: the row's sprite list (lib/cpc/jsp_covered.asm, patched by
 ;;     rd_walk_dirty)
 ;;   rd_byte_mode: where a dirty byte goes: rd_bg_bits or rd_split (patched
 ;;     once per redraw in a frame without entries, else per dirty row)
@@ -387,7 +402,7 @@ rd_bg_bits:
 ;; ((t << 4) & 0xF0) for an odd one (Model A); both halves, one per byte
 ;; column, in the pixel model.
 ;;
-;; B = column, preserved; C preserved; uses A, DE, HL and (Model B) IYL.
+;; B = column, preserved; C preserved; uses A, DE, HL.
 ;; A cell never straddles a 256-byte page of the screen (it starts at a
 ;; multiple of COLBYTES), so the byte columns step with INC L.
 rd_bg_cell:
@@ -403,11 +418,6 @@ rd_bg_cell:
 	inc hl
 	ld d,(hl)			; DE = the tile
 	pop hl
-	IFNDEF CPC_MODE1_MONO
-;; rd_bg_blit: HL = the cell index, DE = the source (COLBYTES * 8 bytes,
-;; column-major): the sprite loop copies its scratch with it
-rd_bg_blit:
-	ENDIF
 	REPT JSP_GEOM_CELLSHIFT
 	add hl,hl
 	ENDR				; cell << CELLSHIFT = row * 80 + col * COLBYTES
@@ -415,81 +425,78 @@ rd_bg_blit:
 	or 0xC0
 	ld h,a				; HL = the cell's screen line 0 (below 0xC800)
 
-	;; The 8 lines of a byte column end when the line step carries out of
-	;; H: line 0 is in 0xC0-0xC7 (the screen starts at 0xC000 and a row's
-	;; line 0 ends below 0xC800), line 7 in 0xF8-0xFF.
 	IFDEF CPC_MODE1_MONO
+	;; unrolled (X5): the line step is + 0x800 (ld a,h / add a,8 / ld h,a)
 	IFDEF JSP_CELL_MODEL_PIXEL
-rd_bg_mono:				; 2 byte columns: the tile's two halves
+	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7	; 2 byte columns: the tile's two halves
 	ld a,(de)
 	and 0xF0
 	ld (hl),a
 	inc l
 	ld a,(de)
-	rlca
-	rlca
-	rlca
-	rlca
-	and 0xF0
+	add a,a
+	add a,a
+	add a,a
+	add a,a
 	ld (hl),a
+	IF n < 7
 	dec l
 	inc de
 	ld a,h
 	add a,8
 	ld h,a				; next pixel line: + 0x800
-	jr nc,rd_bg_mono
+	ENDIF
+	ENDR
 	ELSE
 	bit 0,b
 	jr nz,rd_bg_mono_odd
-rd_bg_mono_even:			; even column: the tile's left half
+	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7	; even column: the tile's left half
 	ld a,(de)
 	and 0xF0
 	ld (hl),a
+	IF n < 7
 	inc de
 	ld a,h
 	add a,8
 	ld h,a
-	jr nc,rd_bg_mono_even
+	ENDIF
+	ENDR
 	jr rd_bg_done
-rd_bg_mono_odd:				; odd column: the tile's right half
+rd_bg_mono_odd:
+	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7	; odd column: the tile's right half
 	ld a,(de)
-	rlca
-	rlca
-	rlca
-	rlca
-	and 0xF0
+	add a,a
+	add a,a
+	add a,a
+	add a,a
 	ld (hl),a
+	IF n < 7
 	inc de
 	ld a,h
 	add a,8
 	ld h,a
-	jr nc,rd_bg_mono_odd
+	ENDIF
+	ENDR
 	ENDIF
 	ELSE
+	;; unrolled (X4): 8 lines per byte column; in the pixel model the line
+	;; step is ADD HL,BC with BC = 0x800, and line 7 goes back to line 0
+	;; of the next byte column with SUB 0x38 / INC L
 	IF JSP_GEOM_COLBYTES > 1
-	ld iyl,JSP_GEOM_COLBYTES	; byte columns
-rd_bg_col:
-	ENDIF
-rd_bg_lines:				; 2 lines per pass
-	ld a,(de)
-	ld (hl),a
-	inc de				; a tile may straddle a page
-	ld a,h
-	add a,8
-	ld h,a				; next pixel line: + 0x800 (no carry here)
-	ld a,(de)
-	ld (hl),a
+	push bc
+	ld bc,0x0800
+	REPT JSP_GEOM_COLBYTES-1
+	RD_BG_COLUMN
 	inc de
 	ld a,h
-	add a,8
-	ld h,a
-	jr nc,rd_bg_lines		; carry: past line 7
-	IF JSP_GEOM_COLBYTES > 1
-	or 0xC0
+	sub 0x38
 	ld h,a				; back to line 0
 	inc l				; next byte column
-	dec iyl
-	jr nz,rd_bg_col
+	ENDR
+	RD_BG_COLUMN
+	pop bc
+	ELSE
+	RD_BG_COLUMN
 	ENDIF
 	ENDIF
 rd_bg_done:

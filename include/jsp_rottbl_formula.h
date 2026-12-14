@@ -33,7 +33,7 @@
 #define JSP_ROTTBL_IN(val,i)    ( ( (val) & 0xAA ) >> 1 )
 #define JSP_ROTTBL_CARRY(val,i) ( ( (val) & 0x55 ) << 1 )
 
-#elif defined( CPC_MODE1 ) || defined( CPC_MODE1_MONO ) || defined( CPC_MODE1_IMASK )
+#elif defined( CPC_MODE1 ) || defined( CPC_MODE1_IMASK )
 
 // ---- Mode 1: 4 px/byte, two interleaved nibble-planes ----------------------
 // A Mode-1 byte holds 4 pixels (2 bits each).  Pixel p (0 = leftmost) has its
@@ -55,7 +55,11 @@
 
 #else
 
-// ---- ZX / Mode 2: 1 bpp linear (8 px/byte) ---------------------------------
+// ---- ZX / Mode 2, and Mode 1 MONO: 1 bpp linear (8 px/byte) ----------------
+// MONO (1bpp assets on a Mode-1 screen) shifts the 1bpp bytes themselves
+// (phases 1..3) and takes a nibble of the result (lib/cpc/jsp_draw_mono.asm,
+// stage C5; checked against the C4 Mode-1-table pipeline by
+// tests/cpc/shift_test_mode1_mono.c).
 // Written as the 16-bit-window shift (256*val >> i) so the arithmetic is
 // visibly a right shift; equals (val >> i) and (val << (8-i))&0xFF.
 #define JSP_ROTTBL_IN(val,i)    ( ( ( 256 * (val) ) >> (i) ) / 256 )
