@@ -19,7 +19,10 @@
 #   CAP32DIR  env override for the caprice32 install (default ~/src/cpc/caprice32)
 set -euo pipefail
 
-DISP=:99
+# Xvfb display and log file: CAP32_DISPLAY / CAP32_LOG override them (parallel
+# runs need a display each); the log name follows the display (:99 keeps the
+# historical name).
+DISP="${CAP32_DISPLAY:-:99}"
 RES=1024x768x24
 
 if [ "${1:-}" ]; then
@@ -30,7 +33,8 @@ else
   DISK="${dsks[0]}"
 fi
 RUNNAME="${2:-$(basename "$DISK" .dsk | tr 'a-z' 'A-Z' | cut -c1-8)}"
-LOG=/tmp/cap32-time.log
+if [ "$DISP" = ":99" ]; then LOG_DEFAULT=/tmp/cap32-time.log; else LOG_DEFAULT="/tmp/cap32-time-${DISP#:}.log"; fi
+LOG="${CAP32_LOG:-$LOG_DEFAULT}"
 
 CAP32DIR="${CAP32DIR:-$HOME/src/cpc/caprice32}"
 CAP32_BIN="$CAP32DIR/cap32"
@@ -48,9 +52,12 @@ trap cleanup EXIT
 
 # Clear any stale server/lock from a previous run.
 if [ -e "/tmp/.X${DISP#:}-lock" ]; then
-  pkill -f "Xvfb $DISP" 2>/dev/null || true
+  # anchored: only an Xvfb of exactly this display (":10" must not match ":100")
+  pkill -f "^([^ ]*/)?Xvfb $DISP( |\$)" 2>/dev/null || true
   sleep 0.5
-  rm -f "/tmp/.X${DISP#:}-lock"
+  # remove the lock only if its server is gone: never another live server's
+  pid=$(tr -dc '0-9' < "/tmp/.X${DISP#:}-lock" 2>/dev/null || true)
+  if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then rm -f "/tmp/.X${DISP#:}-lock"; fi
 fi
 
 Xvfb "$DISP" -screen 0 "$RES" >/dev/null 2>&1 &

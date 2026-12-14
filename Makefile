@@ -19,6 +19,9 @@
 #   zx-demos-max[-sp1]       measure the sprite counts the showcase demos can hold (JSP / SP1)
 #   cpc-tests                build every CPC test + run the CPC regressions
 #   cpc-run-test TEST=… [MODE=…]   build + screenshot ONE CPC test
+#   cpc-bench-profile / cpc-bench-all   CPC benchmark T-states + profile under z88dk-ticks
+#   cpc-stress[-layouts]     CPC stress scenario under z88dk-ticks, per-step hashes vs the baseline trails
+#   cpc-oracle[-mutants]     CPC differential old-vs-new oracle under z88dk-ticks (+ its planted-bug check)
 #
 # The whole CPC mode matrix is collapsed into cpc-run-test (parametrised by
 # TEST + MODE) and cpc-tests; per-mode lookup tables drive it (see "CPC matrix"
@@ -82,7 +85,9 @@ MAKEFLAGS 	+= --no-print-directory -j4
 .PHONY: help default build build-zx clean zx-run zx-run-jnext zx-profile zx-stress zx-stress-layouts \
 	zx-tests zx-run-test zx-bench zx-bench-mask2 zx-bench-sp1 zx-bench-sp1-mask2 \
 	zx-bench-profile zx-bench-sp1-profile zx-demos zx-run-demo zx-demos-max zx-demos-max-sp1 \
-	cpc-tests cpc-run-test cpc-artifact-check cpc-clip-check cpc-perf-matrix cpc-cell-model-archive
+	cpc-tests cpc-run-test cpc-artifact-check cpc-clip-check cpc-perf-matrix cpc-cell-model-archive \
+	cpc-bench-profile cpc-bench-all cpc-stress cpc-stress-one cpc-stress-layouts \
+	cpc-oracle cpc-oracle-mutants
 
 ## Self-documenting help — `make` with no target lists every target that has a
 ## `#` comment on the line immediately above it (names print in bold red).
@@ -643,6 +648,11 @@ m_load_2 = $(SPRITE_LOAD1_ASM)
 m_load_1 = $(SPRITE_LOAD1_M1_ASM)
 m_load_1_mono = $(SPRITE_LOAD1_ASM)
 m_load_0 = $(SPRITE_LOAD1_M0_ASM)
+m_load_2_fast = $(SPRITE_LOAD1_ASM)
+m_load_0_fast = $(SPRITE_LOAD1_M0_ASM)
+m_load_1_fast = $(SPRITE_LOAD1_M1_ASM)
+m_load_1_imask = $(SPRITE_LOAD1_M1_ASM)
+m_load_0_imask = $(SPRITE_LOAD1_M0_ASM)
 
 m_name_2 = CPCSPR2
 m_name_1 = CPCSPR1
@@ -807,6 +817,88 @@ cpc-cell-model-archive:
 		cp -f $(BUILD_DIR)/*.dsk cpc-cell-model/$$cm/; \
 		echo "cpc-cell-model/$$cm: $$(ls cpc-cell-model/$$cm/*.dsk | wc -l) .dsk built"; \
 	done
+
+## ============================================================================
+## CPC under z88dk-ticks (doc/CPC-SPEED-OPTIMIZATION.md): the program and the
+## library are built for +cpc as everywhere else (CPC_CFLAGS), with the startup
+## tests/cpc/ticks_crt0.asm, which needs no firmware, and run headless in
+## z88dk-ticks: exact T-states, no emulator, no display.
+## ============================================================================
+
+CPC_TICKS_DIR	= $(BUILD_DIR)/ticks
+CPC_TICKS_CRT0	= $(CPCTEST_DIR)/ticks_crt0.asm
+CPC_BENCH_NAME	= bench_$(MODE)_$(JSP_CELL_MODEL)$(if $(MASK2),_mask2)
+## every configuration of the CPC library: mode token x cell model
+CPC_CONFIGS	= $(foreach cm,pixel byte,$(foreach m,$(CPC_SPRITE_MODES),$(m):$(cm)))
+
+# T-state profile of the CPC benchmark under z88dk-ticks (MODE=<token>, JSP_CELL_MODEL=pixel|byte, MASK2=1: all MASK2, PROF_OPTS=-l: per-label table)
+cpc-bench-profile: CPC_MODE := $(m_def_$(MODE))
+cpc-bench-profile: $(ALL_CPC_ASSETS) | $(BUILD_STAMP)
+	[ -n "$(CPC_MODE)" ] || { echo "invalid MODE='$(MODE)'; pick: $(CPC_SPRITE_MODES)"; exit 1; }
+	mkdir -p $(CPC_TICKS_DIR)
+	echo "Building CPC benchmark [MODE=$(MODE) $(JSP_CELL_MODEL)$(if $(MASK2), all MASK2)] -> $(CPC_TICKS_DIR)/$(CPC_BENCH_NAME).bin"
+	zcc +cpc -compiler=sdcc $(CPC_CFLAGS) -crt0=$(CPC_TICKS_CRT0) $(if $(MASK2),-DBENCH_ALL_MASK2) \
+		$(CPCTEST_DIR)/bench_cpc.c $(m_mask_$(MODE)) $(m_load_$(MODE)) $(CPC_LIB_SRCS) \
+		-o $(CPC_TICKS_DIR)/$(CPC_BENCH_NAME).bin -m
+	tools/cpc-bench-profile.sh $(CPC_TICKS_DIR)/$(CPC_BENCH_NAME) $(if $(SUMMARY),-s) $(PROF_OPTS)
+
+# The CPC benchmark in every configuration, both workloads: one summary line each (T per iteration, NOPs, full redraw, image size)
+cpc-bench-all:
+	@for c in $(CPC_CONFIGS); do m=$${c%%:*}; cm=$${c##*:}; for w in "" 1; do \
+		$(MAKE) cpc-bench-profile MODE=$$m JSP_CELL_MODEL=$$cm MASK2=$$w SUMMARY=1 2>/dev/null | grep '^CPCBENCH' \
+			|| { echo "CPCBENCH FAIL MODE=$$m $$cm MASK2=$$w"; exit 1; }; \
+	done; done
+
+## The CPC stress scenario (tests/cpc/test_cpc_stress.c) under z88dk-ticks: one
+## trail per configuration in tests/refs/cpc/stress/<mode>_<cell model>.trail.
+## CONFIGS="<mode>:<cell model> ..." restricts a run (default: all 18).  The
+## scenario is compiled without --max-allocs-per-node, as on the ZX.
+CONFIGS		?= $(CPC_CONFIGS)
+STRESS_UPDATE	?=
+## link layouts of cpc-stress-layouts: empty = every one tools/cpc-stress-layouts.pl
+## derives from the map (each data object of the library across a page boundary
+## at each byte offset); "<shift> ...": those origins (0x1200 + shift) only
+CPC_STRESS_LAYOUTS ?=
+
+## $(call CPC_STRESS_LOOP,<cpc-stress.sh options>): run the scenario for every
+## configuration of $(CONFIGS), with the flags that configuration builds with
+define CPC_STRESS_LOOP
+	@fail=0; for c in $(CONFIGS); do m=$${c%%:*}; cm=$${c##*:}; \
+		$(MAKE) cpc-stress-one MODE=$$m JSP_CELL_MODEL=$$cm STRESS_OPTS='$(1)' || fail=1; \
+	done; exit $$fail
+endef
+
+cpc-stress-one: CPC_MODE := $(m_def_$(MODE))
+cpc-stress-one: $(ALL_CPC_ASSETS)
+	[ -n "$(CPC_MODE)" ] || { echo "invalid MODE='$(MODE)'; pick: $(CPC_SPRITE_MODES)"; exit 1; }
+	CPC_CFLAGS='$(CPC_CFLAGS)' STRESS_CFLAGS='$(filter-out --max-allocs-per-node%,$(CPC_CFLAGS))' \
+		tools/cpc-stress.sh $(STRESS_OPTS) $(MODE) $(JSP_CELL_MODEL) $(m_mask_$(MODE)) $(m_load_$(MODE))
+
+# CPC stress scenario under z88dk-ticks, every configuration: per-step screen hashes vs the baseline trails (CONFIGS="2:pixel ...": some only; STRESS_UPDATE=1: rewrite the baselines)
+cpc-stress:
+	$(call CPC_STRESS_LOOP,$(if $(STRESS_UPDATE),-u))
+
+# The CPC stress scenario once per link layout (every data object of the library across a page boundary, another interrupt period each), every trail vs the baseline (CPC_STRESS_LAYOUTS="<shift> ...": those origins only)
+cpc-stress-layouts:
+	$(call CPC_STRESS_LOOP,-l "$(CPC_STRESS_LAYOUTS)")
+
+## The CPC differential oracle (tools/cpc-oracle): OLD = lib/cpc of git
+## revision $(OLD) (default: the C0 baseline), exported into build/oracle;
+## NEW = the working tree's lib/cpc.  CONFIGS restricts the configurations,
+## ORACLE_OPTS goes to oracle.py (e.g. --n 20 --regsizes 16).
+OLD		?= 467b30b
+ORACLE_OPTS	?=
+
+# CPC differential oracle under z88dk-ticks: redraw + deferred ops of lib/cpc vs git revision OLD (default 467b30b), every configuration (CONFIGS=, ORACLE_OPTS=)
+cpc-oracle:
+	@rm -rf build/oracle/old-src && mkdir -p build/oracle/old-src
+	git archive $(OLD) lib/cpc | tar -x -C build/oracle/old-src
+	python3 -B tools/cpc-oracle/oracle.py --old-src build/oracle/old-src/lib/cpc --new-src lib/cpc \
+		--out build/oracle --configs "$(CONFIGS)" --quiet $(ORACLE_OPTS)
+
+# Prove the CPC oracle's sensitivity: plant each bug of tools/cpc-oracle/mutants.py in a copy of lib/cpc; every one must be caught
+cpc-oracle-mutants:
+	python3 -B tools/cpc-oracle/mutants.py --src lib/cpc --out build/oracle/mutants
 
 ## ============================================================================
 ## Sprite assets (generated from assets/*.png via the unified vendored
