@@ -46,6 +46,8 @@ P0 = '0:pixel'      # Model B, Mode 0 (4 byte-columns per cell, row-padded DTT)
 # library across a boundary after its first k bytes.
 # {'second_scan': (kf, kind)}: instead of the plan, second_scan()'s fixed
 # scenario at registry 20 (see there).
+# {'n': n}: a longer plan for this mutant (a scratch kernel that, since T11,
+# only draws the sprites below the top one of a cell: fewer scenarios reach it).
 MUTANTS = [
     # ---- jsp_redraw.asm: DTT walk (stage C1: row skip, walk in registers,
     # DTT cleared as read, inline background cell, FTT split) ----
@@ -105,7 +107,7 @@ MUTANTS = [
     ('spr-end-marker', 'jsp_covered.asm', [(r'jp z,rd_bg_cell(\t+; no sprite covers the cell)', r'jp c,rd_bg_cell\1', 1)], [A, P1]),
     ('spr-seed-cell', 'jsp_covered.asm', [(r'\tld b,0\n(\tadd hl,bc\t+; HL = cell)', r'\tld b,1\n\1', 1)], [A, P1]),
     ('spr-seed-short', 'jsp_covered.asm', [(r'REPT JSP_GEOM_COLBYTES\*8\n\tldi', 'REPT JSP_GEOM_COLBYTES*8-1\n\tldi', 1)], [A, P1, P0]),
-    ('spr-next-inc-l', 'jsp_covered.asm', [(r'(cc_record:\n\tinc hl\n\tld e,\(hl\)\n\t)inc hl', r'\1inc l', 1)], [A, P1]),
+    ('spr-next-inc-l', 'jsp_covered.asm', [(r'(cc_record:\n\tinc hl\n\tld e,\(hl\)\n\t)inc hl', r'\1inc l', 1)], [A, P1], {'kf': {7, 23}}),
     ('spr-more-col', 'jsp_covered.asm', [(r'(\tpop hl\t+; HL -> the next entry.s \+4\n\tpop bc\n\tpush bc)', r'\1\n\tinc b', 1)], [A, P0]),
     ('spr-blit-cell', 'jsp_covered.asm', [(r'(\tld e,b\n)\tld d,0\n(\tadd hl,de\t+; HL = cell\n\tld de,cc_scratch)', r'\1\tld d,1\n\2', 1)], [A, P1]),
     ('a-dj', 'jsp_covered.asm', [(r'add a,\(hl\)(\t+; \+ dj)', r'add a,(hl)\n\tinc a\1', 1)], [A, '0:byte']),
@@ -248,7 +250,7 @@ MUTANTS = [
     # layout: Model B dst slot = cc_scratch + k*8 with an 8-bit add
     ('v-b-dst-8bit', 'jsp_covered.asm', [(r'ld hl,cc_scratch\n\tadd hl,de\n(\tld \(cc_dst\),hl)', r'ld hl,cc_scratch\n\tld a,l\n\tadd a,e\n\tld l,a\n\1', 1)], [P1, P0], {'obj': ('cc_scratch', set(range(1, 25)))}),
     # layout: MONO tile expand, an 8-bit step into cc_scratch
-    ('v-imask-nr-inc-e', 'jsp_draw_imask.asm', [(r'(ld a,\(de\)\t+; G = graph \(no shift\)\n\t)inc de', r'\1inc e', 1)], ['1_imask:byte', '0_imask:pixel']),
+    ('v-imask-nr-inc-e', 'jsp_draw_imask.asm', [(r'(ld a,\(de\)\t+; G = graph \(no shift\)\n\t)inc de', r'\1inc e', 1)], ['1_imask:byte', '0_imask:pixel'], {'n': 24}),
     # (stage C3: v-markrect-b-entry, v-defer-afx and v-d-clip-c1-under rewritten
     # for the new jsp_sprite_defer.asm, same categories)
     ('v-move-entry-b', 'jsp_sprite_defer.asm', [(r'(_jsp_move_sprite:\n)', r'\1\tbit 7,b\n\tjp nz,_jsp_draw_sprite\n', 1)], [A, P1]),
@@ -351,10 +353,10 @@ MUTANTS = [
     # topmost LOAD1 that fills the cell, the count, the top one to the
     # screen over the scratch); they replace spr-more-skip and
     # spr-more-link-inc-l (the end-marker test of cc_more is gone) ----
-    ('t11-more-link-inc-l', 'jsp_covered.asm', [(r'(jp c,cc_record\t+; A = col - cmin, HL -> its ncols\n\tinc hl\n\tld a,\(hl\)\n\t)inc hl', r'\1inc l', 1)], [A, P1], {'kf': {7, 23}}),
+    ('t11-more-link-inc-l', 'jsp_covered.asm', [(r'(jp c,cc_record\t+; A = col - cmin, HL -> its ncols\n\tinc hl\n\tld a,\(hl\)\n\t)inc hl', r'\1inc l', 1)], [A, P1], {'second_scan': (7, 'C')}),
     ('t11-scan-link-inc-l', 'jsp_covered.asm', [(r'(jr c,cc_m_found\n\tinc hl\n\tld a,\(hl\)\n\t)inc hl', r'\1inc l', 1)], [A, P1], {'kf': {7, 23}}),
     ('t11-count-link-inc-l', 'jsp_covered.asm', [(r'(cc_m_count:\n\tinc d\n\t)inc hl', r'\1inc l', 1)], [A, P1], {'kf': {6, 22}}),
-    ('t11-start-count', 'jsp_covered.asm', [(r'(ld \(cc_starta\),a\n\tld d,)0', r'\g<1>1', 1)], [A, P1]),
+    ('t11-start-count', 'jsp_covered.asm', [(r'(ld \(cc_starta\),a\n\tld d,)0', r'\g<1>0xFF', 1)], [A, P1]),
     ('t11-seed-never', 'jsp_covered.asm', [(r'ld c,1(\t+; C = 1: the scratch is seeded)', r'ld c,0\1', 1)], [A, P1]),
     ('t11-load1-ends', 'jsp_covered.asm', [(r'\tjr c,cc_m_count(\t+; \.\.\. or ends left)', r'\tnop\1', 1)], [P1, P0]),
     ('t11-load1-starts', 'jsp_covered.asm', [(r'\tjr c,cc_m_count(\t+; the sprite starts right)', r'\tnop\1', 1)], [P1, P0]),
@@ -428,7 +430,7 @@ MUTANTS = [
     ('m5-cb-dst', 'jsp_covered.asm', [(r'ld iy,\(cc_dst\)', 'ld iy,(cb_g)', 1)], ['1_mono:pixel']),
     ('m5-bg-pixel-lo', 'jsp_redraw.asm', [(r'(\tinc l\n\tld a,\(de\)\n)\tadd a,a\n', r'\1', 1)], ['1_mono:pixel']),
     ('m5-bg-odd-up', 'jsp_redraw.asm', [(r'(rd_bg_mono_odd:\n.*\n\tld a,\(de\)\n)\tadd a,a\n', r'\1', 1)], ['1_mono:byte']),
-    ('m5-t11-start', 'jsp_covered.asm', [(r'(ld \(cc_starta\),a\n\tld d,)0', r'\g<1>1', 1)], ['1_mono:byte', '1_mono:pixel']),
+    ('m5-t11-start', 'jsp_covered.asm', [(r'(ld \(cc_starta\),a\n\tld d,)0', r'\g<1>0xFF', 1)], ['1_mono:byte', '1_mono:pixel']),
     # ---- stage C4, T15: the scratch kernels looped outside MONO (k-mask2-mid,
     # k-mask2nr, k-load1-mid, k-load1-ix5 and k-mask2-ix3 now reach MONO's
     # unrolled copies only) ----
@@ -490,7 +492,10 @@ def second_scan(out, src, msrc, cfg, kf, kind):
     0 and 1 are on row 0 (entry 0 -> entry 1 -> end); sprites 16 and 17
     overlap one cell on row 5; kind 'B' adds sprite 2 over that cell and
     moves sprite 16 elsewhere on the row.  A mutant that follows entry 0's
-    link reaches the end marker and draws the two-sprite cell with one."""
+    link reaches the end marker and draws the two-sprite cell with one.
+    Kind 'C' (T11's cc_more): as 'B', with sprite 18 over the cell too, so
+    that after sprite 2 is composited the scan steps over entry 16 (not
+    covering) to entry 17 (composited), below the top one, 18."""
     lay = (1, kf, 1, 0)
     tag = '%s_%d' % (cfg.replace(':', '_'), kf)
     oracle.build(out, 'sold_' + tag, src, cfg, SCAN_REG, lay)
@@ -515,6 +520,8 @@ def second_scan(out, src, msrc, cfg, kf, kind):
         pos[2] = (cx(x), 40)
         pos[16] = (cx(x + 10), 40)
     pos[17] = (cx(x) + 1, 40)
+    if kind == 'C':
+        pos[18] = (cx(x) + 2, 40)
     p = cpco.STRUCT_LO
     tm = s['_JSP_TYPE_IMASK'] if c.imask else s['_JSP_TYPE_MASK2']
     for i in range(SCAN_REG):                       # 1x1-cell sprites, active and visible
@@ -620,7 +627,7 @@ def main():
                 except SystemExit:
                     err = 'mutated build failed for %s' % cfg
                     break
-                if sel:
+                if sel and ('kf' in sel[0] or 'obj' in sel[0]):
                     lays = select(lays, a.out, cfg, sel[0])
 
                 def make(i, cfg=cfg, lays=lays, first=first):
@@ -632,7 +639,8 @@ def main():
                     oracle.build(a.out, 'mut_' + tag, msrc, cfg, 16, lay)
                     oracle.check_layout(a.out, 'mut_' + tag, lay, first)
                     return diff.Pair(a.out, 'old_' + tag, 'mut_' + tag, cfg, a.seed)
-                hit = first_mismatch(LazyPairs(len(lays), make), a.n, a.seed)
+                n = sel[0].get('n', a.n) if sel else a.n
+                hit = first_mismatch(LazyPairs(len(lays), make), n, a.seed)
                 if hit:
                     op, kind, ints, it, why = hit
                     verdict = 'CAUGHT    %-13s %s/%s%s #%d: %s' % (
