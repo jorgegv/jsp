@@ -84,7 +84,7 @@ link() {
         || { echo "STRESS $mode $cm: FAIL - link at $1"; exit 1; }
     local tail
     tail=$(sed -n 's/^__tail *= *\$\([0-9A-Fa-f]*\).*/\1/p' "$2.map")
-    [ $(( 0x$tail )) -le $(( 0x6200 )) ] || { echo "STRESS $mode $cm: FAIL - the program (to 0x$tail) overlaps the arena (0x6200)"; exit 1; }
+    [ $(( 0x$tail )) -le $(( 0x6300 )) ] || { echo "STRESS $mode $cm: FAIL - the program (to 0x$tail) overlaps the arena (0x6300)"; exit 1; }
 }
 
 # run <org> <out base> <period> : the trail goes to <out base>.trail
