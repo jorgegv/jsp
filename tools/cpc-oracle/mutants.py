@@ -36,19 +36,31 @@ P0 = '0:pixel'      # Model B, Mode 0 (4 byte-columns per cell, row-padded DTT)
 
 # (name, file, [(regex, replacement, occurrence)], configs)
 MUTANTS = [
-    # ---- jsp_redraw.asm: DTT walk ----
-    ('walk-7-bits', 'jsp_redraw.asm', [(r'ld b,8(\t+; B = bit counter)', r'ld b,7\1', 1)], [A, P1]),
-    ('walk-no-ftt', 'jsp_redraw.asm', [(r'(rrc d\t+; CY = ftt bit\n\t)sbc a,a', r'\1xor a', 1)], [A, P0]),
-    ('dtt-clear-short', 'jsp_redraw.asm', [(r'ld bc,JSP_GEOM_DTT_BYTES-1', 'ld bc,JSP_GEOM_DTT_BYTES-2', 1)], [A, P1]),
-    ('row-catchup-step', 'jsp_redraw.asm', [(r'ld de,JSP_GEOM_COLS\n(\tld hl,\(rd_rowstart\))', r'ld de,JSP_GEOM_COLS+1\n\1', 1)], [A, P1]),
-    ('row-not-reset', 'jsp_redraw.asm', [(r'\tld \(rd_row\),a\t+; row = 0\n', '', 1)], [A, P1]),
-    ('m0-rowpad-wrap', 'jsp_redraw.asm', [(r'ld de,JSP_GEOM_COLS-\(JSP_GEOM_DTT_ROWBYTES-1\)\*8', 'ld de,JSP_GEOM_COLS-(JSP_GEOM_DTT_ROWBYTES-1)*8+1', 1)], [P0, '0_imask:pixel']),
-    ('bg-blit-addr', 'jsp_redraw.asm', [(r'ld bc,0xC000', 'ld bc,0xC001', 1)], [A, P1]),
-    ('bg-mono-parity', 'jsp_redraw.asm', [(r'(ld a,\(rd_cell\)\t+; parity = col & 1.*\n)\tand 1', r'\1\tand 0', 1)], ['1_mono:byte']),
-    ('redraw-ix-lost', 'jsp_redraw.asm', [(r'\tpush ix\t+; jsp_redraw_covered_cell clobbers IX\n', '', 1),
-                                          (r'(ldir\n)\tpop ix\n', r'\1', 1)], [A, P1]),
-    ('redraw-afx-used', 'jsp_redraw.asm', [(r'(\tpush bc\t+; save B \(bit ctr\))', "\tex af,af'\n\\1", 1)], [A]),
-    ('redraw-below-sp', 'jsp_redraw.asm', [(r'(\tpop bc\t+; restore B \(bit ctr\) \+ C \(dtt\)\n)', '\\1\tdec sp\n\tdec sp\n\tpop bc\n', 1)], [A, P1]),
+    # ---- jsp_redraw.asm: DTT walk (stage C1: row skip, walk in registers,
+    # DTT cleared as read, inline background cell, FTT split) ----
+    ('walk-row-or-short', 'jsp_redraw.asm', [(r'(rd_walk:\n\tld a,\(hl\)\n\t)REPT JSP_GEOM_DTT_ROWBYTES-1', r'\1REPT JSP_GEOM_DTT_ROWBYTES-2', 1)], [A, P0]),
+    ('walk-rows-24', 'jsp_redraw.asm', [(r'ld b,25(\t+; B = rows left)', r'ld b,24\1', 1)], [A, P1]),
+    ('walk-clean-cell-col', 'jsp_redraw.asm', [(r'(rd_bg_next:\n)\tinc b', r'\1\tnop', 1)], [A, P1]),
+    ('scan-count', 'jsp_redraw.asm', [(r'ld b,JSP_GEOM_DTT_ROWBYTES(\t+; B = the row)', r'ld b,JSP_GEOM_DTT_ROWBYTES-1\1', 1)], [A, P1]),
+    ('scan-b-not-saved', 'jsp_redraw.asm', [(r'\tld \(rd_smc_scan\+1\),a\n', '', 1)], [A, P0]),
+    ('dtt-not-cleared', 'jsp_redraw.asm', [(r'\tld \(hl\),0(\t+; consumed)', r'\tnop\1', 1)], [A, P1]),
+    ('row-5x', 'jsp_redraw.asm', [(r'\tadd a,c(\t+; A = 5 \* row)', r'\tnop\1', 1)], [A, P1]),
+    ('m0-row-first-byte', 'jsp_redraw.asm', [(r'sub JSP_GEOM_DTT_ROWBYTES-1\n', 'sub JSP_GEOM_DTT_ROWBYTES-2\n', 1)], [P0, '0_imask:pixel']),
+    ('bg-btt-index', 'jsp_redraw.asm', [(r'(\tpush hl\n)\tadd hl,hl\n(\tld de,_jsp_btt)', r'\1\2', 1)], [A, P1]),
+    ('bg-scr-base', 'jsp_redraw.asm', [(r'or 0xC0\n(\tld h,a\t+; HL = the cell)', r'or 0xC1\n\1', 1)], [A, P1]),
+    ('bg-blit-one-pass', 'jsp_redraw.asm', [(r'jr nc,rd_bg_lines', 'jr c,rd_bg_lines', 1)], [A, P1]),
+    ('bg-col-step', 'jsp_redraw.asm', [(r'or 0xC0\n(\tld h,a\t+; back to line 0)', r'or 0xC8\n\1', 1)], [P1, P0]),
+    ('bg-mono-parity', 'jsp_redraw.asm', [(r'bit 0,b', 'bit 1,b', 1)], ['1_mono:byte']),
+    ('bg-mono-pixel-lo', 'jsp_redraw.asm', [(r'(\tinc l\n\tld a,\(de\)\n)\trlca\n', r'\1', 1)], ['1_mono:pixel']),
+    ('nosprite-test', 'jsp_redraw.asm', [(r'(ld a,\(_jsp_frame_count\)\n\tor a\n\t)jr z,rd_bg_bits', r'\1jr rd_bg_bits', 1)], [A, P1]),
+    ('split-no-ftt', 'jsp_redraw.asm', [(r'(ld h,_jsp_ftt/256.*\n)\tld a,\(hl\)\n', r'\1\txor a\n', 1)], [A, P0]),
+    ('split-tail-stale', 'jsp_redraw.asm', [(r'(rd_split_rest:\n\tld hl,rd_byte_done\n)\tld \(rd_bg_tail\+1\),hl.*\n', r'\1', 1)], [A, P0]),
+    ('cov-cell-index', 'jsp_redraw.asm', [(r'(\tld e,a\n)\tld d,0\n(rd_smc_cell:)', r'\1\tld d,1\n\2', 1)], [A, P1]),
+    ('cov-col', 'jsp_redraw.asm', [(r'(\tld a,b\n)\tld \(cc_col\),a', r'\1\tinc a\n\tld (cc_col),a', 1)], [A, P1]),
+    ('redraw-ix-lost', 'jsp_redraw.asm', [(r'\tld ix,\(rd_saved_ix\)\n', '', 1)], [A, P1]),
+    ('redraw-afx-used', 'jsp_redraw.asm', [(r'(\nrd_bg_cell:\n)', "\\1\tex af,af'\n", 1)], [A]),
+    ('redraw-below-sp', 'jsp_redraw.asm', [(r'(\tpush hl\t+; HL -> it\n)', r'\1\tinc sp\n\tinc sp\n', 1),
+                                           (r'(\n)(\tpop hl\t+; HL -> the row.s first DTT byte)', r'\1\tdec sp\n\tdec sp\n\2', 1)], [A, P1]),
 
     # ---- jsp_covered.asm: covered-cell compositing ----
     ('sweep-skip-r1', 'jsp_covered.asm', [(r'(jr c,cc_sweep_hit\n\t)jr nz,cc_sweep_skip', r'\1jr cc_sweep_skip', 1)], [A, P1]),
@@ -162,10 +174,10 @@ MUTANTS = [
     # a more conservative clip); the entry-register, interrupt, clip-edge and
     # layout ones need the oracle's random entry registers, deferred operations
     # with interrupts, clip rects at the footprint's edges and harness layouts ----
-    # ---- review: walk (jsp_redraw.asm) ----
-    ('r-rowcatch-sbc', 'jsp_redraw.asm', [(r'(sub e\n\tld a,h\n\t)sbc a,d', r'\1sub d', 1)], [A, P1, '1:byte']),
-    ('r-ftt-spill-dtt', 'jsp_redraw.asm', [(r'(ld \(rd_dtt\),a\n\t)ld a,d(\n\tld \(rd_ftt\),a)', r'\1ld a,c\2', 1)], [A, P0, P1]),
-    ('r-mono-bg-parity', 'jsp_redraw.asm', [(r'ld a,1\n(\tld de,cc_scratch\+8)', r'ld a,0\n\1', 1)], ['1_mono:pixel']),
+    # ---- review: walk (jsp_redraw.asm), replaced in stage C1 by bugs of the new walk ----
+    ('r-split-rest-all', 'jsp_redraw.asm', [(r'(\txor c\n)\tld c,a(\t+; C = the dirty cells that are not foreground)', r'\1\tnop\2', 1)], [A, P0]),
+    ('r-bg-cell-hi', 'jsp_redraw.asm', [(r'(rd_bg_cell:\n\tld hl,\(rd_smc_cell\+1\).*\n\tld e,b\n)\tld d,0', r'\1\tld d,e', 1)], [A, P1, '1:byte']),
+    ('r-mono-bg-halves', 'jsp_redraw.asm', [(r'\tdec l\n(\tinc de\n)', r'\tnop\n\1', 1)], ['1_mono:pixel']),
     # ---- review: covered (jsp_covered.asm) ----
     ('c-b-ovl-eq', 'jsp_covered.asm', [(r'jp z,cb_ovl1', 'jp z,cc_comp_next', 1)], [P1, P0]),
     ('c-a-i-d0', 'jsp_covered.asm', [(r'(jr z,cc_no_i\n\tld b,a\n\t)ld d,0\n', r'\1', 1)], [A, '1:byte', '0:byte']),
