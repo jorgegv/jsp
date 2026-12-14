@@ -136,6 +136,36 @@ MUTANTS = [
     ('k-imask-nr', 'jsp_draw_imask.asm', [(r'\tor c\n(\tld \(ix\+n\),a)', r'\1', 1)], ['1_imask:byte', '0_imask:pixel']),
     ('k-imask-rb', 'jsp_draw_imask.asm', [(r'\tinc h(\t+; H = rottbl CARRY page \(constant\))', r'\tnop\1', 1)], ['1_imask:byte', '0_imask:pixel']),
     ('k-imask-lut', 'jsp_draw_imask.asm', [(r'ld d,_jsp_imask_tbl/256(\t+; D = LUT page \(E set per line\))', r'ld d,_jsp_rottbl/256\1', 1)], ['1_imask:byte', '0_imask:pixel']),
+
+    # ---- planted by the stage C0 review (f-clip-left-cellshift left out: equivalent,
+    # a more conservative clip); the entry-register, interrupt, clip-edge and
+    # layout ones need the oracle's random entry registers, deferred operations
+    # with interrupts, clip rects at the footprint's edges and harness layouts ----
+    # ---- review: walk (jsp_redraw.asm) ----
+    ('r-rowcatch-sbc', 'jsp_redraw.asm', [(r'(sub e\n\tld a,h\n\t)sbc a,d', r'\1sub d', 1)], [A, P1, '1:byte']),
+    ('r-ftt-spill-dtt', 'jsp_redraw.asm', [(r'(ld \(rd_dtt\),a\n\t)ld a,d(\n\tld \(rd_ftt\),a)', r'\1ld a,c\2', 1)], [A, P0, P1]),
+    ('r-mono-bg-parity', 'jsp_redraw.asm', [(r'ld a,1\n(\tld de,cc_scratch\+8)', r'ld a,0\n\1', 1)], ['1_mono:pixel']),
+    # ---- review: covered (jsp_covered.asm) ----
+    ('c-b-ovl-eq', 'jsp_covered.asm', [(r'jp z,cb_ovl1', 'jp z,cc_comp_next', 1)], [P1, P0]),
+    ('c-a-i-d0', 'jsp_covered.asm', [(r'(jr z,cc_no_i\n\tld b,a\n\t)ld d,0\n', r'\1', 1)], [A, '1:byte', '0:byte']),
+    ('c-b-dst-k4', 'jsp_covered.asm', [(r'(ld a,\(cc_k\)\n\tadd a,a\n\tadd a,a\n)\tadd a,a\n', r'\1', 1)], [P1, P0]),
+    ('c-slot-inc-l', 'jsp_covered.asm', [(r'(cc_comp_loop:\n\tld hl,\(cc_slot\)\n\tld e,\(hl\)\n\t)inc hl', r'\1inc l', 1)], [A, P1]),
+    # ---- review: frame precompute (jsp_frame.asm) ----
+    ('f-xor-a-entry', 'jsp_frame.asm', [(r'(push ix\t+; preserve the C caller.s frame pointer\n\n)\txor a(\t+; n = 0)', r'\1\tnop\2', 1)], [A, P1]),
+    ('f-clip-right-scf', 'jsp_frame.asm', [(r'scf\n(\tsbc a,e)', r'or a\n\1', 1)], [A, P1, P0]),
+    ('f-type-lo-only', 'jsp_frame.asm', [(r'\tld a,\(ix\+9\)\n\tcp b\n\tjr nz,rb_notmask\n', '', 1)], [A, '1_imask:byte']),
+    ('f-entry-inc-l', 'jsp_frame.asm', [(r'(rb_cs:\n\tENDIF\n\tld \(hl\),a\n\t)inc hl', r'\1inc l', 1)], [A, P1]),
+    # ---- review: deferred ops (jsp_sprite_defer.asm) ----
+    ('d-clip-c1-over', 'jsp_sprite_defer.asm', [(r'(; cc1 = clip->col \+ clip->width - 1\n\tadd a,\(iy\+2\)\n)\tdec a\n', r'\1', 1)], [A, P1]),
+    ('d-mask-sla', 'jsp_sprite_defer.asm', [(r'rlc c(\t+; mask <<= 1)', r'sla c\1', 1)], [A, P0, P1]),
+    ('d-markrect-below-sp', 'jsp_sprite_defer.asm', [(r'(call mark_rect_core\n)\tld hl,\(defer_ret\)\n', r'\1\tld hl,-10\n\tadd hl,sp\n\tld a,(hl)\n\tinc hl\n\tld h,(hl)\n\tld l,a\n', 1)], [A, P1]),
+    ('d-park-de', 'jsp_sprite_defer.asm', [(r'ld de,0(\t+; clip = NULL\n\tcall mark_footprint\npark_done:)', r'nop\1', 1)], [A, P1]),
+    ('d-rcd-or-a', 'jsp_rowcolindex.asm', [(r'(\tld a,d\n)\tor a\n(\tjr z,rcd_norow)', r'\1\2', 1)], [P1, P0]),
+    # ---- review: kernels ----
+    ('k-load1-ix5', 'jsp_draw_load1.asm', [(r'ld l,\(ix\+5\)', 'ld l,(ix+4)', 1)], [A, P1]),
+    ('k-mask2-ix3', 'jsp_draw_mask2.asm', [(r'ld l,\(ix\+3\)(\n\tld c,\(hl\))', r'ld l,(ix+2)\1', 1)], [A, P0]),
+    ('k-imask-border-or', 'jsp_draw_imask.asm', [(r'(and l\n)\tor e\n(\tCC_WR n\n\tENDM)', r'\1\2', 1)], ['1_imask:pixel', '0_imask:byte']),
+    ('s-blit-a-src-inc-l', 'jsp_screen.asm', [(r'(tile_line:\n\tld a,\(hl\)\t+; src byte\n\tld \(de\),a\t+; -> screen\n\t)inc hl', r'\1inc l', 1)], [A, '2_fast:pixel']),
 ]
 
 
