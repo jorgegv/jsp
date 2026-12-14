@@ -60,9 +60,12 @@ trap cleanup EXIT
 # --- 1. Clear any stale server/lock on this display from a previous run.
 if [ -e "/tmp/.X${DISP#:}-lock" ]; then
   echo "Display $DISP busy; clearing stale server."
-  pkill -f "Xvfb $DISP" 2>/dev/null || true
+  # anchored: only an Xvfb of exactly this display (":10" must not match ":100")
+  pkill -f "^([^ ]*/)?Xvfb $DISP( |\$)" 2>/dev/null || true
   sleep 0.5
-  rm -f "/tmp/.X${DISP#:}-lock"
+  # remove the lock only if its server is gone: never another live server's
+  pid=$(tr -dc '0-9' < "/tmp/.X${DISP#:}-lock" 2>/dev/null || true)
+  if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then rm -f "/tmp/.X${DISP#:}-lock"; fi
 fi
 
 # --- 2. Start Xvfb and WAIT until it accepts connections (probe with xdotool,

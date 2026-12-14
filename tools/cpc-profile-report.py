@@ -16,12 +16,12 @@ Two units are printed:
   T     Z80 T-states as z88dk-ticks counts them (exact for a Z80 without wait
         states).
   NOP   CPC time in microseconds ("NOPs").  The CPC Gate Array stretches every
-        instruction to a whole number of 4-T slots, so an instruction takes
-        ceil(T / 4) slots in most cases, and more in a few (EXCEPTIONS below:
-        PUSH, LDI, OUT (C), DJNZ not taken, RET cc taken, ...).  The figure is
-        computed from the same counts; for a conditional instruction the
-        number of times it was taken is recovered from its T-states.  It is a
-        model of the CPC timing tables, not a measurement.
+        instruction to a whole number of 4-T slots.  The NOPs of an
+        instruction come from its opcode bytes and caprice32's timing tables
+        (src/z80.cpp: cc_op, cc_cb, cc_ed, cc_xy, cc_xycb, cc_ex and the
+        OUT/IN wait-state extras, copied below in NOPs), so the figure is the
+        time cap32 gives the same code.  For a conditional instruction the
+        number of times it was taken is recovered from its T-states.
 
 Usage:
   cpc-profile-report.py -m prog.map [-d N] [-n TOP] [-l] [-t TOTAL] < hotspots
@@ -33,56 +33,176 @@ Usage:
               (z88dk-ticks leaves the highest executed address out of the file)
 Python 3, standard library only.
 """
-import math
 import re
 import sys
 
 # ---------------------------------------------------------------------------
-# CPC timing: NOPs per instruction.  Default ceil(T / 4); these are the known
-# exceptions (Z80 T-states -> CPC NOPs), matched on the mnemonic text of the
-# z88dk disassembler.  Conditional instructions: (T taken, T not taken,
-# NOPs taken, NOPs not taken).
+# CPC timing: NOPs per instruction, from caprice32's tables (src/z80.cpp,
+# caprice32 93486f8), which count T-states in whole 4-T slots: every value
+# below is the caprice32 one / 4.  An instruction costs CC_OP[op], plus for a
+# prefix the second table: CB -> CC_CB, ED -> CC_ED, DD/FD -> CC_XY, DD/FD CB
+# -> CC_XY[CB] + CC_XYCB; a conditional one that is taken adds CC_EX of its
+# opcode (DJNZ, JR cc, CALL cc, RET cc, the repeating ED block instructions).
+# caprice32 adds a wait-state extra after OUT (n),A (Oa_), OUT (C),r (Ox_) and
+# OUTI/OUTD/OTIR/OTDR (Oy_): 1 NOP each; its IN extras are 0.
 # ---------------------------------------------------------------------------
-EXCEPTIONS = [
-    (re.compile(r'^push\s'), 4, 5),                         # push rr 11T: 4; push ix/iy 15T: 5
-    (re.compile(r'^rst\s'), 4, None),
-    (re.compile(r'^ex\s+\(sp\),\s*(hl)$'), 6, None),
-    (re.compile(r'^ex\s+\(sp\),\s*i[xy]$'), 7, None),
-    (re.compile(r'^(ldi|ldd|cpi|cpd|ini|ind|outi|outd)$'), 5, None),
-    (re.compile(r'^out\s+\(c\)'), 4, None),
-    (re.compile(r'^in\s+\w+,\s*\(c\)'), 4, None),
-    (re.compile(r'^ld\s+\(i[xy][+-]\$?[0-9a-f]+\),\s*\$'), 6, None),   # ld (ix+d),n
-    (re.compile(r'^bit\s+\d,\s*\(i[xy]'), 6, None),
-    (re.compile(r'^(set|res|rlc|rrc|rl|rr|sla|sra|sll|srl)\s+(\d,\s*)?\(i[xy]'), 7, None),
-]
-CONDITIONAL = [
-    # pattern, T taken, T not taken, NOPs taken, NOPs not taken
-    (re.compile(r'^djnz\s'), 13, 8, 4, 3),
-    (re.compile(r'^jr\s+(nz|z|nc|c),'), 12, 7, 3, 2),
-    (re.compile(r'^jp\s+(nz|z|nc|c|po|pe|p|m),'), 10, 10, 3, 3),
-    (re.compile(r'^call\s+(nz|z|nc|c|po|pe|p|m),'), 17, 10, 5, 3),
-    (re.compile(r'^ret\s+(nz|z|nc|c|po|pe|p|m)$'), 11, 5, 4, 2),
-    (re.compile(r'^(ldir|lddr|cpir|cpdr|inir|indr|otir|otdr)$'), 21, 16, 6, 5),
-]
+def _t(text):
+    v = [int(x) for x in text.replace('\n', ',').split(',') if x.strip()]
+    assert len(v) == 256
+    return v
 
 
-def nops_of(text, count, tstates):
-    """CPC NOPs spent by an instruction executed `count` times in `tstates` T."""
-    m = text.lower().strip()
-    for pat, tt, tn, nt, nn in CONDITIONAL:
-        if pat.match(m):
-            if tt == tn:
-                return count * nt
-            taken = (tstates - count * tn) / (tt - tn)
-            taken = min(max(round(taken), 0), count)
-            return taken * nt + (count - taken) * nn
-    per = tstates / count
-    for pat, n4, n_ix in EXCEPTIONS:
-        if pat.match(m):
-            if n_ix is not None and re.search(r'\bi[xy]\b', m):
-                return count * n_ix
-            return count * n4
-    return count * math.ceil(per / 4)
+CC_OP = _t("""
+    1,3,2,2,1,1,2,1,1,3,2,2,1,1,2,1
+    3,3,2,2,1,1,2,1,3,3,2,2,1,1,2,1
+    2,3,5,2,1,1,2,1,2,3,5,2,1,1,2,1
+    2,3,4,2,3,3,3,1,2,3,4,2,1,1,2,1
+    1,1,1,1,1,1,2,1,1,1,1,1,1,1,2,1
+    1,1,1,1,1,1,2,1,1,1,1,1,1,1,2,1
+    1,1,1,1,1,1,2,1,1,1,1,1,1,1,2,1
+    2,2,2,2,2,2,1,2,1,1,1,1,1,1,2,1
+    1,1,1,1,1,1,2,1,1,1,1,1,1,1,2,1
+    1,1,1,1,1,1,2,1,1,1,1,1,1,1,2,1
+    1,1,1,1,1,1,2,1,1,1,1,1,1,1,2,1
+    1,1,1,1,1,1,2,1,1,1,1,1,1,1,2,1
+    2,3,3,3,3,4,2,4,2,3,3,1,3,5,2,4
+    2,3,3,2,3,4,2,4,2,1,3,3,3,1,2,4
+    2,3,3,6,3,4,2,4,2,1,3,1,3,1,2,4
+    2,3,3,1,3,4,2,4,2,2,3,1,3,1,2,4
+""")
+CC_CB = _t("""
+    1,1,1,1,1,1,3,1,1,1,1,1,1,1,3,1
+    1,1,1,1,1,1,3,1,1,1,1,1,1,1,3,1
+    1,1,1,1,1,1,3,1,1,1,1,1,1,1,3,1
+    1,1,1,1,1,1,3,1,1,1,1,1,1,1,3,1
+    1,1,1,1,1,1,2,1,1,1,1,1,1,1,2,1
+    1,1,1,1,1,1,2,1,1,1,1,1,1,1,2,1
+    1,1,1,1,1,1,2,1,1,1,1,1,1,1,2,1
+    1,1,1,1,1,1,2,1,1,1,1,1,1,1,2,1
+    1,1,1,1,1,1,3,1,1,1,1,1,1,1,3,1
+    1,1,1,1,1,1,3,1,1,1,1,1,1,1,3,1
+    1,1,1,1,1,1,3,1,1,1,1,1,1,1,3,1
+    1,1,1,1,1,1,3,1,1,1,1,1,1,1,3,1
+    1,1,1,1,1,1,3,1,1,1,1,1,1,1,3,1
+    1,1,1,1,1,1,3,1,1,1,1,1,1,1,3,1
+    1,1,1,1,1,1,3,1,1,1,1,1,1,1,3,1
+    1,1,1,1,1,1,3,1,1,1,1,1,1,1,3,1
+""")
+CC_ED = _t("""
+    1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+    1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+    1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+    1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+    3,2,3,5,1,3,1,2,3,2,3,5,1,3,1,2
+    3,2,3,5,1,3,1,2,3,2,3,5,1,3,1,2
+    3,2,3,5,1,3,1,4,3,2,3,5,1,3,1,4
+    3,2,3,5,1,3,1,1,3,2,3,5,1,3,1,1
+    1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+    1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+    4,3,4,3,1,1,1,1,4,3,4,3,1,1,1,1
+    4,3,4,3,1,1,1,1,4,3,4,3,1,1,1,1
+    1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+    1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+    1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+    1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+""")
+CC_XY = _t("""
+    1,3,2,2,1,1,2,1,1,3,2,2,1,1,2,1
+    3,3,2,2,1,1,2,1,3,3,2,2,1,1,2,1
+    2,3,5,2,1,1,2,1,2,3,5,2,1,1,2,1
+    2,3,4,2,5,5,5,1,2,3,4,2,1,1,2,1
+    1,1,1,1,1,1,4,1,1,1,1,1,1,1,4,1
+    1,1,1,1,1,1,4,1,1,1,1,1,1,1,4,1
+    1,1,1,1,1,1,4,1,1,1,1,1,1,1,4,1
+    4,4,4,4,4,4,1,4,1,1,1,1,1,1,4,1
+    1,1,1,1,1,1,4,1,1,1,1,1,1,1,4,1
+    1,1,1,1,1,1,4,1,1,1,1,1,1,1,4,1
+    1,1,1,1,1,1,4,1,1,1,1,1,1,1,4,1
+    1,1,1,1,1,1,4,1,1,1,1,1,1,1,4,1
+    2,3,3,3,3,4,2,4,2,3,3,1,3,5,2,4
+    2,3,3,2,3,4,2,4,2,1,3,3,3,1,2,4
+    2,3,3,6,3,4,2,4,2,1,3,1,3,1,2,4
+    2,3,3,1,3,4,2,4,2,2,3,1,3,1,2,4
+""")
+CC_XYCB = _t("""
+    5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5
+    5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5
+    5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5
+    5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5
+    4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4
+    4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4
+    4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4
+    4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4
+    5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5
+    5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5
+    5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5
+    5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5
+    5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5
+    5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5
+    5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5
+    5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5
+""")
+CC_EX = _t("""
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+    1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+    1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0
+    1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+    1,2,1,1,0,0,0,0,1,2,1,1,0,0,0,0
+    2,0,0,0,2,0,0,0,2,0,0,0,2,0,0,0
+    2,0,0,0,2,0,0,0,2,0,0,0,2,0,0,0
+    2,0,0,0,2,0,0,0,2,0,0,0,2,0,0,0
+    2,0,0,0,2,0,0,0,2,0,0,0,2,0,0,0
+""")
+
+OUT_EXTRA = {('', 0xD3)} | {('ed', op) for op in (0x41, 0x49, 0x51, 0x59, 0x61, 0x69, 0x71, 0x79,
+                                                 0xA3, 0xAB, 0xB3, 0xBB)}
+# Z80 T-states (taken, not taken) of the conditional instructions, to recover
+# how many times each was taken from the T-states z88dk-ticks gives
+COND_T = {}
+COND_T[('', 0x10)] = (13, 8)                                             # djnz
+for op in (0x20, 0x28, 0x30, 0x38):
+    COND_T[('', op)] = (12, 7)                                           # jr cc
+for op in range(0xC0, 0x100, 8):
+    COND_T[('', op)] = (11, 5)                                           # ret cc
+    COND_T[('', op + 4)] = (17, 10)                                      # call cc
+for op in (0xB0, 0xB1, 0xB2, 0xB3, 0xB8, 0xB9, 0xBA, 0xBB):
+    COND_T[('ed', op)] = (21, 16)                                        # ldir, cpir, inir, otir, ...
+
+
+def decode(code):
+    """(table, opcode, NOPs not taken / unconditional) of an instruction's bytes"""
+    p = code[0]
+    if p == 0xCB:
+        return 'cb', code[1], CC_OP[p] + CC_CB[code[1]]
+    if p == 0xED:
+        op = code[1]
+        return 'ed', op, CC_OP[p] + CC_ED[op] + (('ed', op) in OUT_EXTRA)
+    if p in (0xDD, 0xFD):
+        op = code[1]
+        if op == 0xCB:
+            return 'xycb', code[3], CC_OP[p] + CC_XY[0xCB] + CC_XYCB[code[3]]
+        return '', op, CC_OP[p] + CC_XY[op] + (('', op) in OUT_EXTRA)
+    return '', p, CC_OP[p] + (('', p) in OUT_EXTRA)
+
+
+def nops_of(code, count, tstates):
+    """CPC NOPs spent by an instruction (its bytes) executed `count` times in `tstates` T."""
+    if not tstates:         # listed without T-states (where z88dk-ticks stopped): none counted
+        return 0
+    table, op, n = decode(code)
+    if (table, op) in COND_T:
+        tt, tn = COND_T[(table, op)]
+        taken = (tstates - count * tn) / (tt - tn)
+        taken = min(max(round(taken), 0), count)
+        return count * n + taken * CC_EX[op]
+    return count * n
 
 
 def load_syms(path):
@@ -129,7 +249,7 @@ def main():
     addrs = [s['addr'] for s in syms]
 
     rows = []
-    rx_addr = re.compile(r';\[([0-9a-fA-F]+)\]')
+    rx_addr = re.compile(r';\[([0-9a-fA-F]+)\]((?:\s+[0-9a-fA-F]{2})+)')
     for line in sys.stdin:
         f = line.rstrip('\n').split('\t')
         if len(f) < 4:
@@ -138,16 +258,13 @@ def main():
         if not m:
             continue
         count, t = int(f[0]), int(f[1])
-        text = f[-1].split(';[')[0]
-        # drop a leading "label:" column of the disassembly
-        text = re.sub(r'^\s*\S+:\s', ' ', text).strip()
-        rows.append((int(m.group(1), 16), count, t, text))
+        rows.append((int(m.group(1), 16), count, t, [int(x, 16) for x in m.group(2).split()]))
 
     import bisect
     by = {'module': {}, 'routine': {}, 'label': {}}
     tot_t = tot_n = 0
-    for addr, count, t, text in rows:
-        n = nops_of(text, count, t)
+    for addr, count, t, code in rows:
+        n = nops_of(code, count, t)
         tot_t += t
         tot_n += n
         i = bisect.bisect_right(addrs, addr) - 1

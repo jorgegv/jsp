@@ -3,13 +3,19 @@
 ;; The CPC counterpart of the ZX oracle's harness: the lib/cpc assembly of one
 ;; configuration is linked at 0x1200 with this file, and z88dk-ticks runs ONE
 ;; library call from a 64K memory image that cpco.py builds.  This file gives:
-;;   - the entry points (entry_*), which set SP, IX and AF' to known values, make
-;;     the call with the arguments found at arg_*, and save IX, SP and AF' at the
-;;     end (end_*) before stopping at entry_halt
+;;   - the entry points (entry_*), which set SP, IX and AF' to known values,
+;;     every other register (A, F, BC, DE, HL unless it is an argument, IY,
+;;     BC', DE', HL') to the scenario's random values at reg_*, make the call
+;;     with the arguments found at arg_*, and save IX, SP and AF' at the end
+;;     (end_*) before stopping at entry_halt; with arg_ei != 0 a deferred
+;;     operation runs with the interrupts on, as entry_redraw_ei does
 ;;   - stand-ins for what C provides in the real library: the variables and
-;;     tables sized by the registry (at FIXED addresses, each across a page
-;;     boundary: no code may assume a C array is page-aligned), the sprite types
-;;     and jsp_register_sprite (C semantics, preserves IX)
+;;     tables sized by the registry (each across a page boundary, at an address
+;;     set by the build: -DREG_ADDR, -DFS_ADDR, -DCRA_ADDR, the oracle's layouts;
+;;     no code may assume a C array is page-aligned), the sprite types and
+;;     jsp_register_sprite (C semantics, preserves IX)
+;;   - -DCODE_PAD=n bytes after the harness code, which move the library's code
+;;     and data by n bytes
 ;;   - the JSP table addresses of lib/jsp_data.c (CPC layout)
 ;;   - a legal user interrupt routine (entry_redraw_ei, diff.py --ints) that
 ;;     takes AF with EX AF,AF' and scribbles below the interrupted SP
@@ -58,6 +64,15 @@
 	public arg_c0
 	public arg_r1
 	public arg_c1
+	public arg_ei
+	public reg_af
+	public reg_bc
+	public reg_de
+	public reg_hl
+	public reg_iy
+	public reg_bc2
+	public reg_de2
+	public reg_hl2
 	public ret_l
 	public end_ix
 	public end_sp
@@ -76,6 +91,18 @@ ENDIF
 IFNDEF ROTTBL_PHASES
 	defc ROTTBL_PHASES = 7
 ENDIF
+IFNDEF REG_ADDR
+	defc REG_ADDR = 0x30F1		; REGSIZE*2 bytes, crosses 0x3100
+ENDIF
+IFNDEF FS_ADDR
+	defc FS_ADDR = 0x31F3		; REGSIZE*16 bytes, crosses 0x3200 inside an entry
+ENDIF
+IFNDEF CRA_ADDR
+	defc CRA_ADDR = 0x42F5		; REGSIZE*2 bytes, crosses 0x4300
+ENDIF
+IFNDEF CODE_PAD
+	defc CODE_PAD = 0
+ENDIF
 
 ;; lib/jsp_data.c, CPC layout
 	defc _jsp_rottbl = 0xB200
@@ -86,15 +113,15 @@ ENDIF
 	defc _jsp_imask_tbl = 0xB200 + ROTTBL_PHASES * 512
 
 ;; C-owned variables at fixed addresses (cpco.py reads them from the map)
-	defc _jsp_sprite_registry       = 0x30F1	; REGSIZE*2 bytes, crosses 0x3100
+	defc _jsp_sprite_registry       = REG_ADDR	; 0x3100 - 15 .. 0x3100 - 1
 	defc _jsp_sprite_registry_count = 0x3140
 	defc _JSP_TYPE_MASK2            = 0x3141
 	defc _JSP_TYPE_LOAD1            = 0x3142
 	defc _JSP_TYPE_IMASK            = 0x3143
 	defc _jsp_frame_count           = 0x3144
 	defc _jsp_current_rottbl_msb    = 0x3145
-	defc _jsp_frame_sprites         = 0x31F3	; REGSIZE*16 bytes, crosses 0x3200 inside an entry
-	defc _jsp_cc_row_active         = 0x42F5	; REGSIZE*2 bytes, crosses 0x4300
+	defc _jsp_frame_sprites         = FS_ADDR	; 0x3200 - 15 .. 0x3200 - 1
+	defc _jsp_cc_row_active         = CRA_ADDR	; 0x4300 - 15 .. 0x4300 - 1
 	defc arg_sp    = 0x4500
 	defc arg_x     = 0x4502			; 16-bit
 	defc arg_y     = 0x4504
@@ -107,36 +134,43 @@ ENDIF
 	defc end_sp    = 0x450C
 	defc end_af2   = 0x450E
 	defc isr_count = 0x4510
+	defc arg_ei    = 0x4512			; != 0: a deferred operation with the interrupts on
+	defc reg_af    = 0x4520			; the scenario's random entry registers
+	defc reg_bc    = 0x4522
+	defc reg_de    = 0x4524
+	defc reg_hl    = 0x4526
+	defc reg_iy    = 0x4528
+	defc reg_bc2   = 0x452A
+	defc reg_de2   = 0x452C
+	defc reg_hl2   = 0x452E
 
 	defc STACK_TOP = 0x5000
 
+;; AF = (reg_af), HL kept
+LOAD_AF	MACRO
+	push hl
+	ld hl,(reg_af)
+	ex (sp),hl
+	pop af
+	ENDM
+
 entry_redraw:
 	ld sp,STACK_TOP
-	ld hl,0x5AA5
-	push hl
-	pop af
-	ex af,af'		; AF' = 0x5AA5: the library must not touch it
+redraw_go:
+	call set_af2		; AF' = 0x5AA5: the library must not touch it
 	ld ix,0x1234
+	call load_regs
+	ld hl,(reg_hl)
+	LOAD_AF
 	call _jsp_redraw
+	di
 	jp entry_end
 
 ;; jsp_redraw with interrupts enabled: IM 1, JP isr at 0x0038, z88dk-ticks -int
 entry_redraw_ei:
 	ld sp,STACK_TOP
-	ld a,0xC3
-	ld (0x0038),a
-	ld hl,isr
-	ld (0x0039),hl
-	ld hl,0x5AA5
-	push hl
-	pop af
-	ex af,af'
-	ld ix,0x1234
-	im 1
-	ei
-	call _jsp_redraw
-	di
-	jp entry_end
+	call ints_on
+	jr redraw_go
 
 ;; A legal user interrupt routine: EX AF,AF' quick save (whatever the library
 ;; kept in AF' is lost), the other registers it uses saved on the stack, 12 more
@@ -167,11 +201,41 @@ isr:
 	ei
 	ret
 
+;; IM 1 with the JP to isr at 0x0038, interrupts on
+ints_on:
+	ld a,0xC3
+	ld (0x0038),a
+	ld hl,isr
+	ld (0x0039),hl
+	im 1
+	ei
+	ret
+
+;; deferred operations: interrupts on if arg_ei != 0, AF' = 0x5AA5, IX = 0x1234
+defer_setup:
+	ld a,(arg_ei)
+	or a
+	call nz,ints_on
+	call set_af2
+	ld ix,0x1234
+	ret
+
+;; BC', DE', HL', IY, BC, DE = the scenario's random values (HL and AF: the caller)
+load_regs:
+	exx
+	ld bc,(reg_bc2)
+	ld de,(reg_de2)
+	ld hl,(reg_hl2)
+	exx
+	ld iy,(reg_iy)
+	ld bc,(reg_bc)
+	ld de,(reg_de)
+	ret
+
 ;; uint8_t jsp_move_sprite( sp, uint16_t xpos, uint8_t ypos ) __smallc __z88dk_callee
 entry_move:
 	ld sp,STACK_TOP
-	call set_af2
-	ld ix,0x1234
+	call defer_setup
 	ld hl,(arg_sp)
 	push hl
 	ld hl,(arg_x)
@@ -180,15 +244,18 @@ entry_move:
 	ld l,a
 	ld h,0x55		; garbage high byte, as SDCC leaves
 	push hl
+	call load_regs
+	ld hl,(reg_hl)
+	LOAD_AF
 	call _jsp_move_sprite
+	di
 	ld a,l
 	ld (ret_l),a
 	jp entry_end
 
 entry_draw:
 	ld sp,STACK_TOP
-	call set_af2
-	ld ix,0x1234
+	call defer_setup
 	ld hl,(arg_sp)
 	push hl
 	ld hl,(arg_x)
@@ -197,7 +264,11 @@ entry_draw:
 	ld l,a
 	ld h,0x55
 	push hl
+	call load_regs
+	ld hl,(reg_hl)
+	LOAD_AF
 	call _jsp_draw_sprite
+	di
 	ld a,l
 	ld (ret_l),a
 	jp entry_end
@@ -205,17 +276,18 @@ entry_draw:
 ;; void jsp_sprite_park( sp ) __z88dk_fastcall
 entry_park:
 	ld sp,STACK_TOP
-	call set_af2
-	ld ix,0x1234
+	call defer_setup
+	call load_regs
 	ld hl,(arg_sp)
+	LOAD_AF
 	call _jsp_sprite_park
+	di
 	jp entry_end
 
 ;; void jsp_dtt_mark_rect( r0, c0, r1, c1 ) __smallc __z88dk_callee
 entry_markrect:
 	ld sp,STACK_TOP
-	call set_af2
-	ld ix,0x1234
+	call defer_setup
 	ld a,(arg_r0)
 	ld l,a
 	ld h,0x11
@@ -229,7 +301,11 @@ entry_markrect:
 	ld a,(arg_c1)
 	ld l,a
 	push hl
+	call load_regs
+	ld hl,(reg_hl)
+	LOAD_AF
 	call _jsp_dtt_mark_rect
+	di
 	jp entry_end
 
 ;; AF' = 0x5AA5: the library must not touch it
@@ -273,3 +349,6 @@ _jsp_register_sprite:
 	inc a
 	ld (_jsp_sprite_registry_count),a
 	ret
+
+;; the library starts CODE_PAD bytes further on
+	defs CODE_PAD

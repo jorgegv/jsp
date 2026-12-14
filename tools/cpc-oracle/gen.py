@@ -33,6 +33,7 @@ class Knobs:
         self.fg = 0.08                  # P(a cell is foreground)
         self.clip = 0.25                # P(a sprite has a clip rect)
         self.clip_weird = 0.2           # P(a clip rect is degenerate / off screen)
+        self.clip_edge = 0.35           # P(a clip rect's edges at the footprint's edges +-1)
         self.mask = 0.5                 # P(transparent type: MASK2 or IMASK)
         self.other_type = 0.05          # P(a type pointer that is neither)
         self.share_type = 0.0           # P(that pointer shares a byte with the MASK2/IMASK one)
@@ -129,6 +130,30 @@ class Scenario:
             h, w = r.randint(1, 25 - row), r.randint(1, c.cols - col)
         return [row, col, w & 0xFF, h & 0xFF]
 
+    def footprint(self, x, y, rows, cols):
+        """the cells jsp_redraw_begin gives a sprite (lib/cpc/jsp_frame.asm):
+        r0, r1, c0, c1, in cells (c0/c1 from byte columns >> CELLSHIFT)"""
+        c = self.cfg
+        r0 = (y >> 3) & 0xFF
+        r1 = (r0 + (rows if y & 7 else rows - 1)) & 0xFF
+        w = cols * c.spr_ppb // c.ppb                   # screen bytes of a graphic column
+        b0 = x >> c.shift
+        b1 = b0 + (w if x & (c.ppb - 1) and not c.fast else w - 1)
+        cs = c.colbytes.bit_length() - 1                # CELLSHIFT
+        return r0, r1, (b0 >> cs) & 0xFF, (b1 >> cs) & 0xFF
+
+    def gen_clip_edges(self, fp):
+        """a clip rect whose edges lie at the footprint's edges, or one cell off"""
+        c, r = self.cfg, self.rng
+        r0, r1, c0, c1 = fp
+        d = lambda: r.choice([-1, 0, 0, 1])
+        top = r0 + d() if r.random() < 0.6 else r.randint(0, max(0, min(r0, 24)))
+        bottom = r1 + d() if r.random() < 0.6 else 24
+        left = c0 + d() if r.random() < 0.6 else r.randint(0, max(0, min(c0, c.cols - 1)))
+        right = c1 + d() if r.random() < 0.6 else c.cols - 1
+        top, left = max(0, top), max(0, left)
+        return [top & 0xFF, left & 0xFF, (right - left + 1) & 0xFF, (bottom - top + 1) & 0xFF]
+
     def gen_sprite(self, prev):
         c, r, k = self.cfg, self.rng, self.k
         rows = r.randint(*k.rows)
@@ -204,7 +229,11 @@ class Scenario:
         clip = 0
         if r.random() < k.clip:
             clip = self.alloc_struct(4)
-            self.mem[clip:clip + 4] = bytes(self.gen_clip())
+            if r.random() < k.clip_edge:
+                rect = self.gen_clip_edges(self.footprint(x, y, rows, cols))
+            else:
+                rect = self.gen_clip()
+            self.mem[clip:clip + 4] = bytes(rect)
         sp = self.alloc_struct(14)
         m = self.mem
         m[sp + 0], m[sp + 1] = rows & 0xFF, cols & 0xFF

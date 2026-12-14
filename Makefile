@@ -855,8 +855,10 @@ cpc-bench-all:
 ## scenario is compiled without --max-allocs-per-node, as on the ZX.
 CONFIGS		?= $(CPC_CONFIGS)
 STRESS_UPDATE	?=
-## link layouts of cpc-stress-layouts: origin 0x1200 + shift
-CPC_STRESS_SHIFTS ?= 1 2 3 5 8 13 21 34 55 89 101 127 128 144 160 177 191 200 233 255
+## link layouts of cpc-stress-layouts: empty = every one tools/cpc-stress-layouts.pl
+## derives from the map (each data object of the library across a page boundary
+## at each byte offset); "<shift> ...": those origins (0x1200 + shift) only
+CPC_STRESS_LAYOUTS ?=
 
 ## $(call CPC_STRESS_LOOP,<cpc-stress.sh options>): run the scenario for every
 ## configuration of $(CONFIGS), with the flags that configuration builds with
@@ -876,9 +878,9 @@ cpc-stress-one: $(ALL_CPC_ASSETS)
 cpc-stress:
 	$(call CPC_STRESS_LOOP,$(if $(STRESS_UPDATE),-u))
 
-# The CPC stress scenario once per link layout (origin 0x1200 + each of CPC_STRESS_SHIFTS, another interrupt period each), every trail vs the baseline
+# The CPC stress scenario once per link layout (every data object of the library across a page boundary, another interrupt period each), every trail vs the baseline (CPC_STRESS_LAYOUTS="<shift> ...": those origins only)
 cpc-stress-layouts:
-	$(call CPC_STRESS_LOOP,-l "$(CPC_STRESS_SHIFTS)")
+	$(call CPC_STRESS_LOOP,-l "$(CPC_STRESS_LAYOUTS)")
 
 ## The CPC differential oracle (tools/cpc-oracle): OLD = lib/cpc of git
 ## revision $(OLD) (default: the C0 baseline), exported into build/oracle;

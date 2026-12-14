@@ -8,7 +8,11 @@ harness.asm at 0x1200) run the same call from the same random 64K memory image
 
   - the screen (0xC000-0xFFFF) and the DTT are the same in OLD and NEW
   - IX, SP and AF' at exit are what the harness loaded (0x1234, 0x5000, 0x5AA5)
-    in both: IX and AF' are preserved by every entry point
+    in both: IX and AF' are preserved by every entry point.  Every other
+    register (A, F, BC, DE, HL unless an argument, IY, BC', DE', HL') enters
+    the call with random values, drawn per scenario (and per chain round), the
+    same in OLD and NEW: a library that relies on a register it did not set
+    fails
   - nothing changed outside what the call may change (Image.allowed): the
     screen, the DTT, the stack area 0x4F00-0x4FFF, the library's own smc/data/
     bss, the work tables C owns for the redraw (cpco.WORK_TABLES, exactly their
@@ -25,9 +29,10 @@ both in between: sprites moved, parked, activated, retyped, new dirt, new FTT
 bits, the registry shortened), defer (one random jsp_move_sprite /
 jsp_draw_sprite / jsp_sprite_park / jsp_dtt_mark_rect, on a registered,
 unregistered, inactive or uninitialized sprite, with a full or a non-full
-registry).  --ints: NEW runs its redraw with interrupts on, z88dk-ticks raising
-one every 300 to 20,000 T-states (a period per scenario), served by the
-harness's ISR (EX AF,AF', pushes below SP); OLD is the reference, without.
+registry).  --ints: NEW runs its redraw (or its deferred operation) with
+interrupts on, z88dk-ticks raising one every 300 to 20,000 T-states (deferred
+operations: 260 to 1,200; a period per scenario), served by the harness's ISR
+(EX AF,AF', pushes below SP); OLD is the reference, without.
 
 A MISMATCH line names (config, op, kind, seed, scenario number): the scenario is
 reproducible.  The summary line gives the mismatches, the deepest stack use
@@ -67,7 +72,7 @@ class Pair:
         self.old = Image(workdir, oldname, self.cfg)
         self.new = Image(workdir, newname, self.cfg)
         assert self.old.regsize == self.new.regsize
-        for k in ('_jsp_sprite_registry', '_jsp_frame_sprites', 'arg_sp', 'end_ix'):
+        for k in ('_jsp_sprite_registry', '_jsp_frame_sprites', '_jsp_cc_row_active', 'arg_sp', 'end_ix', 'reg_af'):
             assert self.old.syms[k] == self.new.syms[k]
         self.base = cpco.base_memory(self.cfg, self.old.syms)
         self.unch = {}
@@ -128,6 +133,7 @@ class Pair:
         so = self.old.syms
         ob, nb = cpco.with_code(mem, self.old), cpco.with_code(mem, self.new)
         why, depth, t_old, t_new = [], 0, 0, 0
+        self.set_regs(rng, (ob, nb))
         if op in ('redraw', 'chain'):
             rounds = 4 if op == 'chain' else 1
             intr = rng.randint(300, 20000) if ints else 0
@@ -145,15 +151,28 @@ class Pair:
                 if k + 1 < rounds:
                     ob, nb = bytearray(oa), bytearray(na)
                     self.mutate(rng, sc, (ob, nb))
+                    self.set_regs(rng, (ob, nb))
             return why, depth, t_old / rounds, t_new / rounds
         # defer
         entry = self.setup_defer(rng, sc, (ob, nb))
+        intr = 0
+        if ints:
+            intr = rng.randint(260, 1200)
+            nb[self.new.syms['arg_ei']] = 1
         oa, to = cpco.run(ob, so[entry], so['entry_halt'], self.tmp, 'old')
-        na, tn = cpco.run(nb, self.new.syms[entry], self.new.syms['entry_halt'], self.tmp, 'new')
-        self.compare('defer', ob, oa, nb, na, why)
+        na, tn = cpco.run(nb, self.new.syms[entry], self.new.syms['entry_halt'], self.tmp, 'new', intr=intr)
+        self.compare('defer', ob, oa, nb, na, why, ints)
         if why:
             why.insert(0, entry)
         return why, max(self.stack_depth(nb, na), self.stack_depth(ob, oa)), to, tn
+
+    def set_regs(self, rng, mems):
+        """random entry registers (reg_af .. reg_hl2: 16 bytes), the same in both images"""
+        a = self.old.syms['reg_af']
+        regs = bytes(rng.getrandbits(8) for _ in range(16))
+        for m in mems:
+            m[a:a + 16] = regs
+            m[self.old.syms['arg_ei']] = 0
 
     def mutate(self, rng, sc, mems):
         """the same public-API-like changes to both images between two redraws:
@@ -216,6 +235,12 @@ class Pair:
         """arguments of one deferred operation, written into both images"""
         c, s = self.cfg, self.old.syms
         op = rng.choice(['entry_move', 'entry_move', 'entry_draw', 'entry_park', 'entry_markrect'])
+        clipall = sc.k.kind == 'clipall'
+        if clipall:                     # the operations that clip
+            op = rng.choice(['entry_move', 'entry_move', 'entry_draw'])
+        if clipall or rng.random() < 0.5:   # a clean DTT: every cell the operation marks shows
+            for m in mems:
+                m[DTT:DTT + c.dtt_bytes] = bytes(c.dtt_bytes)
         if sc.sprites and rng.random() < 0.8:
             sp = rng.choice(sc.sprites)
         else:
@@ -233,12 +258,26 @@ class Pair:
             x = (w16(sc.mem, sp + 2) + rng.randint(-3, 3)) & 0xFFFF
             y = (sc.mem[sp + 4] + rng.randint(-3, 3)) & 0xFF
         cl = w16(sc.mem, sp + 12)
-        if cl and rng.random() < 0.5:   # across the edges of the sprite's clip rect
+        if cl and rng.random() < (1.0 if clipall else 0.5):   # across the edges of the sprite's clip rect
             crow, ccol, cw, ch = sc.mem[cl:cl + 4]
             cwpx = 8 if c.cm == 'pixel' else c.ppb
             rows, cols = sc.mem[sp + 0], sc.mem[sp + 1]
             y = (crow * 8 + rng.randint(-rows * 8 - 8, ch * 8 + 8)) & 0xFF
             x = max(0, ccol * cwpx + rng.randint(-cols * c.spr_ppb - cwpx, cw * cwpx + cwpx))
+            if rng.random() < 0.75:     # across exactly one edge, inside the rect along it
+                w, h = max(1, cols * c.spr_ppb), max(1, rows * 8)
+                xin = ccol * cwpx + rng.randint(0, max(0, cw * cwpx - w))
+                yin = crow * 8 + rng.randint(0, max(0, ch * 8 - h))
+                e = rng.randint(0, 3)
+                if e == 0:
+                    x, y = (ccol + cw) * cwpx - rng.randint(1, w), yin       # right edge
+                elif e == 1:
+                    x, y = ccol * cwpx - rng.randint(1, w), yin              # left edge
+                elif e == 2:
+                    x, y = xin, (crow + ch) * 8 - rng.randint(1, h)          # bottom edge
+                else:
+                    x, y = xin, crow * 8 - rng.randint(1, h)                 # top edge
+                x, y = max(0, x) & 0xFFFF, y & 0xFF
         rect = [rng.randint(0, 30), rng.randint(0, 100), rng.randint(0, 30), rng.randint(0, 100)]
         if rng.random() < 0.3:
             rect = [rng.randint(0, 255) for _ in range(4)]
@@ -250,16 +289,21 @@ class Pair:
         return op
 
 
-def run_kind(pair, op, kind, n, seed, ints=False, maxfail=3, out=sys.stdout):
+def run_kind(pairs, op, kind, n, seed, ints=False, maxfail=3, out=sys.stdout):
+    """pairs: one Pair, or a list (one per harness layout): scenario it runs in pairs[it % len]"""
+    if not isinstance(pairs, list):
+        pairs = [pairs]
+    pair = pairs[0]
     fails, depth, to, tn = 0, 0, 0.0, 0.0
     for it in range(n):
-        why, d, a, b = pair.scenario(op, kind, seed, it, ints)
+        why, d, a, b = pairs[it % len(pairs)].scenario(op, kind, seed, it, ints)
         depth, to, tn = max(depth, d), to + a, tn + b
         if why:
             fails += 1
             if fails <= maxfail:
-                print('MISMATCH cfg=%s op=%s kind=%s seed=%d it=%d%s: %s' % (
-                    pair.cfg.token, op, kind, seed, it, ' ints' if ints else '', '; '.join(why[:4])), file=out)
+                print('MISMATCH cfg=%s op=%s kind=%s seed=%d it=%d (layout %d)%s: %s' % (
+                    pair.cfg.token, op, kind, seed, it, it % len(pairs), ' ints' if ints else '',
+                    '; '.join(why[:4])), file=out)
     return fails, depth, to / max(n, 1), tn / max(n, 1)
 
 
