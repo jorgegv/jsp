@@ -175,17 +175,20 @@ rd_walk_dirty:
 	or a
 	jp z,rd_row_go			; no entries: background mode, set once per redraw
 	ld b,a				; B = entries
-	ld a,c				; A = row
+	ld a,c
+	add a,a
+	add a,a
+	add a,a				; A = row * 8 (192 at most)
 	exx
+	ld c,a
+	ld b,0				; BC' = row * 8
+	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
+	ELSE
 	ld l,a
-	ld h,0
+	ld h,b
 	add hl,hl
-	add hl,hl
-	add hl,hl
-	ld b,h
-	ld c,l				; BC' = row * 8
-	add hl,hl
-	ex de,hl			; DE' = row * 16
+	ex de,hl			; DE' = row * 16 (MASK2)
+	ENDIF
 	exx
 	ld hl,_jsp_frame_sprites
 	ld de,rd_smc_head+1
