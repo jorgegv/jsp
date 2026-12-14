@@ -6,7 +6,7 @@ library for the **ZX Spectrum** and the **Amstrad CPC**, built with the
 same algorithms as the [SP1 Sprite Library](https://github.com/z88dk/z88dk/wiki/LIBRARY-SP1-Software-Sprites-(sp1.h))
 by Alvin Albrecht, but with much smaller fixed tables (6,080 bytes against SP1's
 11,795 on the ZX) and, on the ZX, a faster redraw (about 1.4 times SP1's speed
-on the same sprite benchmark; see [doc/SP1-COMPARISON.md](doc/SP1-COMPARISON.md)).
+on a benchmark of the same workload; see [doc/SP1-COMPARISON.md](doc/SP1-COMPARISON.md)).
 Some of its internal routines are derived from SP1's (thanks Alvin!).
 
 ## How it works
@@ -135,8 +135,9 @@ resulting `build/main.tap` runs on any ZX Spectrum emulator.
 To use JSP in your own program, compile it together with `lib/*.c`,
 `lib/*.asm` and `lib/zx/*.asm` (plus your sprite assets) in one
 `zcc +zx -compiler=sdcc -Iinclude` run, with the Makefile's `CFLAGS` and
-`LDFLAGS`: that is how every test in `tests/zx/` is built (the
-`build/%.tap` rule). Your program and its stack must not overlap the JSP data
+`LDFLAGS`: that is how most tests in `tests/zx/` are built (the
+`build/%.tap` rule; `test_stress` links the same sources from per-source
+objects, and `bench_sp1.c` is an SP1 program with no JSP in it). Your program and its stack must not overlap the JSP data
 block (see [Memory layout](#memory-layout)).
 
 ## Tests
@@ -194,8 +195,10 @@ make zx-demos-max                # measure the sprite counts headless, check the
 make zx-demos-max-sp1            # the same measurement with SP1 in place of JSP
 ```
 
-Sprites each demo holds (`DEMO_N_*` in the Makefile; `make zx-demos-max` and
-`make zx-demos-max-sp1`):
+Sprites each demo holds: the JSP column is what the demos are built with
+(`DEMO_N_*` in the Makefile, checked by `make zx-demos-max`); the SP1 column
+is the result of `make zx-demos-max-sp1` recorded in
+[doc/SPEED-OPTIMIZATION.md](doc/SPEED-OPTIMIZATION.md#showcase-demos):
 
 | Demo            | JSP | SP1 |
 |-----------------|----:|----:|

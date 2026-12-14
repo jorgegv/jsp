@@ -27,7 +27,7 @@ So to get a real sense of the magnitudes we are talking about, here is the stand
 
 (In the reference SP1 memory map the stack is 512 bytes long and is located at 0xCE00-0xCFFF, but I have found that the spare 208 bytes at 0xD101 are usually more than enough, so I set the stack there and enjoy 512 additional bytes)
 
-With that memory map, we see that SP1 data structures take up 11795 bytes (3584+512+7680+1+8+10), plus a free 25-byte gap between them, which is approximately 28% of the 42240 bytes of RAM above the screen (5B00-FFFF).
+With that memory map, we see that SP1 data structures take up 11795 bytes (3584+512+7680+1+8+10), contiguous at D1ED-FFFF (the 25 free bytes at D1D4-D1EC lie below them, and are not counted), which is approximately 28% of the 42240 bytes of RAM above the screen (5B00-FFFF).
 
 The goal of JSP is to do away with some of the more memory intensive data structures and make that room available for the main program. The memory map will need to be a bit reorganized, but this is expected.
 
@@ -101,8 +101,13 @@ for the same job (ZX, final library, 2026-12-14):
 
 - The SP1 program reserves a 3,000-byte heap for SP1's sprite structures
   (`CLIB_MALLOC_HEAP_SIZE`), which the z88dk new C library places in the
-  program's bss, so it is part of SP1's image; the five sprites use only
-  part of it. JSP's sprites are 13-byte descriptors, in the JSP image.
+  program's bss, so it is part of SP1's image. The five sprites need
+  about 1,480 bytes of it: each is one `struct sp1_ss` (20 bytes) and
+  nine `struct sp1_cs` (24 bytes; 3 columns x 3 rows of cells for a
+  16x16 sprite), 5 x (20 + 9 x 24) = 1,180 bytes, plus the allocator's
+  6-byte header on each of the 50 blocks (300 bytes) and a few bytes of
+  heap bookkeeping. JSP's sprites are 13-byte descriptors, in the JSP
+  image.
 - JSP's image has every JSP module linked, whether the benchmark uses it
   or not; SP1's has only the routines the benchmark calls.
 - JSP's image includes its 512-byte tile table (`jsp_tile_table`), the
@@ -110,7 +115,9 @@ for the same job (ZX, final library, 2026-12-14):
 
 So the fixed tables are where JSP saves memory (5,715 bytes); JSP's
 program image is bigger than SP1's, and on this program the total saving
-is 3,288 bytes.
+is 3,288 bytes, measured. With SP1's heap sized to fit its five sprites
+(about 1,500 bytes instead of 3,000) SP1's total would be about 17,800
+bytes, and the saving about 1.8 KB.
 
 ## Speed
 
