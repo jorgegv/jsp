@@ -235,6 +235,12 @@ class Pair:
         """arguments of one deferred operation, written into both images"""
         c, s = self.cfg, self.old.syms
         op = rng.choice(['entry_move', 'entry_move', 'entry_draw', 'entry_park', 'entry_markrect'])
+        clipall = sc.k.kind == 'clipall'
+        if clipall:                     # the operations that clip
+            op = rng.choice(['entry_move', 'entry_move', 'entry_draw'])
+        if clipall or rng.random() < 0.5:   # a clean DTT: every cell the operation marks shows
+            for m in mems:
+                m[DTT:DTT + c.dtt_bytes] = bytes(c.dtt_bytes)
         if sc.sprites and rng.random() < 0.8:
             sp = rng.choice(sc.sprites)
         else:
@@ -252,12 +258,26 @@ class Pair:
             x = (w16(sc.mem, sp + 2) + rng.randint(-3, 3)) & 0xFFFF
             y = (sc.mem[sp + 4] + rng.randint(-3, 3)) & 0xFF
         cl = w16(sc.mem, sp + 12)
-        if cl and rng.random() < 0.5:   # across the edges of the sprite's clip rect
+        if cl and rng.random() < (1.0 if clipall else 0.5):   # across the edges of the sprite's clip rect
             crow, ccol, cw, ch = sc.mem[cl:cl + 4]
             cwpx = 8 if c.cm == 'pixel' else c.ppb
             rows, cols = sc.mem[sp + 0], sc.mem[sp + 1]
             y = (crow * 8 + rng.randint(-rows * 8 - 8, ch * 8 + 8)) & 0xFF
             x = max(0, ccol * cwpx + rng.randint(-cols * c.spr_ppb - cwpx, cw * cwpx + cwpx))
+            if rng.random() < 0.75:     # across exactly one edge, inside the rect along it
+                w, h = max(1, cols * c.spr_ppb), max(1, rows * 8)
+                xin = ccol * cwpx + rng.randint(0, max(0, cw * cwpx - w))
+                yin = crow * 8 + rng.randint(0, max(0, ch * 8 - h))
+                e = rng.randint(0, 3)
+                if e == 0:
+                    x, y = (ccol + cw) * cwpx - rng.randint(1, w), yin       # right edge
+                elif e == 1:
+                    x, y = ccol * cwpx - rng.randint(1, w), yin              # left edge
+                elif e == 2:
+                    x, y = xin, (crow + ch) * 8 - rng.randint(1, h)          # bottom edge
+                else:
+                    x, y = xin, crow * 8 - rng.randint(1, h)                 # top edge
+                x, y = max(0, x) & 0xFFFF, y & 0xFF
         rect = [rng.randint(0, 30), rng.randint(0, 100), rng.randint(0, 30), rng.randint(0, 100)]
         if rng.random() < 0.3:
             rect = [rng.randint(0, 255) for _ in range(4)]

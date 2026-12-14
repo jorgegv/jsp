@@ -9,8 +9,8 @@ exit status 1 on any mismatch.
 
   oracle.py --old-src DIR --new-src DIR [--out build/oracle] [--configs "2:pixel 0:byte"]
             [--n 60] [--seed 1] [--regsizes "16 1 20"] [--quiet]
---n is the number of scenarios per kind (chains and defer get 4n, defer clipall
-and interrupts 2n; deferred operations with interrupts 2n + n);
+--n is the number of scenarios per kind (chains, defer and defer clipall get 4n,
+redraws with interrupts 2n, deferred operations with interrupts 2n + n);
 registry sizes other than the first run the kinds regfull, samerow, piled,
 chain and defer only.
 
@@ -56,7 +56,7 @@ def plan(n, full):
     p = [('redraw', k, n, False) for k in kinds]
     p += [('chain', 'default', 4 * n, False), ('chain', 'fg', n, False),
           ('defer', 'default', 4 * n, False), ('defer', 'regfull', n, False),
-          ('defer', 'clipall', 2 * n, False), ('defer', 'edges', n, False)]
+          ('defer', 'clipall', 4 * n, False), ('defer', 'edges', n, False)]
     if full:
         p += [('redraw', 'default', 2 * n, True), ('redraw', 'piled', n, True),
               ('chain', 'default', n, True),
