@@ -88,7 +88,7 @@ MUTANTS = [
     ('list-rowgraph-hi', 'jsp_redraw.asm', [(r'(\tld a,h\n\texx\n\tld \(hl\),a)(\t+; HL -> \+10)', r'\tld a,h\n\tinc a\n\texx\n\tld (hl),a\2', 1)], [A, P1]),
     ('list-row8', 'jsp_redraw.asm', [(r'\tld b,0(\t+; BC. = row \* 8)', r'\tld b,1\1', 1)], [A, '1:byte']),
     ('list-row16', 'jsp_redraw.asm', [(r'\tadd hl,hl\n(\tex de,hl\t+; DE. = row \* 16)', r'\1', 1)], [A, P1]),
-    ('list-row8-imask', 'jsp_redraw.asm', [(r'(\tadd a,a\t+; A = row \* 8)', r'\1\n\tinc a', 1)], ['1_imask:byte', '0_imask:pixel']),
+    ('list-row8-imask', 'jsp_redraw.asm', [(r'(\tadd a,a\t+; A = row \* 8.*)', r'\1\n\tinc a', 1)], ['1_imask:byte', '0_imask:pixel']),
     ('list-end-marker', 'jsp_redraw.asm', [(r'ld bc,rd_list_end\n', 'ld bc,rd_list_end+2\n', 1)], [A, P1]),
     ('list-mode-empty', 'jsp_redraw.asm', [(r'jr z,rd_list_mode', 'jr rd_list_mode', 1)], [A, P1]),
     ('list-mode-tail', 'jsp_redraw.asm', [(r'\tld \(rd_bg_tail\+1\),de\n', '', 1)], [A, P0]),
