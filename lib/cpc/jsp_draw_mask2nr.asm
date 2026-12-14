@@ -20,6 +20,21 @@ _JSP_DRAW_MASK2NR:
 	push bc
 	pop ix	; ix = dst buffer
 
+	IFNDEF CPC_MODE1_MONO
+	;; Looped (stage C4, T15): only a cell with two or more sprites is
+	;; composited in the scratch.  Per line: ( dst & mask ) | graph
+	ld b,8
+_JSPMask2NRLoop:
+	ld a,(hl)
+	and (ix+0)
+	inc hl
+	or (hl)
+	inc hl
+	ld (ix+0),a
+	inc ix
+	djnz _JSPMask2NRLoop
+	ELSE				; MONO: unrolled
+
 	; 0
 	ld e,(ix+0)
 	ld a,(hl)
@@ -84,6 +99,8 @@ _JSP_DRAW_MASK2NR:
 	or (hl)
 	inc hl
 	ld (ix+7),a
+
+	ENDIF				; looped / MONO unrolled
 
 	pop ix	; restore!
 	ret

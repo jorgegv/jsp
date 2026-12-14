@@ -99,10 +99,7 @@ MUTANTS = [
     ('a-kind-rot', 'jsp_covered.asm', [(r'jp p,cc_load1_nr', 'jp m,cc_load1_nr', 1)], [A, '1:byte']),
     ('a-kind-mask', 'jsp_covered.asm', [(r'(\tld a,b\t+; A = kind\n\n.*\n\tadd a,a)', r'\1\n\tccf', 1)], [A, '1_fast:byte']),
     ('a-rb-test', 'jsp_covered.asm', [(r'(\tsub \(hl\)\t+; Z: j == w, right border)', r'\tdec a\n\1', 1)], [A, '0:byte']),
-    ('a-rb-page', 'jsp_covered.asm', [(r'\tinc a(\t+; the next rotation page\n\tld d,a\n\tcall klb\n\tENDIF\n\tjp cc_kernel_done)', r'\tnop\1', 1)], [A, '1:byte']),
-    ('a-mid-left', 'jsp_covered.asm', [(r'(\tdec c\n\tjr z,)cc_rot_mid\n', r'\1cc_rot_mid_mul\n', 1)], [A, '0:byte']),
     ('a-nr-mul', 'jsp_covered.asm', [(r'(cc_nr_mul:\n\tadd hl,de\n\tdec c\n\t)jr nz,cc_nr_mul', r'\1nop', 1)], ['2_fast:byte', '0_fast:byte', '0:byte']),
-    ('a-imask-rb', 'jsp_covered.asm', [(r'(\tIF imask\n)(\tcall _JSP_DRAW_IMASKRB)', r'\1\tinc a\n\2', 1)], ['1_imask:byte', '0_imask:byte']),
     ('a-dst', 'jsp_covered.asm', [(r'(ELSE\n\tld bc,)cc_scratch', r'\1cc_scratch+1', 1)], [A, '0_imask:byte']),
     ('b-lo-neg', 'jsp_covered.asm', [(r'\tneg(\t+; B0 < c0: lo = c0)', r'\tnop\1', 1)], [P1, P0]),
     ('b-lo-slot', 'jsp_covered.asm', [(r'ld e,0(\t+; lo = B0)', r'ld e,1\1', 1)], [P1, P0]),
@@ -223,16 +220,13 @@ MUTANTS = [
     ('blit-b-7-lines', 'jsp_screen.asm', [(r'ld b,8\n(tile_col_line:)', r'ld b,7\n\1', 1)], ['1_mono:pixel']),
 
     # ---- draw kernels ----
-    ('k-mask2-mid', 'jsp_draw_mask2.asm', [(r'and b( +; mask it)', r'and c\1', 1)], [A, P1]),
+    ('k-mask2-mid', 'jsp_draw_mask2.asm', [(r'and b( +; mask it)', r'and c\1', 1)], ['1_mono:byte', '1_mono:pixel']),
     ('k-mask2-aligned', 'jsp_draw_mask2.asm', [(r'\tcp _jsp_rottbl/256 - 2\n\tjp z, _JSP_DRAW_MASK2NR\n', '', 1)], ['1_mono:byte', '1_mono:pixel']),
-    ('k-mask2nr', 'jsp_draw_mask2nr.asm', [(r'(ld e,\(ix\+3\)\n\tld a,\(hl\)\n\t)and e', r'\1or e', 1)], ['2_fast:byte', A]),
-    ('k-mask2lb', 'jsp_draw_mask2lb.asm', [(r'ld e,\$ff', 'ld e,$fe', 1)], [A, P1]),
-    ('k-load1-mid', 'jsp_draw_load1.asm', [(r'\tor \(hl\)\n(\tCC_WR 2)', r'\1', 1)], [A, P1]),
-    ('k-load1lb', 'jsp_draw_load1lb.asm', [(r'ld a,\(de\)\n(\tCC_WR 5)', r'ld a,(hl)\n\1', 1)], [A, P1]),
+    ('k-mask2nr', 'jsp_draw_mask2nr.asm', [(r'(ld e,\(ix\+3\)\n\tld a,\(hl\)\n\t)and e', r'\1or e', 1)], ['1_mono:byte', '1_mono:pixel']),
+    ('k-load1-mid', 'jsp_draw_load1.asm', [(r'\tor \(hl\)\n(\tCC_WR 2)', r'\1', 1)], ['1_mono:byte', '1_mono:pixel']),
     ('k-load1nr', 'jsp_draw_load1nr.asm', [(r'\tldi(\t; why the previous)', r'\tnop\1', 1)], ['2_fast:byte', '1_fast:pixel']),
     ('k-imask-mid', 'jsp_draw_imask.asm', [(r'\tor \(hl\)(\t+; A = G = IN\(this\))', r'\tand (hl)\1', 1)], ['1_imask:byte', '0_imask:pixel']),
-    ('k-imask-nr', 'jsp_draw_imask.asm', [(r'\tor c\n(\tld \(ix\+n\),a)', r'\1', 1)], ['1_imask:byte', '0_imask:pixel']),
-    ('k-imask-rb', 'jsp_draw_imask.asm', [(r'\tinc h(\t+; H = rottbl CARRY page \(constant\))', r'\tnop\1', 1)], ['1_imask:byte', '0_imask:pixel']),
+    ('k-imask-nr', 'jsp_draw_imask.asm', [(r'(\tand \(ix\+0\)\t+; background & mask\n)\tor c\n', r'\1', 1)], ['1_imask:byte', '0_imask:pixel']),
     ('k-imask-lut', 'jsp_draw_imask.asm', [(r'ld d,_jsp_imask_tbl/256(\t+; D = LUT page \(E set per line\))', r'ld d,_jsp_rottbl/256\1', 1)], ['1_imask:byte', '0_imask:pixel']),
 
     # ---- planted by the stage C0 review (f-clip-left-cellshift left out: equivalent,
@@ -254,9 +248,8 @@ MUTANTS = [
     ('d-park-clip', 'jsp_sprite_defer.asm', [(r'\tld hl,0(\t+; clip = NULL\n\tjp mark_fp)', r'\tnop\1', 1)], [A, P1]),
     ('d-row-c0-and', 'jsp_sprite_defer.asm', [(r'(rrca\n\trrca\n)\tand 0x1F\n(\tadd a,d\n)', r'\1\2', 1)], [A, P1]),
     # ---- review: kernels ----
-    ('k-load1-ix5', 'jsp_draw_load1.asm', [(r'ld l,\(ix\+5\)', 'ld l,(ix+4)', 1)], [A, P1]),
-    ('k-mask2-ix3', 'jsp_draw_mask2.asm', [(r'ld l,\(ix\+3\)(\n\tld c,\(hl\))', r'ld l,(ix+2)\1', 1)], [A, P0]),
-    ('k-imask-border-or', 'jsp_draw_imask.asm', [(r'(and l\n)\tor e\n(\tCC_WR n\n\tENDM)', r'\1\2', 1)], ['1_imask:pixel', '0_imask:byte']),
+    ('k-load1-ix5', 'jsp_draw_load1.asm', [(r'ld l,\(ix\+5\)', 'ld l,(ix+4)', 1)], ['1_mono:byte', '1_mono:pixel']),
+    ('k-mask2-ix3', 'jsp_draw_mask2.asm', [(r'ld l,\(ix\+3\)(\n\tld c,\(hl\))', r'ld l,(ix+2)\1', 1)], ['1_mono:byte', '1_mono:pixel']),
     ('s-blit-a-src-inc-l', 'jsp_screen.asm', [(r'(tile_line:\n\tld a,\(hl\)\t+; src byte\n\tld \(de\),a\t+; -> screen\n\t)inc hl', r'\1inc l', 1)], ['1_mono:byte']),
 
     # ---- planted by the stage C0 fix's verifier: the three marked "layout" survived
@@ -355,6 +348,30 @@ MUTANTS = [
     ('dcb-afx', 'jsp_draw_direct.asm', [(r'(\ndc_single:\n\tpush bc.*\n)', "\\1\tex af,af'\n", 2)], [P1]),
     ('dc-below-sp', 'jsp_draw_direct.asm', [(r'(\ndc_single:\n\tpush bc.*\n)', r'\1\tinc sp\n\tinc sp\n', 1),
                                             (r'(MACRO DK_END\n\tIF JSP_GEOM_COLBYTES > 1\n\tret\n\tELSE\n)', r'\1\tdec sp\n\tdec sp\n', 1)], [A]),
+    # ---- stage C4, T15: a border column through the middle kernel next to a
+    # dummy column (replace a-rb-page, a-mid-left, a-imask-rb, k-mask2lb,
+    # k-load1lb, k-imask-rb, k-imask-border-or: their code is gone) ----
+    ('a-rb-this', 'jsp_covered.asm', [(r'\tld hl,dummy(\t+; right border: this = the dummy column)', r'\tld hl,dummy+1\1', 1)], [A, '1:byte']),
+    ('a-mid-left', 'jsp_covered.asm', [(r'(\tdec c\n\tjr z,)cc_rot_left\n', r'\1cc_rot_mul\n', 1)], [A, '0:byte']),
+    ('a-rb-flag', 'jsp_covered.asm', [(r'(\tadd hl,de\t+; HL = this = left \+ rowstride\n\t)jr nz,cc_rot_go', r'\1jr cc_rot_go', 1)], [A, '1_imask:byte']),
+    ('a-imask-lb-left', 'jsp_covered.asm', [(r'\tld de,dummy(\t+; left border)', r'\tld de,_JSP_DRAW_IMASK\1', 1)], ['1_imask:byte', '0_imask:byte']),
+    ('b-rb-this', 'jsp_covered.asm', [(r'\tld hl,dummy(\t+; right border: this = the dummy column)', r'\tld hl,dummy+1\1', 2)], [P1, P0]),
+    ('b-lb-left', 'jsp_covered.asm', [(r'\tld de,dummy(\t+; left border)', r'\tld de,dummy+2\1', 2)], [P1, '0_imask:pixel']),
+    ('k-dummy-m2', 'jsp_covered.asm', [(r'(cc_dummy_m2:\t+defb )0xFF', r'\g<1>0xFE', 1)], [A, P1]),
+    ('k-dummy-0', 'jsp_covered.asm', [(r'(cc_dummy_0:\t+defs 8, )0', r'\g<1>1', 1)], [A, P1, '1_imask:byte']),
+    # ---- stage C4, T15: the scratch kernels looped outside MONO (k-mask2-mid,
+    # k-mask2nr, k-load1-mid, k-load1-ix5 and k-mask2-ix3 now reach MONO's
+    # unrolled copies only) ----
+    ('kl-mask2-mid-and', 'jsp_draw_mask2.asm', [(r'(\tor \(hl\)\t+; \| mask rotated from the left column\n\t)and \(iy\+0\)', r'\1or (iy+0)', 1)], [A, P1]),
+    ('kl-mask2-mid-ix', 'jsp_draw_mask2.asm', [(r'(\tor c\n\tld \(iy\+0\),a\n\tinc ix\n)\tinc ix\n', r'\1', 1)], [A, P0]),
+    ('kl-mask2-count', 'jsp_draw_mask2.asm', [(r'ld b,8\n(_JSPMask2Loop:)', r'ld b,7\n\1', 1)], [A, P1]),
+    ('kl-load1-carry', 'jsp_draw_load1.asm', [(r'(_JSPLoad1Loop:\n(?:.*\n){4})\tinc h', r'\1\tnop', 1)], [A, P1]),
+    ('kl-load1-count', 'jsp_draw_load1.asm', [(r'ld b,8\n(_JSPLoad1Loop:)', r'ld b,7\n\1', 1)], [A, P0]),
+    ('kl-mask2nr-and', 'jsp_draw_mask2nr.asm', [(r'(_JSPMask2NRLoop:\n\tld a,\(hl\)\n\t)and \(ix\+0\)', r'\1or (ix+0)', 1)], ['2_fast:byte', A]),
+    ('kl-mask2nr-step', 'jsp_draw_mask2nr.asm', [(r'(\tld \(ix\+0\),a\n\t)inc ix\n(\tdjnz _JSPMask2NRLoop)', r'\1nop\n\2', 1)], ['1_fast:pixel', P0]),
+    ('kl-imask-count', 'jsp_draw_imask.asm', [(r'(\texx\n\t)ld b,8(\n\texx\n_JSPImaskLoop)', r'\1ld b,7\2', 1)], ['1_imask:byte', '0_imask:pixel']),
+    ('kl-imask-dst', 'jsp_draw_imask.asm', [(r'(\tld \(iy\+0\),a\t+; store\n\tinc ix\n)\tinc iy', r'\1\tnop', 1)], ['1_imask:pixel', '0_imask:byte']),
+    ('kl-imask-nr-count', 'jsp_draw_imask.asm', [(r'ld b,8\n(_JSPImaskNRLoop:)', r'ld b,7\n\1', 1)], ['1_imask:byte', '0_imask:pixel']),
 ]
 
 

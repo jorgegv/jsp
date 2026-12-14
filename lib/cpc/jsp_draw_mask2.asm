@@ -44,6 +44,40 @@ _JSP_DRAW_MASK2:
 	ex de,hl
 	ld h,a
 
+	IFNDEF CPC_MODE1_MONO
+	;; Looped (stage C4, T15): only a cell with two or more sprites is
+	;; composited in the scratch, so the bytes count more than the time.
+	;; IY = dst (both cell models), B = lines left, C = what the left column
+	;; pushes in.  Per line: ( dst & ( IN(m) | CARRY(lm) ) ) | CARRY(lg) | IN(g)
+	push bc
+	pop iy
+	ld b,8
+_JSPMask2Loop:
+	ld a,(de)
+	inc de
+	ld l,a
+	ld a,(hl)			; mask rotated right
+	inc h
+	ld l,(ix+0)
+	or (hl)				; | mask rotated from the left column
+	and (iy+0)			; background & mask
+	ld l,(ix+1)
+	or (hl)				; | graph rotated from the left column
+	dec h
+	ld c,a
+	ld a,(de)
+	inc de
+	ld l,a
+	ld a,(hl)			; graph rotated right
+	or c
+	ld (iy+0),a
+	inc ix
+	inc ix
+	inc iy
+	djnz _JSPMask2Loop
+	pop ix	; restore
+	ret
+	ELSE				; MONO: every covered byte column comes here, unrolled
 	;  h = shift table
 	; de = sprite def (mask,graph) pairs
 	; ix = left sprite def
@@ -232,6 +266,8 @@ _JSPMask2Rotate:
 
 	pop ix	; restore
 	ret
+
+	ENDIF				; looped / MONO unrolled
 
 	ENDIF			; CPC_MODE*_FAST (rotating kernel skipped)
 	ENDIF			; JSP_TARGET_CPC

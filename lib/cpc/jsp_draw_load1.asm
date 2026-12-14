@@ -46,6 +46,29 @@ _JSP_DRAW_LOAD1:
 
 	ld h,a
 
+	IFNDEF CPC_MODE1_MONO
+	;; Looped (stage C4, T15): only a cell with two or more sprites is
+	;; composited in the scratch.  IY = dst (both cell models), B = lines
+	;; left.  Per line: IN(g) | CARRY(lg)
+	push bc
+	pop iy
+	ld b,8
+_JSPLoad1Loop:
+	ld a,(de)
+	inc de
+	ld l,a
+	ld a,(hl)			; this column, rotated right
+	inc h
+	ld l,(ix+0)
+	or (hl)				; | what the left column pushes in
+	dec h
+	ld (iy+0),a
+	inc ix
+	inc iy
+	djnz _JSPLoad1Loop
+	pop ix	; restore
+	ret
+	ELSE				; MONO: every covered byte column comes here, unrolled
 	;  h = shift table
 	; de = sprite def (graph only)
 	; ix = left sprite def
@@ -138,6 +161,8 @@ _JSPLoad1Rotate:
 
 	pop ix	; restore
 	ret
+
+	ENDIF				; looped / MONO unrolled
 
 	ENDIF			; CPC_MODE*_FAST (rotating kernel skipped)
 	ENDIF			; JSP_TARGET_CPC

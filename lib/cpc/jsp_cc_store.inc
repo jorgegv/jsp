@@ -1,5 +1,5 @@
 ;; jsp_cc_store.inc — compositing-scratch access macros for the CPC rotating
-;; kernels (jsp_draw_load1/lb, jsp_draw_mask2/lb).
+;; kernels (jsp_draw_load1, jsp_draw_mask2, jsp_draw_imask).
 ;;
 ;; Model A (byte-cell) and Mode 2 (COLBYTES == 1): the per-cell scratch is always
 ;; the fixed 8-byte cc_scratch buffer, so the kernels address it ABSOLUTELY
@@ -15,7 +15,6 @@
 ;;   CC_RD n : A <- scratch[n]
 ;;   CC_WR n : scratch[n] <- A
 
-;; CC_RD16 n : C <- scratch[n], B <- scratch[n+1]  (mask2lb's folded pair read)
 	IF JSP_GEOM_COLBYTES > 1
 	MACRO CC_RD n
 	ld a,(iy+n)
@@ -23,18 +22,11 @@
 	MACRO CC_WR n
 	ld (iy+n),a
 	ENDM
-	MACRO CC_RD16 n
-	ld c,(iy+n)
-	ld b,(iy+n+1)
-	ENDM
 	ELSE
 	MACRO CC_RD n
 	ld a,(cc_scratch+n)
 	ENDM
 	MACRO CC_WR n
 	ld (cc_scratch+n),a
-	ENDM
-	MACRO CC_RD16 n
-	ld bc,(cc_scratch+n)
 	ENDM
 	ENDIF
