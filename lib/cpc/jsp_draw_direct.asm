@@ -74,7 +74,8 @@
 ;;
 ;; Registers: IX and IY are used (jsp_redraw saves and restores IX; IY is
 ;; not preserved); the IMASK middle kernel uses BC', DE' and HL'.  Stack: the
-;; loop's BC; the pixel model also saves IX around each kernel call.
+;; loop's BC; the pixel model also keeps a graphic or the screen pointer
+;; there across a kernel call.
 
 	IFDEF JSP_TARGET_CPC
 	IFNDEF CPC_MODE1_MONO
@@ -741,76 +742,19 @@ dc_mask2_notlb:				; A = j, DE = rowgraph, HL -> w
 ;; min( B0 + COLBYTES - 1 - lo, w - j0 ) + 1 of them.  The tile's columns
 ;; before and after the range are copied to the screen, the range is drawn
 ;; by the kernels, one byte column at a time.
+;;
+;; The range is drawn by one loop per kind of sprite (stage C6): the entry's
+;; fields are read once, the loop keeps the graphic, screen and background
+;; pointers of the byte column in registers (and on the stack across a
+;; kernel), and steps them by additions.  A rotated sprite's range is: the
+;; left border if it starts at j = 0, the middle columns, the right border if
+;; it ends at j = w (and w != 0).  The tile's columns after the range are
+;; copied from pointers worked out before it (dcb_after, dcb_scr, dcb_bg).
+;; In section smc_user: the rotated loops patch the rowstride and the page
+;; into their operands once per cell.
 ;; ====================================================================
 
-;; DCB_ROT <border kernel>, <middle kernel>, <bg in IY>, <IMASK>: a rotated
-;; sprite's byte column j (dcb_j), graphic G (dcb_g).  In: IX -> the entry's
-;; +4, BC = screen; the caller's IX on the stack.  Ends with a jump to
-;; dcb_next.
-	MACRO DCB_ROT kb, km, bgiy, imask
-	LOCAL dcb_r_lb, dcb_r_rb
-	ld a,(dcb_j)
-	or a
-	jr z,dcb_r_lb			; j == 0: left border
-	ld hl,(dcb_g)
-	ld a,l
-	sub (ix+10)
-	ld l,a
-	ld a,h
-	sbc a,(ix+11)
-	ld h,a				; HL = G - rowstride: the column on the left
-	ld a,(dcb_j)
-	cp (ix+8)			; Z: j == w, right border
-	ld a,(ix+9)			; A = rotation page (the flags stay)
-	jr z,dcb_r_rb
-	push hl				; middle
-	pop ix				; IX = left
-	ld h,a				; H = rotation page
-	IF imask
-	ld iy,(dcb_g)			; IY = this
-	push bc
-	exx
-	pop bc				; BC' = the screen
-	ld hl,(dcb_bg)			; HL' = the background
-	ld d,_jsp_imask_tbl/256		; D' = the mask table page
-	exx
-	ELSE
-	ld de,(dcb_g)			; DE = this
-	IF bgiy
-	ld iy,(dcb_bg)			; IY = the background
-	ENDIF
-	ENDIF
-	call km
-	jp dcb_next
-dcb_r_rb:
-	inc a				; the next rotation page
-	IF imask
-	push hl
-	pop ix				; IX = the last column
-	ld h,a
-	ELSE
-	ld d,a				; HL = the last column
-	ENDIF
-	IF bgiy
-	ld iy,(dcb_bg)			; IY = the background
-	ENDIF
-	call kb
-	jp dcb_next
-dcb_r_lb:
-	ld a,(ix+9)			; A = rotation page
-	IF imask
-	ld ix,(dcb_g)			; IX = G
-	ld h,a
-	ELSE
-	ld hl,(dcb_g)			; HL = G
-	ld d,a
-	ENDIF
-	IF bgiy
-	ld iy,(dcb_bg)			; IY = the background
-	ENDIF
-	call kb
-	jp dcb_next
-	ENDM
+	section smc_user
 
 ;; In: HL -> the entry's ncols (+5), B = col, C = the dirty bits not yet
 ;; looked at
@@ -854,19 +798,18 @@ dc_single:
 dcb_lo_b0:
 	ld c,0				; lo = B0: slot 0, j0 = B0 - c0
 dcb_lo:
-	ld (dcb_j),a
 	ld b,a				; B = j0
 	ld a,(ix+8)
 	sub b
-	ld b,a				; B = w - j0
+	ld iyl,a			; IYL = w - j0
 	ld a,JSP_GEOM_COLBYTES-1
 	sub c				; A = COLBYTES - 1 - slot
-	cp b
+	cp iyl
 	jr c,dcb_nset
-	ld a,b
+	ld a,iyl
 dcb_nset:
 	inc a
-	ld (dcb_n),a			; n
+	ld iyh,a			; IYH = n
 	add a,c
 	neg
 	add a,JSP_GEOM_COLBYTES
@@ -875,100 +818,440 @@ dcb_nset:
 	or a
 	jr z,dcb_before_done
 	ld iyl,a			; the columns before the range: the tile's
-	call dcb_copy
+	call dcb_copy			; (keeps B, C and IYH)
 dcb_before_done:
-	ld (dcb_scr),hl
-	ld (dcb_bg),de
-	ld l,(ix+5)
-	ld h,(ix+6)			; HL = rowgraph
-	ld a,(dcb_j)
+	;; HL = the screen line 0 of lo, DE = its tile column
+	ld a,(dcb_after)
 	or a
-	jr z,dcb_g0
-	ld e,(ix+10)
-	ld d,(ix+11)			; DE = rowstride
-	ld b,a
-dcb_g0_mul:
-	add hl,de
-	djnz dcb_g0_mul			; HL = G = rowgraph + j0 * rowstride
-dcb_g0:
-	ld (dcb_g),hl
-
-;; ---- one byte column of the range: the kernel ----
-;; dcb_j = j, dcb_g = G = rowgraph + j * rowstride, dcb_scr, dcb_bg
-dcb_col:
-	push ix				; (the kernels use IX)
-	ld bc,(dcb_scr)
+	jr z,dcb_no_after
+	push hl
+	ld a,iyh
+	add a,l
+	ld l,a				; (a cell never straddles a screen page)
+	ld (dcb_scr),hl			; the screen of the first column after
+	ld a,iyh
+	add a,a
+	add a,a
+	add a,a				; 8 * n
+	add a,e
+	ld l,a
+	adc a,d
+	sub l
+	ld h,a
+	ld (dcb_bg),hl			; ... and its tile column
+	pop hl
+dcb_no_after:
+	ld c,iyh			; C = n
 	ld a,(ix+4)			; kind
 	add a,a				; carry = MASK2 / IMASK, sign = rotated
 	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST
-	jr c,dcb_mask_nr
-	ld hl,(dcb_g)
-	call dk_load1_n
-	jp dcb_next
-dcb_mask_nr:
-	ld hl,(dcb_g)
-	ld de,(dcb_bg)
-	call dk_mask2_n
-	jp dcb_next
+	jr c,dcb_m2n
 	ELSE
 	jp c,dcb_mask
-	jp m,dcb_load1_rot
-	ld hl,(dcb_g)
-	call dk_load1_n
-	jp dcb_next
-dcb_load1_rot:
-	DCB_ROT dk_load1_b, dk_load1_m, 0, 0
-dcb_mask:
-	jp m,dcb_mask_rot
-	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
-	ld de,(dcb_g)
-	ld iy,(dcb_bg)
-	call dk_imask_n
-	jp dcb_next
-dcb_mask_rot:
-	DCB_ROT dk_imask_b, dk_imask_m, 1, 1
-	ELSE
-	ld hl,(dcb_g)
-	ld de,(dcb_bg)
-	call dk_mask2_n
-	jp dcb_next
-dcb_mask_rot:
-	DCB_ROT dk_mask2_b, dk_mask2_m, 1, 0
-	ENDIF
+	jp m,dcb_l1r
 	ENDIF
 
-;; ---- the next byte column of the range, then the tile's columns after it ----
-dcb_next:
-	pop ix
-	ld hl,dcb_n
-	dec (hl)
-	jr z,dcb_range_done
-	ld hl,dcb_j
-	inc (hl)			; j + 1
-	ld hl,dcb_scr
-	inc (hl)			; the next screen byte column (a cell never
-					; straddles a 256-byte page of the screen)
-	ld hl,(dcb_bg)
-	ld de,8
+;; ---- the loops.  In: HL = the screen of lo, DE = its tile column, B = j0,
+;; C = n, IX -> the entry's +4 ----
+
+;; ---- LOAD1, x-aligned: G = rowgraph + j * rowstride ----
+dcb_l1n:
+	push hl				; the screen
+	ld l,(ix+5)
+	ld h,(ix+6)			; HL = rowgraph
+	ld e,(ix+10)
+	ld d,(ix+11)			; DE = rowstride
+	inc b
+	jr dcb_l1n_g0
+dcb_l1n_mul:
 	add hl,de
-	ld (dcb_bg),hl			; the tile's next column
-	ld hl,(dcb_g)
+dcb_l1n_g0:
+	djnz dcb_l1n_mul		; HL = G = rowgraph + j0 * rowstride
+	ld ixl,c			; IXL = columns left
+	pop bc				; BC = the screen
+dcb_l1n_col:
+	push hl
+	call dk_load1_n			; (keeps DE and IX)
+	pop hl
+	dec ixl
+	jp z,dcb_range_done
+	add hl,de			; G + rowstride
+	inc c				; the next screen byte column
+	ld a,b
+	sub 0x38
+	ld b,a				; back to line 0
+	jr dcb_l1n_col
+
+	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
+;; ---- IMASK, x-aligned ----
+dcb_imn:
+	push de
+	pop iy				; IY = the background
+	push hl				; the screen
+	ld l,(ix+10)
+	ld h,(ix+11)			; HL = rowstride
+	ld de,-7
+	add hl,de
+	ex (sp),hl			; rowstride - 7 on the stack, HL = the screen
+	push hl
+	ld l,(ix+5)
+	ld h,(ix+6)			; HL = rowgraph
+	ld e,(ix+10)
+	ld d,(ix+11)			; DE = rowstride
+	inc b
+	jr dcb_imn_g0
+dcb_imn_mul:
+	add hl,de
+dcb_imn_g0:
+	djnz dcb_imn_mul		; HL = G = rowgraph + j0 * rowstride
+	ld ixl,c			; IXL = columns left
+	pop bc				; BC = the screen
+	ex de,hl			; DE = G
+dcb_imn_col:
+	call dk_imask_n			; DE = G + 7 after it (keeps IX and IY)
+	dec ixl
+	jr z,dcb_imn_done
+	pop hl
+	push hl				; HL = rowstride - 7
+	add hl,de			; G + rowstride
+	ld de,8
+	add iy,de			; the tile's next column
+	ex de,hl			; DE = G
+	inc c
+	ld a,b
+	sub 0x38
+	ld b,a
+	jr dcb_imn_col
+dcb_imn_done:
+	pop hl				; (rowstride - 7)
+	jp dcb_range_done
+
+	ELSE
+;; ---- MASK2, x-aligned ----
+dcb_m2n:
+	push de				; the background
+	push hl				; the screen
+	ld l,(ix+5)
+	ld h,(ix+6)			; HL = rowgraph
+	ld e,(ix+10)
+	ld d,(ix+11)			; DE = rowstride
+	inc b
+	jr dcb_m2n_g0
+dcb_m2n_mul:
+	add hl,de
+dcb_m2n_g0:
+	djnz dcb_m2n_mul		; HL = G = rowgraph + j0 * rowstride
+	ld iyl,c			; IYL = columns left
+	pop bc				; BC = the screen
+	pop de				; DE = the background
+dcb_m2n_col:
+	push hl
+	call dk_mask2_n			; DE = background + 7 after it (keeps IX and IY)
+	pop hl
+	dec iyl
+	jp z,dcb_range_done
+	inc de				; the tile's next column
+	push de
 	ld e,(ix+10)
 	ld d,(ix+11)
+	add hl,de			; G + rowstride
+	pop de
+	inc c
+	ld a,b
+	sub 0x38
+	ld b,a
+	jr dcb_m2n_col
+	ENDIF
+
+;; ---- MASK2 / IMASK: x-aligned or rotated ----
+	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST
+	ELSE
+dcb_mask:
+	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
+	jp p,dcb_imn
+	jp dcb_imr
+	ELSE
+	jp p,dcb_m2n
+	jp dcb_m2r
+	ENDIF
+
+;; ---- a rotated sprite: the per-cell constants ----
+;; The rotation page and the rowstride go into the operands of the middle
+;; loops; dcb_rb = the range ends with the right border (its last column j
+;; is w, and not 0), dcb_n = the columns before it.  Out: HL = the screen,
+;; DE = the background, B = j0, C = n, flags of dcb_rb (Z: no right border).
+	MACRO DCB_ROT_SET pg, rs
+	LOCAL rset_no, rset_done
+	ld a,(ix+9)
+	ld (pg+1),a			; the rotation page
+	push de
+	ld e,(ix+10)
+	ld d,(ix+11)
+	ld (rs+1),de			; the rowstride
+	pop de
+	ld a,b
+	add a,c
+	dec a				; the range's last j
+	jr z,rset_no			; j = 0 is the left border
+	cp (ix+8)
+	jr nz,rset_no
+	dec c				; the right border is drawn after the others
+	jr rset_done			; (A = w, not 0)
+rset_no:
+	xor a
+rset_done:
+	ld (dcb_rb),a
+	ENDM
+
+;; ---- LOAD1, rotated ----
+dcb_l1r:
+	DCB_ROT_SET dcb_l1r_pg, dcb_l1r_rs
+	ld iyl,c			; IYL = the columns before the right border
+	push hl				; the screen
+	ld l,(ix+5)
+	ld h,(ix+6)			; HL = rowgraph = G of column 0
+	ld a,b
+	or a
+	jr z,dcb_l1r_lb
+	ld e,(ix+10)
+	ld d,(ix+11)			; DE = rowstride
+	dec b
+	jr z,dcb_l1r_left
+dcb_l1r_mul:
 	add hl,de
-	ld (dcb_g),hl			; G + rowstride
-	jp dcb_col
+	djnz dcb_l1r_mul
+dcb_l1r_left:				; HL = the column on the left of j0
+	pop bc				; BC = the screen
+	push hl
+	pop ix				; IX = left
+	ld a,iyl
+	or a
+	jr nz,dcb_l1r_col
+	jr dcb_l1r_end			; only the right border
+dcb_l1r_lb:				; j0 = 0: the left border
+	pop bc				; BC = the screen
+	ld d,(ix+9)			; D = rotation page
+	push hl
+	pop ix				; IX = G: the left of the next column
+	call dk_load1_b			; (keeps IX and IY)
+	inc c
+	ld a,b
+	sub 0x38
+	ld b,a
+	dec iyl
+	jr z,dcb_l1r_end
+dcb_l1r_col:				; a middle column: IX = left, BC = the screen
+	ld e,ixl
+	ld d,ixh
+	ex de,hl
+dcb_l1r_rs:
+	ld de,0				; patched: rowstride
+	add hl,de
+	ex de,hl			; DE = this = left + rowstride
+	push de
+dcb_l1r_pg:
+	ld h,0				; patched: rotation page
+	call dk_load1_m			; (keeps IY)
+	pop ix				; IX = left = this
+	inc c
+	ld a,b
+	sub 0x38
+	ld b,a
+	dec iyl
+	jr nz,dcb_l1r_col
+dcb_l1r_end:
+	ld a,(dcb_rb)
+	or a
+	jp z,dcb_range_done
+	push ix
+	pop hl				; HL = the last column: what it pushes out
+	ld a,(dcb_l1r_pg+1)
+	inc a
+	ld d,a				; D = the next rotation page
+	call dk_load1_b
+	jp dcb_range_done
+
+	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
+;; ---- IMASK, rotated ----
+dcb_imr:
+	DCB_ROT_SET dcb_imr_pg, dcb_imr_rs
+	ld a,c
+	ld (dcb_n),a			; the columns before the right border
+	push de
+	pop iy				; IY = the background
+	push hl				; the screen
+	ld l,(ix+5)
+	ld h,(ix+6)			; HL = rowgraph = G of column 0
+	ld a,b
+	or a
+	jr z,dcb_imr_lb
+	ld e,(ix+10)
+	ld d,(ix+11)			; DE = rowstride
+	dec b
+	jr z,dcb_imr_left
+dcb_imr_mul:
+	add hl,de
+	djnz dcb_imr_mul
+dcb_imr_left:				; HL = the column on the left of j0
+	pop bc				; BC = the screen
+	push hl
+	pop ix				; IX = left
+	ld a,(dcb_n)
+	or a
+	jr nz,dcb_imr_mid
+	jr dcb_imr_end			; only the right border
+dcb_imr_lb:				; j0 = 0: the left border
+	pop bc				; BC = the screen
+	ld a,(ix+9)			; rotation page
+	push hl
+	pop ix				; IX = G: the left of the next column
+	ld h,a
+	call dk_imask_b			; (keeps IX and IY)
+	inc c
+	ld a,b
+	sub 0x38
+	ld b,a
+	ld de,8
+	add iy,de			; the tile's next column
+	ld hl,dcb_n
+	dec (hl)
+	jr z,dcb_imr_end
+dcb_imr_mid:				; the middle columns: IX = left
+	;; IY = this, the screen and the background in the alternate set
+	push bc
+	push iy
+	exx
+	pop hl				; HL' = the background
+	pop bc				; BC' = the screen
+	ld d,_jsp_imask_tbl/256		; D' = the mask table page
+	exx
+dcb_imr_rs:
+	ld de,0				; patched: rowstride
+	push ix
+	pop iy
+	add iy,de			; IY = this = left + rowstride
+	ld a,(dcb_n)
+	ld c,a				; C = columns
+dcb_imr_col:
+dcb_imr_pg:
+	ld h,0				; patched: rotation page
+	call dk_imask_m			; (keeps BC, DE, IX, IY)
+	push iy
+	pop ix				; IX = left = this
+	add iy,de			; IY = this + rowstride
+	exx
+	inc hl				; the tile's next column
+	inc c				; the next screen byte column
+	ld a,b
+	sub 0x38
+	ld b,a
+	exx
+	dec c
+	jr nz,dcb_imr_col
+	exx
+	push hl
+	push bc
+	exx
+	pop bc				; BC = the screen
+	pop iy				; IY = the background
+dcb_imr_end:
+	ld a,(dcb_rb)
+	or a
+	jp z,dcb_range_done
+	ld a,(dcb_imr_pg+1)		; IX = the last column: what it pushes out
+	inc a
+	ld h,a				; H = the next rotation page
+	call dk_imask_b
+	jp dcb_range_done
+
+	ELSE
+;; ---- MASK2, rotated ----
+dcb_m2r:
+	DCB_ROT_SET dcb_m2r_pg, dcb_m2r_rs
+	ld a,c
+	ld (dcb_n),a			; the columns before the right border
+	push de
+	pop iy				; IY = the background
+	push hl				; the screen
+	ld l,(ix+5)
+	ld h,(ix+6)			; HL = rowgraph = G of column 0
+	ld a,b
+	or a
+	jr z,dcb_m2r_lb
+	ld e,(ix+10)
+	ld d,(ix+11)			; DE = rowstride
+	dec b
+	jr z,dcb_m2r_left
+dcb_m2r_mul:
+	add hl,de
+	djnz dcb_m2r_mul
+dcb_m2r_left:				; HL = the column on the left of j0
+	pop bc				; BC = the screen
+	push hl
+	pop ix				; IX = left
+	ld a,(dcb_n)
+	or a
+	jr nz,dcb_m2r_col
+	jr dcb_m2r_end			; only the right border
+dcb_m2r_lb:				; j0 = 0: the left border
+	pop bc				; BC = the screen
+	ld d,(ix+9)			; D = rotation page
+	push hl				; G: the left of the next column
+	call dk_mask2_b			; (keeps IY; not IXL)
+	pop ix				; IX = left
+	inc c
+	ld a,b
+	sub 0x38
+	ld b,a
+	ld de,8
+	add iy,de			; the tile's next column
+	ld hl,dcb_n
+	dec (hl)
+	jr z,dcb_m2r_end
+dcb_m2r_col:				; a middle column: IX = left, BC = the screen,
+	ld e,ixl			; IY = the background
+	ld d,ixh
+	ex de,hl
+dcb_m2r_rs:
+	ld de,0				; patched: rowstride
+	add hl,de
+	ex de,hl			; DE = this = left + rowstride
+	push de
+dcb_m2r_pg:
+	ld h,0				; patched: rotation page
+	call dk_mask2_m			; (keeps IX and IY)
+	pop ix				; IX = left = this
+	inc c
+	ld a,b
+	sub 0x38
+	ld b,a
+	ld de,8
+	add iy,de			; the tile's next column
+	ld hl,dcb_n
+	dec (hl)
+	jr nz,dcb_m2r_col
+dcb_m2r_end:
+	ld a,(dcb_rb)
+	or a
+	jp z,dcb_range_done
+	push ix
+	pop hl				; HL = the last column: what it pushes out
+	ld a,(dcb_m2r_pg+1)
+	inc a
+	ld d,a				; D = the next rotation page
+	call dk_mask2_b
+	jp dcb_range_done
+	ENDIF				; IMASK / MASK2
+	ENDIF				; not FAST
+
+;; ---- the tile's columns after the range ----
 dcb_range_done:
 	ld a,(dcb_after)
 	or a
 	jr z,dcb_done
 	ld iyl,a
-	ld hl,(dcb_bg)
-	ld de,8
-	add hl,de
-	ex de,hl			; DE = the tile's column after the range
-	ld hl,(dcb_scr)
-	inc l				; HL = its screen column
+	ld de,(dcb_bg)			; DE = the tile's column after the range
+	ld hl,(dcb_scr)			; HL = its screen column
 	call dcb_copy
 dcb_done:
 	pop bc				; the loop's B and C
@@ -1005,12 +1288,11 @@ dcb_copy:
 	ret
 
 	section bss_compiler
-dcb_j:		ds 1			; sprite column of the byte column
-dcb_n:		ds 1			; byte columns left in the range
+dcb_n:		ds 1			; rotated: the columns before the right border
+dcb_rb:		ds 1			; rotated: not 0 if the range ends with the right border
 dcb_after:	ds 1			; the tile's columns after the range
-dcb_g:		ds 2			; G: graphic of sprite column j for the row
-dcb_scr:	ds 2			; the byte column's screen line 0
-dcb_bg:		ds 2			; its background: the tile's column
+dcb_scr:	ds 2			; the screen line 0 of the first of them
+dcb_bg:		ds 2			; ... and its tile column
 	ENDIF				; JSP_GEOM_COLBYTES
 	ENDIF				; IFNDEF CPC_MODE1_MONO
 	ENDIF				; JSP_TARGET_CPC
