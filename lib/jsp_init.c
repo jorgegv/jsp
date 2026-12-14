@@ -8,7 +8,9 @@
 // Externals / Forwards
 ///////////////////////////
 
+#ifdef JSP_TARGET_ZX
 extern uint8_t jsp_bat[];
+#endif
 extern uint8_t jsp_ftt[];
 void jsp_init_tile_table( void );
 
@@ -80,11 +82,13 @@ void jsp_init_background( uint8_t *default_bg_tile ) {
     jsp_default_bg_tile = default_bg_tile;
 }
 
+#ifdef JSP_TARGET_ZX
 void jsp_init_bat( uint8_t default_attr ) {
     uint16_t i;
     for ( i = 0; i < JSP_GRID_CELLS; i++ )
         jsp_bat[ i ] = default_attr;
 }
+#endif
 
 // run all jsp initializations
 void jsp_init( uint8_t *bgtile, uint8_t default_attr ) {
@@ -96,7 +100,11 @@ void jsp_init( uint8_t *bgtile, uint8_t default_attr ) {
     jsp_init_dtt();
     jsp_init_ftt();
     jsp_init_background( bgtile != NULL ? bgtile : jsp_blank_tile );
+#ifdef JSP_TARGET_ZX
     jsp_init_bat( default_attr );
+#else
+    (void) default_attr;                // no attributes on the CPC
+#endif
     jsp_init_tile_table();
     jsp_registry_reset();
 }

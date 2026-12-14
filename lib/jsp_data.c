@@ -27,16 +27,15 @@
 #ifdef JSP_TARGET_CPC
     // CPC: 2000-cell tables packed just below the 0xC000 screen (full RAM,
     // both ROMs off).  Sizes: ROTTBL 3584 (M2, 256-aligned), BTT 4000, DTT 250,
-    // FTT 250, BAT 2000.  Block 0x9800-0xBFFF; program + stack live below.
+    // FTT 250.  Block 0xA000-0xBFFF; program + stack live below.
     //   ROTTBL 0xB200-0xBFFF  BTT 0xA200-0xB19F  DTT 0xA100-0xA1F9
-    //   FTT 0xA000-0xA0F9     BAT 0x9800-0x9FCF
-    // BAT stays allocated for now (sprite colour is dropped on CPC, §6, but the
-    // array keeps the shared code compiling; it can be removed later).
+    //   FTT 0xA000-0xA0F9
+    // No BAT: the CPC has no attribute RAM and never read it (X1,
+    // doc/CPC-SPEED-OPTIMIZATION.md); its 2 KB went to the program area.
     #define ROTTBL_ADDR		0xB200
     #define BTT_ADDR		0xA200
     #define DTT_ADDR		0xA100
     #define FTT_ADDR		0xA000
-    #define BAT_ADDR		0x9800
 #elif defined( JSPDATA_SLOT2 )
     #define ROTTBL_ADDR		0xB200
     #define BTT_ADDR		0xAC00
@@ -106,8 +105,10 @@ __at( DTT_ADDR ) uint8_t jsp_dtt[ JSP_DTT_BYTES ];
 // Foreground Tiles Table: byte array
 __at( FTT_ADDR ) uint8_t jsp_ftt[ JSP_FTT_BYTES ];
 
+#ifdef JSP_TARGET_ZX
 // Background Attribute Table: one attribute byte per screen cell
 __at( BAT_ADDR ) uint8_t jsp_bat[ JSP_GRID_CELLS ];
+#endif
 
 // rottbl parameter does not change while drawing a full sprite, so better
 // to set it up in a global once at the beginning instead of passing it

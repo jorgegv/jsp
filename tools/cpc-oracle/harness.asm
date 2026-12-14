@@ -35,7 +35,6 @@
 	public _jsp_dtt
 	public _jsp_ftt
 	public _jsp_btt
-	public _jsp_bat
 	public _jsp_rottbl
 	public _jsp_imask_tbl
 	public _jsp_frame_sprites
@@ -109,7 +108,6 @@ ENDIF
 	defc _jsp_btt    = 0xA200
 	defc _jsp_dtt    = 0xA100
 	defc _jsp_ftt    = 0xA000
-	defc _jsp_bat    = 0x9800
 	defc _jsp_imask_tbl = 0xB200 + ROTTBL_PHASES * 512
 
 ;; C-owned variables at fixed addresses (cpco.py reads them from the map)

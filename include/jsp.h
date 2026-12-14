@@ -223,7 +223,9 @@ extern uint8_t	jsp_imask_tbl[];	// implicit-mask LUT: graph byte -> mask byte
 extern uint8_t	*jsp_btt[];
 extern uint8_t	jsp_dtt[];
 extern uint8_t	jsp_ftt[];
+#ifdef JSP_TARGET_ZX
 extern uint8_t	jsp_bat[];
+#endif
 extern uint8_t	*jsp_default_bg_tile;
 #ifndef JSP_TARGET_ZX
 // CPC only: the rotation page of the sprite being composited (ZX passes it

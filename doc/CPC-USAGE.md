@@ -78,7 +78,7 @@ MODE=CPC_MODE2              # one of the §3 guards
 zcc +cpc -compiler=sdcc \
     -DJSP_TARGET_CPC -Ca-DJSP_TARGET_CPC \
     -D$MODE       -Ca-D$MODE \
-    -pragma-define:REGISTER_SP=0x9800 \
+    -pragma-define:REGISTER_SP=0xA000 \
     -SO2 --max-allocs-per-node200000 \
     -I$JSP/include -Ca-I$JSP \
     -create-app -subtype=dsk \
@@ -97,10 +97,12 @@ Key points:
   a JSP-root-relative path, so the assembler's include root must be the JSP
   checkout. (The bundled `Makefile` omits `-Ca-I` only because it runs *from* the
   JSP root; building from your own directory needs it.)
-- **`-pragma-define:REGISTER_SP=0x9800`** — JSP's data block lives at
-  `0x9800–0xBFFF` (just below the `0xC000` screen); the firmware-default stack
+- **`-pragma-define:REGISTER_SP=0xA000`** — JSP's data block lives at
+  `0xA000–0xBFFF` (just below the `0xC000` screen); the firmware-default stack
   sits high and would corrupt it, so the stack is forced below the block. **Do
-  not omit this.**
+  not omit this.**  (Before the BAT was dropped the block started at `0x9800`;
+  a program still built with `REGISTER_SP=0x9800` keeps working, without the
+  2 KB above it.)
 - **`-subtype=dsk`** emits a cap32-loadable `.dsk`. The AMSDOS catalog name is the
   `-o` name, uppercased, ≤8 chars, with an *empty* extension, so it launches with
   a **trailing dot**: `RUN"MYGAME.` (note the `.`). `-subtype=none` gives a tape.
@@ -323,15 +325,16 @@ and `…_mode1.c` are worked examples (assets `assets/ball_m0.png` / `ball_m1.pn
 0xA200-0xB19F   BTT (background tile pointers, 4000 B)
 0xA100-0xA1F9   DTT (dirty bits, 250 B)
 0xA000-0xA0F9   FTT (foreground bits, 250 B)
-0x9800-0x9FCF   BAT (allocated but unused on CPC)
-below 0x9800    your program + data; stack grows down from 0x9800
+below 0xA000    your program + data; stack grows down from 0xA000
 ~0x1200         code origin (both ROMs off)
 ```
 
 These are the **Mode 2** sizes (the largest). Mode 1 has half as many cells and
 Mode 0 a quarter, so the BTT/DTT/FTT are correspondingly smaller and more RAM is
-free below the block. Your program and free RAM live below `0x9800`; keep the
-stack modest (the forced `REGISTER_SP=0x9800` grows down from there).
+free below the block. Your program and free RAM live below `0xA000`; keep the
+stack modest (the forced `REGISTER_SP=0xA000` grows down from there).  There
+is no attribute table on the CPC: the `attr` arguments of `jsp_init`,
+`jsp_tile_put` and `jsp_clear_rect` are accepted and ignored.
 
 ---
 

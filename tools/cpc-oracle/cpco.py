@@ -13,7 +13,7 @@ STACK_LO = 0x4F00           # [STACK_LO, STACK_TOP) is the stack area
 IX_MAGIC = 0x1234
 AF2_MAGIC = 0x5AA5
 
-ROTTBL, BTT, DTT, FTT, BAT, SCREEN = 0xB200, 0xA200, 0xA100, 0xA000, 0x9800, 0xC000
+ROTTBL, BTT, DTT, FTT, SCREEN = 0xB200, 0xA200, 0xA100, 0xA000, 0xC000
 
 # Where the generator puts what the library reaches through pointers: sprite
 # structs and clip rects, and sprite graphics and tiles (all of it random bytes

@@ -17,7 +17,7 @@ harness.asm at 0x1200) run the same call from the same random 64K memory image
     screen, the DTT, the stack area 0x4F00-0x4FFF, the library's own smc/data/
     bss, the work tables C owns for the redraw (cpco.WORK_TABLES, exactly their
     C size), and for the deferred operations the sprite struct and the
-    registry, which must be the same in OLD and NEW.  So the BTT, FTT, BAT,
+    registry, which must be the same in OLD and NEW.  So the BTT, FTT,
     rotation tables, sprite graphics, tiles, clip rects and the library code
     are untouched; the image starts from fixed pseudo-random bytes, so a stray
     write of any value shows

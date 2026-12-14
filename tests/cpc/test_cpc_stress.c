@@ -368,7 +368,7 @@ static void txt_out( void ) {
 /////////////////////////////////////////////////////////////////////////
 
 #define ARENA_START 0x6200      // the program ends below (tools/cpc-stress.sh checks it, layouts included)
-#define ARENA_END   0x9600      // the stack is above: it starts at 0x9800 (REGISTER_SP)
+#define ARENA_END   0x9600      // the stack is above: it starts at 0xA000 (REGISTER_SP)
 #define MAX_GAPS    32
 static uint8_t  *arena_p;
 static uint8_t  *gap_p[ MAX_GAPS ];
