@@ -52,9 +52,12 @@ trap cleanup EXIT
 
 # Clear any stale server/lock from a previous run.
 if [ -e "/tmp/.X${DISP#:}-lock" ]; then
-  pkill -f "Xvfb $DISP" 2>/dev/null || true
+  # anchored: only an Xvfb of exactly this display (":10" must not match ":100")
+  pkill -f "^([^ ]*/)?Xvfb $DISP( |\$)" 2>/dev/null || true
   sleep 0.5
-  rm -f "/tmp/.X${DISP#:}-lock"
+  # remove the lock only if its server is gone: never another live server's
+  pid=$(tr -dc '0-9' < "/tmp/.X${DISP#:}-lock" 2>/dev/null || true)
+  if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then rm -f "/tmp/.X${DISP#:}-lock"; fi
 fi
 
 Xvfb "$DISP" -screen 0 "$RES" >/dev/null 2>&1 &

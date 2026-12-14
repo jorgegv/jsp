@@ -6,8 +6,8 @@
 // a long sequence of steps; a step is a small batch of operations on the public
 // JSP API, then jsp_redraw(), then the whole CPC screen (0xC000-0xFFFF, the
 // 16K including the unused 48 bytes of each 2K line block) and the guard zone
-// that follows it when the address wraps (0x0100-0x11FF: 4.25K of guard
-// bytes, where a write past 0xFFFF would land) are folded into a
+// that follows it when the address wraps (0x0000-0x11FF: page 0 and 4.25K of
+// guard bytes, where a write past 0xFFFF would land) are folded into a
 // 32-bit running hash.  The hash after step k depends on every frame drawn up to
 // step k, so two libraries that give the same hash after every step have drawn
 // the same frames; the first step that differs is the first frame that differs.
@@ -128,7 +128,7 @@
 
 #define TICKS_PORT  0x23        // z88dk-ticks -iochar 35
 #define RND_SEED    0x2A6D      // any value but 0
-#define GUARD_VALUE 0xA5        // fills 0x0100-0x11FF, which the hash covers too
+#define GUARD_VALUE 0xA5        // fills 0x0000-0x11FF (but the JP at 0x0038), which the hash covers too
 
 /////////////////////////////////////////////////////////////////////////
 // PRNG: 16-bit xorshift (7,9,8), period 65535
@@ -160,9 +160,10 @@ static uint16_t rnd_n16( uint16_t n ) __z88dk_fastcall {
 /////////////////////////////////////////////////////////////////////////
 // Running hash, as on the ZX (see tests/zx/test_stress.c): two 16-bit lanes,
 // h = ( h * x mod x^16+x^5+x^3+x^2+1 ) + word, s = s + h, one 16-bit word at a
-// time over the screen, 0xC000-0xFFFF, then over the guard zone past the wrap,
-// 0x0100-0x11FF: 10368 words.  Page 0 is left out: the JP at 0x0038 holds the
-// address of stress_isr, which moves with the link layout.
+// time over the screen, 0xC000-0xFFFF, then on past the wrap over 0x0000-0x11FF:
+// 10496 words.  The address of stress_isr in the JP at 0x0038 moves with the
+// link layout, so end_step() replaces it by its distance to stress_isr (0 when
+// intact) while the hash runs.
 // SP walks the memory: end_step() disables the interrupts first.
 /////////////////////////////////////////////////////////////////////////
 
@@ -196,8 +197,8 @@ hash_loop:
     ld a,b
     or c
     jp nz,hash_loop
-    ld sp,0x0100
-    ld bc,136           ; 136 * 16 words = 0x0100-0x11FF, past the wrap
+    ld sp,0x0000
+    ld bc,144           ; 144 * 16 words = 0x0000-0x11FF, past the wrap
 hash_loop_guard:
     exx
     REPT 16
@@ -262,6 +263,7 @@ static uint8_t ints_enabled( void ) __naked {
 #endif
 
 static uint16_t isr_count;      // interrupts taken: depends on timing, not hashed
+static uint16_t isr_jp;         // the JP target at 0x0039 while the hash runs
 static uint8_t  ints_on;        // the interrupt state the current step runs in
 static uint8_t  int_bad;        // a library call of the step left another one
 
@@ -1697,7 +1699,10 @@ static void end_step( void ) {
     fold( get_ix() != ix_main );
     fold( int_bad );
     intrinsic_di();                 // hash_screen() walks the memory with SP
+    isr_jp = *(uint16_t *)0x0039;   // the JP target, hashed as its distance to stress_isr
+    *(uint16_t *)0x0039 = isr_jp - (uint16_t)stress_isr;
     hash_screen();
+    *(uint16_t *)0x0039 = isr_jp;
     step++;
     txt_p = txt;
     txt_str( "T " );
@@ -1719,14 +1724,14 @@ void main( void ) {
     uint16_t tile;
 
     intrinsic_di();
-    im1_init();
     ix_main = get_ix();
 
     // a known screen, and a known guard zone after it (past the wrap)
     for ( p = (uint8_t *)0xC000; p; p++ )
         *p = 0x00;
-    for ( p = (uint8_t *)0x0100; p != (uint8_t *)0x1200; p++ )
+    for ( p = (uint8_t *)0x0000; p != (uint8_t *)0x1200; p++ )
         *p = GUARD_VALUE;
+    im1_init();
 
     rnd_state = RND_SEED;
     hash_h = 0x1D0F;
