@@ -25,8 +25,8 @@ Requires: Z88DK with `zcc` in PATH, and FUSE emulator for `make zx-run`.
 
 Asset generation (regenerate sprite ASM from PNG):
 ```bash
-make test_sprite_mask2.asm
-make test_sprite_load1.asm
+make tests/test_sprite_mask2.asm
+make tests/test_sprite_load1.asm
 ```
 
 Showcase demos (ZX): four builds of `demos/zx/demo_sprites.c` — MASK2 or LOAD1
@@ -131,7 +131,7 @@ screen during `jsp_redraw`.
    helper `jsp_redraw_covered_cell()`, which builds the final image in an
    8-byte scratch (BTT tile + every covering sprite in z-order) and writes it
    with one store. Each cell is written exactly once — no intermediate
-   background-only state. Then the DTT is cleared.
+   background-only state. The walk clears each DTT byte as it reads it.
 
 **Foreground tiles**: `jsp_draw_foreground_tile()` stores the tile in BTT,
 sets the FTT bit and marks the cell dirty. `jsp_redraw` blits foreground
@@ -151,23 +151,23 @@ E840-EB3F  BAT (768 bytes)
 ```
 
 **Key implementation files**:
-- `lib/jsp_redraw.asm` — Single-pass flicker-free redraw: the DTT-walk hot loop, with the inline background-cell blit (assembly)
-- `lib/jsp_composite.c` — `jsp_redraw_begin()` (per-frame per-sprite precompute) (C)
-- `lib/jsp_covered.asm` — `jsp_redraw_covered_cell()`: per-covered-cell compositing (seed scratch from BTT, composite all covering sprites in z-order, single store) (assembly)
+- `lib/zx/jsp_redraw.asm` — Single-pass flicker-free redraw: the DTT-walk hot loop, with the inline background-cell blit (assembly)
+- `lib/zx/jsp_frame.asm` — `jsp_redraw_begin()` (per-frame per-sprite precompute) (assembly)
+- `lib/zx/jsp_covered.asm` — cells covered by several sprites: the sprites below the top one are composited into a scratch, then the top sprite is drawn straight to the screen (assembly)
+- `lib/zx/jsp_draw_direct.asm` — direct-to-screen MASK2/LOAD1 kernels (rotated, border, x-aligned); a cell with one sprite is drawn by these alone
 - `lib/jsp_sprite_c.c` — Deferred draw/move/park, sprite registry, type wrappers
 - `lib/jsp_tile.c` — Background/foreground tile placement (deferred)
 - `lib/jsp_color.c` — `jsp_apply_sprite_color()`: writes sprite attributes, skipping FTT-protected cells
 - `lib/jsp_pool.c` — Dynamic sprite allocation
 - `lib/jsp_init.c` — Engine initialization
-- `lib/jsp_screen.asm` — `jsp_draw_screen_tile` (8-byte cell blit; register entry `jsp_draw_screen_tile_regs`)
-- `lib/sp1_draw_mask2*.asm` — Masked sprite draw (4 variants: normal, left-border, right-border, no-rotate)
-- `lib/sp1_draw_load1*.asm` — Load-mode sprite draw (4 variants, overwrites background)
+- `lib/cpc/jsp_screen.asm` — CPC `jsp_draw_screen_tile` (cell blit)
+- `lib/cpc/jsp_draw_mask2*.asm`, `lib/cpc/jsp_draw_load1*.asm` — CPC masked / load-mode sprite kernels (4 variants each: normal, left-border, right-border, no-rotate)
 - `lib/cpc/jsp_draw_imask.asm` — CPC implicit-mask draw kernels (mid/nr/lb/rb): graph-only sprites, pen 0 transparent, mask derived per byte from `jsp_imask_tbl` LUT; `screen = (bg & imask[graph]) | graph`. Built only in `CPC_MODE0_IMASK` / `CPC_MODE1_IMASK` builds (replace MASK2 there). See `doc/CPC-IMASK-DESIGN.md`.
 
-The redraw splits work between an assembly DTT-walk hot loop and C
-(per-frame precompute, per-covered-cell compositing); the pixel
-rotation/masking kernels are the original SP1 assembler. New library code
-is written in C first and selectively moved to assembly once correct.
+The redraw is assembly throughout: the DTT walk, the per-frame precompute
+and the covered-cell compositing; the pixel rotation/masking kernels derive
+from the original SP1 assembler. New library code is written in C first and
+selectively moved to assembly once correct.
 
 ## Development Requirements
 
@@ -178,7 +178,7 @@ is written in C first and selectively moved to assembly once correct.
 - Work autonomously but avoid large untested modifications
 - Do not add Co-authored-by in commit messages
 - Beware when calling functions between C and ASM. SDCC may use IX register as a base pointer, and some ASM functions may use it and corrupt it. Take this interactions into account, errors with this are quite difficult to track.
-- When you need to do independent tasks, launch a team of agents in parallel, up to a maximum of 3 agents. Agents MUST work on their own worktrees, not on the regular branch. Merges should be handled by the main agent.
+- When you need to do independent tasks, launch a team of agents in parallel, up to a maximum of 3 agents. Each agent works in its own worktree, not on the regular branch, so parallel builds and edits don't collide; the main agent does the merges.
 - After developing a task, launch an independent agent for review. Review agents should not wait to other tasks, thety should launch as soon as the task to be reviewed finishes.
 
 ## Development guidelines
