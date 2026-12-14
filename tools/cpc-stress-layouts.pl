@@ -15,7 +15,8 @@
 # from the map of the normal build.
 #
 # An object is a label of a library source (lib/...) in a data or bss section;
-# it extends up to the next label of the map.  For every object of two bytes or
+# it extends up to the next label of the map (the last one: to the end of its
+# section, __<section>_tail).  For every object of two bytes or
 # more there is one layout per byte offset k = 1 .. K, in which the object lies
 # across a page boundary after its first k bytes:
 #   - a table listed in %sweep: K = the size of one entry, so the boundary
@@ -63,14 +64,15 @@ my $MAX_SWEEP = 16;
 sub read_map {
     my ( $file ) = @_;
     open( my $fh, '<', $file ) or die "$0: $file: $!\n";
-    my ( $org, @labels, @objects );
+    my ( $org, @labels, @objects, %tail );
     while ( <$fh> ) {
         my ( $name, $hex, $rest ) = /^(\S+)\s*=\s*\$([0-9A-Fa-f]+)\s*;\s*(.*?)\s*$/ or next;
         my ( $type, undef, undef, $module, $section, $src ) = split /\s*,\s*/, $rest, 6;
         $org = hex( $hex ) if $name eq 'CRT_ORG_CODE';
+        $tail{ $1 } = hex( $hex ) if $name =~ /^__(\w+)_tail$/;
         next unless defined( $type ) && $type eq 'addr';
         push @labels, hex( $hex );
-        push @objects, { name => $name, module => $module, addr => hex( $hex ) }
+        push @objects, { name => $name, module => $module, addr => hex( $hex ), section => $section }
             if defined( $src ) && $src =~ m{^lib/} && $section !~ /^code/i;
     }
     close( $fh );
@@ -82,6 +84,8 @@ sub read_map {
     $count{ $_->{name} }++ for @objects;
     for my $o ( @objects ) {
         my ( $next ) = grep { $_ > $o->{addr} } @labels;
+        # the last object (no label follows it) ends where its section does
+        $next //= $tail{ $o->{section} };
         # a local label of the same name in two modules: tell them apart
         my $key = $count{ $o->{name} } > 1 ? "$o->{name}\@$o->{module}" : $o->{name};
         $obj{ $key } = { name => $o->{name}, addr => $o->{addr},
