@@ -192,6 +192,50 @@ cc_nr_col:
 	jp cc_kernel_done
 	ENDM
 
+;; CB_DRAW_ROT <prefix>: the rotated cases of one kernel family, pixel cell.
+;; In: HL = G (the graph of sprite column j), BC = dst, IX -> the entry's +4.
+;; Ends with a jump to cb_done.
+	MACRO CB_DRAW_ROT kmid, klb, imask
+	LOCAL cb_rot_lb, cb_rot_rb
+	ld a,(cb_j)
+	or a
+	jr z,cb_rot_lb			; j == 0: left border
+	cp (ix+8)
+	push af				; Z: j == w, right border
+	ld e,(ix+10)
+	ld d,(ix+11)
+	ld a,l
+	sub e
+	ld e,a
+	ld a,h
+	sbc a,d
+	ld d,a				; DE = G - rowstride: the column on the left
+	pop af
+	ld a,(ix+9)			; A = rotation page (the flags stay)
+	jr z,cb_rot_rb
+	call kmid			; middle: HL = this column, DE = the left one
+	jp cb_done
+cb_rot_rb:
+	ex de,hl			; HL = the last column (j - 1 = w - 1)
+	IF imask
+	call _JSP_DRAW_IMASKRB		; A = page (it takes the next one itself)
+	ELSE
+	inc a				; the next rotation page
+	ld d,a
+	call klb
+	ENDIF
+	jp cb_done
+cb_rot_lb:
+	ld a,(ix+9)			; A = rotation page
+	IF imask
+	call klb
+	ELSE
+	ld d,a
+	call klb
+	ENDIF
+	jp cb_done
+	ENDM
+
 ;; BC = dst for the kernel
 	MACRO CC_LOAD_DST
 	IFDEF JSP_CELL_MODEL_PIXEL
@@ -278,8 +322,11 @@ cc_record:
 ;; ============================================================
 ;; Pixel-cell model: the cell spans COLBYTES screen byte columns
 ;; [B0 .. B0+COLBYTES-1], B0 = col << CELLSHIFT; the sprite's footprint
-;; covers byte columns c0 .. c0 + w.  Every byte column of the cell in it is
-;; composited, sprite column j = bc - c0, into the scratch slot (bc-B0)*8.
+;; covers byte columns c0 .. c0 + w.  The byte columns of the cell in it are
+;; one range, found once: from lo = max( B0, c0 ) (sprite column j0 =
+;; lo - c0, scratch slot lo - B0), n = min( B0 + COLBYTES - 1 - lo, w - j0 )
+;; + 1 of them (the cell is covered, so lo <= c0 + w).  Each is composited,
+;; sprite column j, graph G = rowgraph + j * rowstride, into its slot.
 ;; ============================================================
 	dec hl
 	dec hl
@@ -289,20 +336,30 @@ cc_record:
 	pop ix				; IX -> +4: (ix+4) kind, (ix+5) rowgraph,
 					; (ix+7) c0, (ix+8) w, (ix+9) page,
 					; (ix+10) rowstride (the kernels preserve IX)
-	xor a				; k = 0
-	ld (cc_k),a
-cb_kloop:
-	ld hl,cc_k
 	ld a,(cc_bcol)
-	add a,(hl)			; A = bc = B0 + k
-	sub (ix+7)			; j = bc - c0
-	jp c,cb_knext			; bc < c0 -> column not covered
-	cp (ix+8)			; j vs w
-	jr z,cb_kin
-	jp nc,cb_knext			; j > w: bc > c1 -> not covered
-cb_kin:
-	ld c,a				; C = j
-	ld a,(cc_k)			; dst = cc_scratch + k*8
+	sub (ix+7)			; B0 - c0
+	jr nc,cb_lo_b0
+	neg				; B0 < c0: lo = c0, the slot c0 - B0
+	ld e,a
+	xor a				; j0 = 0
+	jr cb_lo
+cb_lo_b0:
+	ld e,0				; lo = B0: slot 0, j0 = B0 - c0
+cb_lo:
+	ld (cb_j),a
+	ld c,a				; C = j0
+	ld a,(ix+8)
+	sub c
+	ld d,a				; D = w - j0
+	ld a,JSP_GEOM_COLBYTES-1
+	sub e				; A = COLBYTES - 1 - slot
+	cp d
+	jr c,cb_nset
+	ld a,d
+cb_nset:
+	inc a
+	ld (cb_n),a			; n
+	ld a,e				; dst = cc_scratch + slot * 8
 	add a,a
 	add a,a
 	add a,a
@@ -311,17 +368,62 @@ cb_kin:
 	ld hl,cc_scratch
 	add hl,de
 	ld (cc_dst),hl
-	ld e,(ix+5)
-	ld d,(ix+6)			; DE = rowgraph
-	push ix
-	pop hl
-	ld a,l
-	add a,8
-	ld l,a
-	jr nc,cb_w
-	inc h				; HL -> w (+12)
-cb_w:
+	ld l,(ix+5)
+	ld h,(ix+6)			; HL = rowgraph
+	ld a,c
+	or a
+	jr z,cb_col
+	ld e,(ix+10)
+	ld d,(ix+11)			; DE = rowstride
+cb_g0:
+	add hl,de
+	dec c
+	jr nz,cb_g0			; HL = G = rowgraph + j0 * rowstride
+cb_col:
+	ld (cb_g),hl
+	ld bc,(cc_dst)			; BC = dst
 	ld a,(ix+4)			; kind
+	add a,a				; carry = MASK2 / IMASK, sign = rotated
+	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST
+	jr c,cb_mask_nr
+	call _JSP_DRAW_LOAD1NR
+	jp cb_done
+cb_mask_nr:
+	call _JSP_DRAW_MASK2NR
+	ELSE
+	jp c,cb_mask
+	jp p,cb_load1_nr
+	CB_DRAW_ROT _JSP_DRAW_LOAD1, _JSP_DRAW_LOAD1LB_ALT, 0
+cb_load1_nr:
+	call _JSP_DRAW_LOAD1NR
+	jp cb_done
+cb_mask:
+	jp p,cb_mask_nr
+	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
+	CB_DRAW_ROT _JSP_DRAW_IMASK, _JSP_DRAW_IMASKLB, 1
+cb_mask_nr:
+	call _JSP_DRAW_IMASKNR
+	ELSE
+	CB_DRAW_ROT _JSP_DRAW_MASK2, _JSP_DRAW_MASK2LB_ALT, 0
+cb_mask_nr:
+	call _JSP_DRAW_MASK2NR
+	ENDIF
+	ENDIF
+cb_done:
+	ld hl,cb_n
+	dec (hl)
+	jp z,cc_kernel_done		; the range is done
+	ld hl,cb_j
+	inc (hl)			; j + 1
+	ld hl,(cc_dst)
+	ld de,8
+	add hl,de
+	ld (cc_dst),hl			; the next slot
+	ld hl,(cb_g)
+	ld e,(ix+10)
+	ld d,(ix+11)
+	add hl,de			; G + rowstride
+	jp cb_col
 	ELSE
 ;; ===== byte-cell model: one byte column per cell =====
 	ld c,a				; C = col - cmin
@@ -336,7 +438,6 @@ cb_w:
 	inc hl				; HL -> +12 w
 	ld c,a				; C = j, the sprite column of the cell
 	ld a,b				; A = kind
-	ENDIF
 
 	;; ---- the kernel: A = kind, HL -> w, DE = rowgraph, C = j ----
 	add a,a				; carry = MASK2 / IMASK, sign = rotated
@@ -364,15 +465,9 @@ cc_mask_nr:
 	ENDIF
 	ENDIF
 
+	ENDIF			; JSP_CELL_MODEL_PIXEL
+
 cc_kernel_done:
-	IFDEF JSP_CELL_MODEL_PIXEL
-cb_knext:
-	ld hl,cc_k
-	inc (hl)
-	ld a,(hl)
-	cp JSP_GEOM_COLBYTES
-	jp c,cb_kloop
-	ENDIF
 
 	;; ---- the other entries of the list that hold the cell's column ----
 	pop hl				; HL -> the next entry's +4
@@ -409,8 +504,10 @@ cc_more_found:
 	section data_compiler
 	IFDEF JSP_CELL_MODEL_PIXEL
 cc_bcol:		db 0		; B0 = first screen byte-column of the cell
-cc_k:			db 0		; byte-column loop index 0..COLBYTES-1
-cc_dst:			dw 0		; cc_scratch + k*8 (kernel dst slot)
+cb_j:			db 0		; sprite column of the byte column
+cb_n:			db 0		; byte columns left in the range
+cb_g:			dw 0		; G: graph of sprite column j for the row
+cc_dst:			dw 0		; the byte column's scratch slot (kernel dst)
 	ENDIF
 ;; Wide enough for the cell: COLBYTES*8 = 8 (Model A/M2) or 16/32 (Model B M1/M0).
 cc_scratch:		ds JSP_GEOM_COLBYTES*8

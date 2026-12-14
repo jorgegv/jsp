@@ -156,14 +156,36 @@ cc_record:
 	ld (mono_basei),hl
 
   IFDEF JSP_CELL_MODEL_PIXEL
-	;; pixel: the cell is COLBYTES Mode-1 byte-cols [B0..B0+COLBYTES-1].
-	;; Composite each byte-col the sprite (M1-byte span [c0..c0+w]) covers
-	;; into scratch slot k*8 — j = (B0+k)-c0 is the Model-A MONO screen-col
-	;; index, so mono_slice_body is reused.
-	xor a
-	ld (mono_k),a
-mono_kloop:
-	ld a,(mono_k)			; dst = cc_scratch + k*8
+	;; pixel: the cell is COLBYTES Mode-1 byte-cols [B0..B0+COLBYTES-1].  The
+	;; ones the sprite (M1-byte span [c0..c0+w]) covers are one range, found
+	;; once: from lo = max( B0, c0 ) (j0 = lo - c0, scratch slot lo - B0),
+	;; n = min( B0 + COLBYTES - 1 - lo, w - j0 ) + 1 of them.  Each is
+	;; composited into its slot, j = bc - c0 being the Model-A MONO
+	;; screen-col index, so mono_slice_body is reused.
+	ld a,(mono_bcol)
+	sub (ix+7)			; B0 - c0
+	jr nc,mono_lo_b0
+	neg				; B0 < c0: lo = c0, the slot c0 - B0
+	ld e,a
+	xor a				; j0 = 0
+	jr mono_lo
+mono_lo_b0:
+	ld e,0				; lo = B0: slot 0, j0 = B0 - c0
+mono_lo:
+	ld (cc_j),a
+	ld c,a				; C = j0
+	ld a,(ix+8)
+	sub c
+	ld d,a				; D = w - j0
+	ld a,JSP_GEOM_COLBYTES-1
+	sub e				; A = COLBYTES - 1 - slot
+	cp d
+	jr c,mono_nset
+	ld a,d
+mono_nset:
+	inc a
+	ld (mono_n),a			; n
+	ld a,e				; dst = cc_scratch + slot * 8
 	add a,a
 	add a,a
 	add a,a
@@ -172,23 +194,19 @@ mono_kloop:
 	ld hl,cc_scratch
 	add hl,de
 	ld (mono_dst),hl
-	ld hl,mono_k
-	ld a,(mono_bcol)
-	add a,(hl)			; bc = B0 + k
-	sub (ix+7)			; j = bc - c0
-	jp c,mono_knext			; bc < c0 -> not covered
-	cp (ix+8)			; j vs w
-	jr z,mono_kin
-	jp nc,mono_knext		; j > w: bc > c1 -> not covered
-mono_kin:
-	ld (cc_j),a
+mono_col:
 	call mono_slice_body
-mono_knext:
-	ld hl,mono_k
-	inc (hl)
-	ld a,(hl)
-	cp JSP_GEOM_COLBYTES
-	jp c,mono_kloop
+	ld hl,mono_n
+	dec (hl)
+	jr z,mono_cols_done
+	ld hl,cc_j
+	inc (hl)			; j + 1
+	ld hl,(mono_dst)
+	ld de,8
+	add hl,de
+	ld (mono_dst),hl		; the next slot
+	jr mono_col
+mono_cols_done:
   ELSE
 	ld a,(cc_j)			; j = col - cmin + dj
 	add a,(ix+7)
@@ -469,7 +487,7 @@ cc_scratch:		ds JSP_GEOM_COLBYTES*8	; 8 (byte/M2) or 16 (pixel M1)
 
 mono_basei:		dw 0
 mono_bcol:		db 0		; pixel: B0 = first M1 byte-col of the cell
-mono_k:			db 0		; pixel: byte-col loop index 0..COLBYTES-1
+mono_n:			db 0		; pixel: byte columns left in the range
 mono_dst:		dw 0		; kernel dst slot (cc_scratch[+k*8] in pixel)
 mono_savetile:		dw 0		; pixel: BTT tile ptr saved across the 2-nibble seed
 mono_par:		db 0
