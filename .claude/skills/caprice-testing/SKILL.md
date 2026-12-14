@@ -8,9 +8,8 @@ program with z88dk's `+cpc` target, run it headless in the `cap32` emulator,
 and capture a PNG of the emulated screen for eyeball / pixel verification.
 
 This is the **CPC analogue of the JNEXT ZX workflow** (the `jnext-emulation`
-skill). It is an **interim driver** — `tools/cap32-shot.sh` is the way to get a
-CPC screenshot in this dev environment until a formal headless regression
-harness exists. It was adapted into JSP from the RAGE1 multiplatform port
+skill). `tools/cap32-shot.sh` takes a single CPC screenshot; the regression
+suite built on it is `make cpc-tests`. It was adapted into JSP from the RAGE1 multiplatform port
 (where it was proven in Phase 4); see `doc/legacy/CPC-TARGET-PLAN.md` §11 for how it
 fits the JSP-CPC build matrix.
 
@@ -26,7 +25,8 @@ cd <dir containing the .dsk>
 
 What it does, and **why each step is needed in this environment**:
 
-- Starts a **dedicated Xvfb** (`:99`, rootful X) and runs cap32 inside it.
+- Starts a **dedicated Xvfb** (`:99` by default, rootful X; `CAP32_DISPLAY` and
+  `CAP32_LOG` override it — parallel runs need one display each) and runs cap32 inside it.
   The live desktop session here is **Wayland** (`WAYLAND_DISPLAY=wayland-0`,
   rootless Xwayland on `:0`): grabbing the `:0` root returns **all black**, and
   GNOME's D-Bus screenshot is **access-denied**. A private Xvfb is the only
@@ -57,13 +57,12 @@ What it does, and **why each step is needed in this environment**:
 ## Building a CPC test program (z88dk `+cpc`)
 
 **The Makefile is the source of truth** for which sources are linked — do not
-hand-glob `lib/*.asm`: that pulls in the **ZX-only** kernels (`sp1_draw_*`,
-`jsp_screen.asm`, `jsp_redraw.asm` with hard-coded `0x4000`/`0x5800`/+0x100 ZX
-addressing) that the `JSP_TARGET_CPC` seam excludes/replaces
-(`doc/legacy/CPC-TARGET-PLAN.md` §1.2, §7, Phase 0). Build through the Makefile matrix:
+hand-pick source files: the CPC build takes the shared `lib/*` sources plus
+`lib/cpc/`, never `lib/zx/` (ZX-only, hard-coded ZX screen addressing).
+Build through the Makefile:
 
 ```bash
-make JSP_TARGET=cpc JSP_CPC_MODE=2 <test>        # selects the CPC source set + guard
+make cpc-run-test TEST=<name> MODE=<token> SHOT=0   # the Makefile selects the CPC source set + guard (CPC_MODE)
 # illustrative direct form (the Makefile selects the real file list):
 zcc +cpc -compiler=sdcc -create-app -subtype=dsk -DCPC_MODE2 -o NAME \
     <test>.c <CPC platform-layer .c/.asm, NOT the ZX-only kernels>
@@ -76,7 +75,7 @@ zcc +cpc -compiler=sdcc -create-app -subtype=dsk -DCPC_MODE2 -o NAME \
   via the Makefile / `-zorg`, don't hardcode a stray address. JSP renders from
   its **own** tile/sprite data (not the firmware ROM font), so it should not need
   to page in the lower ROM (0x0000–0x3FFF).
-- **JSP writes its own CPC kernels** (per-mode shift tables + `sp1_draw_*`
+- **JSP writes its own CPC kernels** (per-mode shift tables + `lib/cpc/jsp_draw_*`
   composite kernels, `doc/legacy/CPC-TARGET-PLAN.md` §4/§5). Unlike RAGE1 it does **not**
   translate or link cpctelera — the CPC platform layer is native JSP asm.
 - `-subtype=dsk` → `.dsk` (cap32-loadable). `-subtype=none` → tape/`.cpc`.
@@ -85,7 +84,7 @@ zcc +cpc -compiler=sdcc -create-app -subtype=dsk -DCPC_MODE2 -o NAME \
 
 The `-o NAME` becomes the AMSDOS catalog entry: **uppercased, ≤8 chars, empty
 extension**. That is the name the screenshot driver's second arg (and a manual
-`RUN"NAME.`) must match. JSP test files are `tests/test_*.c`; pick an `-o` name
+`RUN"NAME.`) must match. CPC test programs are `tests/cpc/*.c`; pick an `-o` name
 within the 8-char AMSDOS limit (e.g. `-o SPRMOVE` for `test_sprite_move`) — the
 ZX test name does not fit, so the disk/run name is chosen at build time, not
 derived from the `.c` filename. `cap32-shot.sh` defaults `RUNNAME` to the `.dsk`
@@ -193,14 +192,13 @@ direct gate-array `out`; keep it in the test harness, not the library.)
 
 ## JSP-CPC specifics
 
-- Build one disk per compilation mode (`CPC_MODE0/1/2`, `_MONO`, `_FAST`) via the
-  `JSP_TARGET=cpc JSP_CPC_MODE=<mode>` Makefile matrix
-  (`doc/legacy/CPC-TARGET-PLAN.md` §11). Screenshot each and eyeball-verify.
+- Build one disk per compilation mode (`CPC_MODE0/1/2`, `_MONO`, `_FAST`, `_IMASK`) via
+  `make cpc-run-test TEST=<name> MODE=<token>` (`make cpc-tests` builds them all).
+  Screenshot each and eyeball-verify.
 - The mode-2 (1 bpp) screen is the closest to the ZX reference, so a ZX vs CPC
   side-by-side of the same test is the most direct correctness check for the
   first phases.
-- There is **no per-routine T-state profiler** for CPC equivalent to the JNEXT
-  magic-port/heatmap path. Whole-program redraw performance is instead
-  **wall-clock-timed** via the `-DTIME_LIMITED=N` + `tools/cap32-time.sh`
-  harness (see *Profiling / timing* above) and `make cpc-perf-matrix`
-  (`doc/legacy/CPC-TARGET-PLAN.md` §11, risk 5).
+- Per-routine T-states and NOPs come from `make cpc-bench-profile` (the
+  benchmark under z88dk-ticks; `cpc-bench-all` for every config). Wall-clock
+  timing in cap32 stays available via `-DTIME_LIMITED=N` + `tools/cap32-time.sh`
+  and `make cpc-perf-matrix` (see *Profiling / timing* above).

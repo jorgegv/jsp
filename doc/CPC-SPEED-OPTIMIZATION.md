@@ -25,7 +25,7 @@ CPC.
 |-------|-------------------------------------------------------------------------------|---------|
 | C0    | Measurement tooling, correctness anchors, baseline, analysis, plan           | done    |
 | C1    | Dirty-table walk and background cells (T1-T5)                                 | done, reviewed, merged |
-| C2    | Covered-cell path: row lists, folded clip, frame entry, register kernels (T6-T9, T14, X3) | done (`opt-cpc-c2`) |
+| C2    | Covered-cell path: row lists, folded clip, frame entry, register kernels (T6-T9, T14, X3) | done, reviewed, merged |
 | C3    | Deferred operations (T12, T13, T13b, X6)                                      | done, reviewed, merged |
 | C4    | Direct-to-screen kernels (T10), BAT dropped (X1), memory recovery (T15)       | planned |
 | C5    | Multi-sprite cells, Model B blit, MONO expansion (T11, X4, X5)                | planned |
@@ -356,9 +356,10 @@ Contracts the optimized library keeps:
   `jsp_draw_mask2lb` and `jsp_draw_mask2rb` (through
   `_JSP_DRAW_MASK2LB_ALT`, rotating case) keep the edge mask in `B'` for the
   whole kernel.  LOAD1 LB / RB / NR, MASK2 NR, IMASK LB / RB / NR, the
-  register entries and the rest of `lib/cpc` do not touch the alternate
-  set; nothing writes `HL'` or `C'` today, but an optimized library may use
-  the whole of `BC'` / `DE'` / `HL'`.  So a user interrupt routine must
+  register entries and the rest of `lib/cpc` did not touch the alternate
+  set at baseline.  From stage C2 on, `jsp_frame.asm` and the row list in
+  `jsp_redraw.asm` use the whole of `BC'` / `DE'` / `HL'` on every redraw
+  with a registered sprite.  So a user interrupt routine must
   leave `BC'`, `DE'` and `HL'` as it found them (it may use `AF'`).  The
   CPC firmware's interrupt handler cannot run during a library call: it
   expects `BC'` to hold the Gate Array port (`0x7Fxx`, with the ROM / mode
@@ -1117,10 +1118,12 @@ T6 is most of it (18,000-53,000 T): every uncovered dirty cell (the
 trails) now takes C1's inline background blit, and a covered cell no
 longer sweeps the frame's sprites.  T8 (2,500-34,000 T) and T9
 (4,100-16,400 T) come next, then X3 in M1 / M0 pixel (5,700-19,700 T;
-in M2 pixel it cost 1,800 T, which the last commit takes back) and T14
+in M2 pixel it cost 1,800 T; the last commit, which sends M2 pixel down
+the byte model's path, takes `2` pixel from 133,383 to 117,916 T and
+`2_fast` pixel from 106,932 to 98,894 T) and T14
 (2,600 T); T7 gains 1,100-4,700 T in the benchmark, which has no clip
 rectangles.  The image is smaller: 64-119 bytes under C1's in the six
-configurations measured per technique, 64-141 under C1 + C3's after the
+configurations measured per technique, 64-200 under C1 + C3's after the
 merge.  The plan's estimate for stages C1-C4 together was 80,000-100,000 T
 in Mode 2; after C1-C3 the measurement is 117,916 T in Mode 2 (pixel and
 byte) and 98,894 T in `2_fast`.
@@ -1153,10 +1156,13 @@ Oracle and mutants for this stage:
 
 Notes for users of the library:
 
-- `jsp_redraw` uses the alternate registers (BC', DE', HL') in the frame
-  pass and the row list, as the kernels already did; IX is preserved, AF'
-  too.  An interrupt routine that relies on the alternate set (the CPC
-  firmware's does) must not run during a redraw, as before.
+- `jsp_redraw` now uses the alternate registers (BC', DE', HL') in the
+  frame pass and the row list, on every redraw with a registered sprite;
+  IX is preserved, AF' too.  Before C2 only some kernels touched the
+  alternate set, and the FAST builds (NR kernels only) never did: a FAST
+  program that left the CPC firmware's interrupt handler running during
+  redraws worked by accident and now breaks.  An interrupt routine that
+  relies on the alternate set must not run during a redraw.
 - A sprite whose footprint wraps the 8-bit column arithmetic (`c0 + w` past
   255, a MONO sprite 128 columns or wider) is drawn as before (byte for
   byte, as the oracle checks), which is not the sprite's full width.
