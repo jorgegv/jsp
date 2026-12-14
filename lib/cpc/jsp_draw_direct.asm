@@ -8,9 +8,8 @@
 ;; and writes each finished byte to the screen, once.  In a cell with two or
 ;; more sprites (T11, stage C5) they draw the top sprite, with the scratch
 ;; where lib/cpc/jsp_covered.asm composited the ones below it as the
-;; background (dc_top, dc_single_bg).  MONO
-;; keeps the scratch path for every cell (its background and sprite bytes
-;; are expanded from 1bpp first; lib/cpc/jsp_covered_mono.asm).
+;; background (dc_top, dc_single_bg).  MONO has its own kernels, which
+;; expand its 1bpp bytes as they draw (lib/cpc/jsp_draw_mono.asm, X5).
 ;;
 ;; The kernels compute, byte for byte, what the scratch kernels
 ;; (lib/cpc/jsp_draw_*.asm) leave in a scratch seeded with the background.  A screen cell's 8 lines are 0x800 apart: the screen pointer is

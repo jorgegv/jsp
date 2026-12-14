@@ -24,6 +24,12 @@
 ;;
 ;; The CPC has no attribute RAM: no colour merge, no attribute store.
 ;;
+;; MONO (CPC_MODE1_MONO, stage C5, X5): the same, with MONO's kernels
+;; (lib/cpc/jsp_draw_mono.asm: dc_single, dc_top, dc_single_bg, and mc_col
+;; for the sprites below the top one); the scratch holds Mode-1 bytes and
+;; starts as the 1bpp tile expanded (its high half in an even column, its
+;; low half in an odd one; both, one per slot, in the pixel model).
+;;
 ;; Frame entry fields (lib/cpc/jsp_frame.asm), offsets used here:
 ;;   +4 cmin  +5 ncols  +6 next(w)  +8 kind  +9 rowgraph(w)
 ;;   +11 dj (byte cell) / c0 (pixel cell)  +12 w  +13 page  +14 rowstride(w)
@@ -74,7 +80,6 @@
 ;;   }
 
 	IFDEF JSP_TARGET_CPC
-	IFNDEF CPC_MODE1_MONO		; MONO uses lib/cpc/jsp_covered_mono.asm instead
 
 	INCLUDE "jsp_cpc_geom.inc"	; JSP_GEOM_COLS / COLBYTES / CELLSHIFT
 
@@ -83,12 +88,19 @@
 	;; its end, the copy to the screen
 	extern rd_row_cell
 	extern rd_bg_cell
-	extern dc_single		; a cell one sprite covers (lib/cpc/jsp_draw_direct.asm)
+	;; a cell one sprite covers, and the top sprite of a cell with more
+	;; (lib/cpc/jsp_draw_direct.asm; MONO: lib/cpc/jsp_draw_mono.asm)
+	extern dc_single
 	IF JSP_GEOM_COLBYTES > 1
-	extern dc_single_bg		; ... and the top sprite of a cell with more
+	extern dc_single_bg
 	ELSE
 	extern dc_top
 	ENDIF
+	IFDEF CPC_MODE1_MONO
+	;; MONO: a sprite's byte column composited into a Mode-1 scratch slot
+	;; (lib/cpc/jsp_draw_mono.asm)
+	extern mc_col
+	ELSE
 	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST
 	; FAST (byte-aligned): only the no-rotate kernels exist; the rotating
 	; kernels are not assembled (see lib/cpc/jsp_draw_*.asm).
@@ -105,6 +117,7 @@
 	ELSE
 	extern _JSP_DRAW_MASK2
 	extern _JSP_DRAW_MASK2NR
+	ENDIF
 	ENDIF
 	ENDIF
 
@@ -391,17 +404,65 @@ cc_m_below:
 	ld b,0
 	add hl,bc			; HL = cell = row * COLS + col
 	add hl,hl
-	ld bc,_jsp_btt
-	add hl,bc			; HL = &jsp_btt[ cell ]
+	ld de,_jsp_btt
+	add hl,de			; HL = &jsp_btt[ cell ] (C = col stays)
 	ld a,(hl)
 	inc hl
 	ld h,(hl)
 	ld l,a				; HL = the tile
+	IFDEF CPC_MODE1_MONO
+	;; MONO: the 1bpp tile expanded to Mode-1 bytes (its high nibble):
+	;; the tile's high half in an even column (pixel cell: slot 0), its
+	;; low half in an odd one (slot 1)
+	ld de,cc_scratch
+	ld b,8
+	IF JSP_GEOM_COLBYTES > 1
+cc_m_seed:
+	ld a,(hl)
+	and 0xF0
+	ld (de),a			; slot 0
+	ld a,(hl)
+	add a,a
+	add a,a
+	add a,a
+	add a,a
+	push hl
+	ld hl,8
+	add hl,de
+	ld (hl),a			; slot 1
+	pop hl
+	inc hl
+	inc de
+	djnz cc_m_seed
+	ELSE
+	bit 0,c				; C = col
+	jr nz,cc_m_seed_odd
+cc_m_seed_even:
+	ld a,(hl)
+	and 0xF0
+	ld (de),a
+	inc hl
+	inc de
+	djnz cc_m_seed_even
+	jr cc_m_noseed
+cc_m_seed_odd:
+	ld a,(hl)
+	add a,a
+	add a,a
+	add a,a
+	add a,a
+	ld (de),a
+	inc hl
+	inc de
+	djnz cc_m_seed_odd
+	ENDIF
+	ELSE
 	ld de,cc_scratch
 	;; contiguous copy: LDIs (16 T a byte) beat LDIR (21 T)
 	REPT JSP_GEOM_COLBYTES*8
 	ldi
 	ENDR
+	ENDIF
 cc_m_noseed:
 	ld hl,(cc_start)		; HL -> start's ncols (+5)
 	ld a,(cc_starta)		; A = its col - cmin
@@ -478,6 +539,12 @@ cb_g0:
 	dec c
 	jr nz,cb_g0			; HL = G = rowgraph + j0 * rowstride
 cb_col:
+	IFDEF CPC_MODE1_MONO
+	ld a,(cb_j)
+	ld e,a				; E = j
+	ld iy,(cc_dst)			; IY = the slot
+	call mc_col
+	ELSE
 	ld (cb_g),hl
 	ld bc,(cc_dst)			; BC = dst
 	ld a,(ix+4)			; kind
@@ -507,6 +574,7 @@ cb_mask_nr:
 	call _JSP_DRAW_MASK2NR
 	ENDIF
 	ENDIF
+	ENDIF				; MONO
 cb_done:
 	ld hl,cb_n
 	dec (hl)
@@ -524,6 +592,19 @@ cb_done:
 	jp cb_col
 	ELSE
 ;; ===== byte-cell model: one byte column per cell =====
+	IFDEF CPC_MODE1_MONO
+	dec hl
+	dec hl
+	dec hl
+	dec hl
+	push hl
+	pop ix				; IX -> +4
+	add a,(ix+7)
+	ld e,a				; E = j = col - cmin + dj
+	ld iy,cc_scratch
+	call mc_col
+	jp cc_kernel_done
+	ELSE
 	ld c,a				; C = col - cmin
 	ld b,(hl)			; B = kind
 	inc hl
@@ -562,6 +643,7 @@ cc_mask_nr:
 	CC_DRAW_NR _JSP_DRAW_MASK2NR
 	ENDIF
 	ENDIF
+	ENDIF				; MONO
 
 	ENDIF			; JSP_GEOM_COLBYTES > 1
 
@@ -608,7 +690,7 @@ cc_top_draw:
 	jp dc_top
 	ENDIF
 
-	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST
+	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST || CPC_MODE1_MONO
 	ELSE
 	section code_compiler
 ;; the dummy columns of a border (read only)
@@ -636,5 +718,4 @@ cc_dst:			dw 0		; the byte column's scratch slot (kernel dst)
 ;; Wide enough for the cell: COLBYTES*8 = 8 (Model A/M2) or 16/32 (Model B M1/M0).
 cc_scratch:		ds JSP_GEOM_COLBYTES*8
 
-	ENDIF			; IFNDEF CPC_MODE1_MONO
 	ENDIF			; JSP_TARGET_CPC
