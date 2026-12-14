@@ -661,7 +661,15 @@ A stage is accepted when, for every one of the 18 configurations:
   (`--n 60`, registry sizes 16, 1, 20);
 - `make cpc-oracle-mutants`: every mutant caught, with the mutants of the
   rewritten code replaced by mutants of the new code;
-- `make cpc-stress` and `make cpc-stress-layouts`: `PASS`;
+- `make cpc-stress`: `PASS`;
+- `make cpc-stress-layouts`: `PASS` for the layouts of the data objects the
+  stage moves or adds (`CPC_STRESS_LAYOUTS=`, picked from the generator's
+  list on the stage's own map), plus the full set on `2:pixel`.  A stage
+  that touches tile, clear or colour code (which the oracle does not run)
+  runs the full set on every configuration.  The full set on every
+  configuration runs once more at the end of the campaign, on the merged
+  tree (decided 2026-12-14: the map-driven oracle layouts cover what the
+  full per-stage run used to catch, at a fraction of its 4 hours);
 - `make cpc-tests`: `PASS` (cap32);
 - the results log has T and NOPs per iteration (mixed and all-MASK2) per
   technique, and the bytes it costs, from `make cpc-bench-all`;

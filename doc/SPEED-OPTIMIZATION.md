@@ -428,8 +428,12 @@ the display file, the dirty table, the registers at exit and everything
 else in the 64K are compared.  That catches what a screen hash cannot see:
 a stray write, or a different set of cells marked dirty.
 
-Every stage is accepted only if the differential run, `make zx-stress`,
-`make zx-stress-layouts` and `make zx-tests` pass, and `make cpc-tests` still passes for the CPC target.
+Every stage is accepted only if the differential run, `make zx-stress`
+and `make zx-tests` pass, and `make cpc-tests` still passes for the CPC
+target.  `make zx-stress-layouts` ran per stage up to stage 4; from stages
+5 and 6 on it runs once, on the merged tree at the end of the ZX work
+(decided 2026-12-14, to shorten the stages; the differential run already
+places the library's tables across page boundaries).
 
 Contracts the optimized library keeps or adds:
 
