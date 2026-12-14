@@ -1018,28 +1018,27 @@ dcb_done:
 
 ;; ---- dcb_copy: IYL tile columns to the screen ----
 ;; In: DE = the tile's column (8 bytes each, column-major), HL = its screen
-;; line 0, IYL = columns (not 0).  Out: DE, HL at the next column.  A line
-;; 0 lies in 0xC0-0xC7: the 8 lines of a column end when the line step
-;; carries out of H.
+;; line 0, IYL = columns (not 0).  Out: DE, HL at the next column.  Uses BC.
+;; Unrolled per column (X4): the line step is ADD HL,BC, BC = 0x800, and
+;; line 7 goes back to line 0 of the next column with SUB 0x38 / INC L.
 dcb_copy:
+	ld bc,0x0800
+dcb_copy_col:
+	REPT 7
 	ld a,(de)
 	ld (hl),a
 	inc de				; a tile may straddle a page
-	ld a,h
-	add a,8
-	ld h,a				; next pixel line: + 0x800 (no carry here)
+	add hl,bc			; next pixel line: + 0x800
+	ENDR
 	ld a,(de)
 	ld (hl),a
 	inc de
 	ld a,h
-	add a,8
-	ld h,a
-	jr nc,dcb_copy			; carry: past line 7
-	or 0xC0
+	sub 0x38
 	ld h,a				; back to line 0
 	inc l				; next byte column
 	dec iyl
-	jr nz,dcb_copy
+	jr nz,dcb_copy_col
 	ret
 
 	section bss_compiler
