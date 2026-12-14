@@ -1589,8 +1589,9 @@ in the benchmark), on the mixed workload: 489 T in Mode 2 (0.5%),
 more on the all-MASK2 one.  Together T15 takes back 657-831 bytes of the
 1,003-1,099 T10 added outside FAST and MONO; the stage's net image cost
 over C2 is 67-342 bytes, and with the BAT gone every configuration uses
-less memory than after C2 (table below).  `6937046` is a separate commit:
-if speed is wanted over those bytes it reverts on its own.
+less memory than after C2 (table below).  `6937046` is a separate commit
+that could revert on its own; the user kept it (decision 2026-12-14: the
+bytes are worth the 0.5-1.2% in multi-sprite cells).
 
 Image + fixed tables after the stage (bytes; C2's in brackets):
 
