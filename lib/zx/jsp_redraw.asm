@@ -318,10 +318,9 @@ rd_smc_next:
 	rrca				; A = row
 	exx
 	ld c,a				; C' = row
-	neg
-	add a,24
-	ld ixh,a			; IXH = rows to the next change of the list: at
-					; most the rows left, 24 - row
+	sub 24
+	ld ixh,a			; IXH = 256 - the rows to the next change of the
+					; list: at most the rows left, 24 - row
 	ld hl,_jsp_zx_frames
 	ld de,ZXF_SIZE - 1
 	exx
@@ -345,19 +344,17 @@ rd_list_entry:
 	inc hl
 	cp (hl)				; below nrows?
 	jr c,rd_list_add
-	neg				; no: rmin - row, the rows to its first row
-	cp ixh				; (233 or more for an entry above the row)
-	jr nc,rd_list_off
+	cp ixh				; no: row - rmin = 256 - the rows to its first
+	jr c,rd_list_off		; row (an entry above the row: 23 or less)
 	ld ixh,a
 rd_list_off:
-	add hl,de			; next entry (83 T per entry off the row)
+	add hl,de			; next entry (75 T per entry off the row)
 	djnz rd_list_entry
 	jp rd_list_end
 rd_list_add:
-	neg
-	add a,(hl)			; rmin + nrows - row: the rows to its end
+	sub (hl)			; row - rmin - nrows = 256 - the rows to its end
 	cp ixh
-	jr nc,rd_list_on
+	jr c,rd_list_on
 	ld ixh,a
 rd_list_on:
 	;; record: [cmin | L0 base][ncols][cell part high][cell part low]
@@ -423,10 +420,11 @@ rd_list_step:
 	djnz rd_list_entry
 rd_list_end:
 	exx
-	;; the next IXH - 1 rows have the same records: the row below reuses
+	;; the next 255 - IXH rows have the same records: the row below reuses
 	;; the list if it is dirty (rd_smc_next)
 	ld a,ixh
-	dec a
+	cpl				; 255 - IXH = the rows to the change - 1
+	or a
 	jr z,rd_list_next
 	ld (rd_smc_left+1),a
 	ld a,l
