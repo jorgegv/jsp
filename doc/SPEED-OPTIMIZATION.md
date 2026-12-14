@@ -154,7 +154,7 @@ SP1's 42,000 T of sprite moving.
 JSP links every library module (SP1's figure only has the routines the
 benchmark uses).  SP1's image already includes its 3,000-byte malloc heap
 for the per-sprite structs (`__malloc_block` in its bss), of which the
-benchmark's five sprites use about 1.2 KB.  (Corrected 2026-12-14: this
+benchmark's five sprites use about 1.5 KB (structs plus allocator headers).  (Corrected 2026-12-14: this
 table first gave SP1's fixed tables as 13,612 B, an addition error, and
 said the heap came on top; SP1's tables are 11,795 B, `0xD1ED-0xFFFF` per
 z88dk's `config_sp1.m4`.)  This
