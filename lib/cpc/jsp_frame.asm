@@ -62,7 +62,6 @@
 	ELSE
 	extern _JSP_TYPE_MASK2
 	ENDIF
-	extern _jsp_cc_row_active_row
 
 	public _jsp_redraw_begin
 
@@ -134,9 +133,6 @@
 ;;         *(uint16_t *)&fs[ 14 ] = (uint16_t)(uint8_t)( sp->rows + 1 ) * cs;
 ;;     }
 ;;     jsp_frame_count = n;
-;;
-;;     // invalidate the row-sweep set so the first covered cell rebuilds it
-;;     jsp_cc_row_active_row = 0xFF;
 ;; }
 
 _jsp_redraw_begin:
@@ -364,8 +360,6 @@ rb_skip:
 rb_finish:
 	ld a,(rb_n)			; jsp_frame_count = n
 	ld (_jsp_frame_count),a
-	ld a,0xFF			; jsp_cc_row_active_row = 0xFF
-	ld (_jsp_cc_row_active_row),a
 	pop ix
 	ret
 
