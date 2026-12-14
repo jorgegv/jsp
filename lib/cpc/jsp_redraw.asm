@@ -95,9 +95,6 @@
 	public rd_byte_done
 	extern rd_smc_head		; (lib/cpc/jsp_covered*.asm)
 	public rd_list_end
-	IFNDEF CPC_MODE1_MONO
-	public rd_bg_blit
-	ENDIF
 
 ;; COLS = 5 << RD_COLS_SHIFT (80 / 40 / 20): row * COLS = (5 * row) << RD_COLS_SHIFT
 	defc RD_COLS_SHIFT = 4 - JSP_GEOM_CELLSHIFT
@@ -397,11 +394,6 @@ rd_bg_cell:
 	inc hl
 	ld d,(hl)			; DE = the tile
 	pop hl
-	IFNDEF CPC_MODE1_MONO
-;; rd_bg_blit: HL = the cell index, DE = the source (COLBYTES * 8 bytes,
-;; column-major): the sprite loop copies its scratch with it
-rd_bg_blit:
-	ENDIF
 	REPT JSP_GEOM_CELLSHIFT
 	add hl,hl
 	ENDR				; cell << CELLSHIFT = row * 80 + col * COLBYTES

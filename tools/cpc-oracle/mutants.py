@@ -102,7 +102,6 @@ MUTANTS = [
     ('spr-seed-cell', 'jsp_covered.asm', [(r'\tld b,0\n(\tadd hl,bc\t+; HL = cell)', r'\tld b,1\n\1', 1)], [A, P1]),
     ('spr-seed-short', 'jsp_covered.asm', [(r'REPT JSP_GEOM_COLBYTES\*8\n\tldi', 'REPT JSP_GEOM_COLBYTES*8-1\n\tldi', 1)], [A, P1, P0]),
     ('spr-next-inc-l', 'jsp_covered.asm', [(r'(cc_record:\n\tinc hl\n\tld e,\(hl\)\n\t)inc hl', r'\1inc l', 1)], [A, P1]),
-    ('spr-more-skip', 'jsp_covered.asm', [(r'(\tld a,e\n\t)jp nz,cc_record', r'\1nop', 1)], [A, P1]),
     ('spr-more-col', 'jsp_covered.asm', [(r'(\tpop hl\t+; HL -> the next entry.s \+4\n\tpop bc\n\tpush bc)', r'\1\n\tinc b', 1)], [A, P0]),
     ('spr-blit-cell', 'jsp_covered.asm', [(r'(\tld e,b\n)\tld d,0\n(\tadd hl,de\t+; HL = cell\n\tld de,cc_scratch)', r'\1\tld d,1\n\2', 1)], [A, P1]),
     ('a-dj', 'jsp_covered.asm', [(r'add a,\(hl\)(\t+; \+ dj)', r'add a,(hl)\n\tinc a\1', 1)], [A, '0:byte']),
@@ -293,7 +292,6 @@ MUTANTS = [
     ('t10-second-inc-l', 'jsp_covered.asm', [(r'(cc_second:\n\tld a,b\n\tsub \(hl\)\t+; col - cmin\n\t)inc hl', r'\1inc l', 1)], [A, P1], {'second_scan': (5, 'B')}),
     ('t10-second-link-inc-l', 'jsp_covered.asm', [(r'(jr c,cc_second_found\n\tinc hl\n\tld a,\(hl\)\n\t)inc hl', r'\1inc l', 1)], [A, P1], {'second_scan': (7, 'B')}),
     # the C2 review's: the skip path of the scan for further covering entries
-    ('spr-more-link-inc-l', 'jsp_covered.asm', [(r'(jr c,cc_more_found\n\tinc hl\n\tld a,\(hl\)\n\t)inc hl', r'\1inc l', 1)], [A, P1], {'kf': {7, 23}}),
     ('mono-more-link-inc-l', 'jsp_covered_mono.asm', [(r'(jr c,cc_more_found\n\tinc hl\n\tld a,\(hl\)\n\t)inc hl', r'\1inc l', 1)], ['1_mono:byte', '1_mono:pixel'], {'kf': {7, 23}}),
     ('t10-second-col', 'jsp_covered.asm', [(r'(cc_second:\n\tld a,b\n)', r'\1\tinc a\n', 1)], [A, P1]),
     ('t10-second-first', 'jsp_covered.asm', [(r'(\tinc a\t+; ncols 0xFF: the end marker, no other one\n)\tpop hl', r'\1\tpop de', 1)], [A, P1]),
@@ -370,6 +368,27 @@ MUTANTS = [
     ('b-lb-left', 'jsp_covered.asm', [(r'\tld de,dummy(\t+; left border)', r'\tld de,dummy+2\1', 2)], [P1, '0_imask:pixel']),
     ('k-dummy-m2', 'jsp_covered.asm', [(r'(cc_dummy_m2:\t+defb )0xFF', r'\g<1>0xFE', 1)], [A, P1]),
     ('k-dummy-0', 'jsp_covered.asm', [(r'(cc_dummy_0:\t+defs 8, )0', r'\g<1>1', 1)], [A, P1, '1_imask:byte']),
+    # ---- stage C5, T11: cells with two or more sprites (the first pass, the
+    # topmost LOAD1 that fills the cell, the count, the top one to the
+    # screen over the scratch); they replace spr-more-skip and
+    # spr-more-link-inc-l (the end-marker test of cc_more is gone) ----
+    ('t11-more-link-inc-l', 'jsp_covered.asm', [(r'(jp c,cc_record\t+; A = col - cmin, HL -> its ncols\n\tinc hl\n\tld a,\(hl\)\n\t)inc hl', r'\1inc l', 1)], [A, P1], {'kf': {7, 23}}),
+    ('t11-scan-link-inc-l', 'jsp_covered.asm', [(r'(jr c,cc_m_found\n\tinc hl\n\tld a,\(hl\)\n\t)inc hl', r'\1inc l', 1)], [A, P1], {'kf': {7, 23}}),
+    ('t11-count-link-inc-l', 'jsp_covered.asm', [(r'(cc_m_count:\n\tinc d\n\t)inc hl', r'\1inc l', 1)], [A, P1], {'kf': {6, 22}}),
+    ('t11-start-count', 'jsp_covered.asm', [(r'(ld \(cc_starta\),a\n\tld d,)0', r'\g<1>1', 1)], [A, P1]),
+    ('t11-seed-never', 'jsp_covered.asm', [(r'ld c,1(\t+; C = 1: the scratch is seeded)', r'ld c,0\1', 1)], [A, P1]),
+    ('t11-load1-ends', 'jsp_covered.asm', [(r'\tjr c,cc_m_count(\t+; \.\.\. or ends left)', r'\tnop\1', 1)], [P1, P0]),
+    ('t11-load1-starts', 'jsp_covered.asm', [(r'\tjr c,cc_m_count(\t+; the sprite starts right)', r'\tnop\1', 1)], [P1, P0]),
+    ('t11-load1-width', 'jsp_covered.asm', [(r'cp JSP_GEOM_COLBYTES-1\n(\tjr c,cc_m_count)', r'cp JSP_GEOM_COLBYTES-2\n\1', 1)], [P1, P0]),
+    ('t11-kind-test', 'jsp_covered.asm', [(r'bit 7,\(ix\+3\)', 'bit 6,(ix+3)', 1)], [A, P1]),
+    ('t11-top-alone-a', 'jsp_covered.asm', [(r'(;; straight to the screen\n)\tld a,iyl\n', r'\1', 1)], [A, P1]),
+    ('t11-cnt', 'jsp_covered.asm', [(r'(\tld a,d\n)(\tld \(cc_cnt\),a)', r'\1\tdec a\n\2', 1)], [A, P1]),
+    ('t11-top-ptr', 'jsp_covered.asm', [(r'ld hl,\(cc_top\)(\t+; HL -> the top entry)', r'ld hl,(cc_start)\1', 1)], [A, '0:byte']),
+    ('t11-top-ptr-b', 'jsp_covered.asm', [(r'(cc_top_draw:\n\tIF JSP_GEOM_COLBYTES > 1\n\tld hl,)\(cc_top\)', r'\1(cc_start)', 1)], [P1, P0]),
+    ('t11-topa', 'jsp_covered.asm', [(r'ld a,\(cc_topa\)', 'ld a,(cc_starta)', 1)], [A, '1:byte']),
+    ('t11-top-bg', 'jsp_draw_direct.asm', [(r'ld iy,cc_scratch(\t+; IY = the background)', r'ld iy,cc_scratch+1\1', 1)], [A, '1_imask:byte']),
+    ('t11-top-bg-b', 'jsp_covered.asm', [(r'ld de,cc_scratch(\t+; its background)', r'ld de,cc_scratch+8\1', 1)], [P1, P0]),
+    ('t11-afx', 'jsp_covered.asm', [(r'(\ncc_m_entry:.*\n)', "\\1\tex af,af'\n", 1)], [A]),
     # ---- stage C4, T15: the scratch kernels looped outside MONO (k-mask2-mid,
     # k-mask2nr, k-load1-mid, k-load1-ix5 and k-mask2-ix3 now reach MONO's
     # unrolled copies only) ----

@@ -5,14 +5,15 @@
 ;; stage C4).  The usual covered cell has one sprite on it: it needs no
 ;; compositing scratch.  One of the unrolled kernels below reads the
 ;; background from the BTT tile (MASK2 / IMASK only: LOAD1 never reads it)
-;; and writes each finished byte to the screen, once.  A cell with two or more
-;; sprites still goes through the scratch (lib/cpc/jsp_covered.asm).  MONO
+;; and writes each finished byte to the screen, once.  In a cell with two or
+;; more sprites (T11, stage C5) they draw the top sprite, with the scratch
+;; where lib/cpc/jsp_covered.asm composited the ones below it as the
+;; background (dc_top, dc_single_bg).  MONO
 ;; keeps the scratch path for every cell (its background and sprite bytes
 ;; are expanded from 1bpp first; lib/cpc/jsp_covered_mono.asm).
 ;;
 ;; The kernels compute, byte for byte, what the scratch kernels
-;; (lib/cpc/jsp_draw_*.asm) leave in the scratch for a scratch seeded with the
-;; BTT tile.  A screen cell's 8 lines are 0x800 apart: the screen pointer is
+;; (lib/cpc/jsp_draw_*.asm) leave in a scratch seeded with the background.  A screen cell's 8 lines are 0x800 apart: the screen pointer is
 ;; BC and the next line is ld a,b / add a,8 / ld b,a.
 ;;
 ;; Frame entry fields (lib/cpc/jsp_frame.asm), offsets used here:
@@ -90,6 +91,12 @@
 	ENDIF
 
 	public dc_single
+	IF JSP_GEOM_COLBYTES > 1
+	public dc_single_bg		; the top sprite of a cell with more (T11)
+	ELSE
+	public dc_top
+	extern cc_scratch		; (lib/cpc/jsp_covered.asm)
+	ENDIF
 
 	section code_compiler
 
@@ -419,6 +426,31 @@ dc_load1_nrn_mul:
 	jr nz,dc_load1_nrn_mul		; HL = rowgraph + j * rowstride
 	jp dk_load1_n
 
+;; ---- the top sprite of a cell with two or more (T11), MASK2 / IMASK:
+;; the background is the scratch where the sprites below it were composited
+;; (lib/cpc/jsp_covered.asm).  In: HL -> the entry's ncols (+5), A = col -
+;; cmin, B = col; the loop's B and C on the stack ----
+dc_top:
+	ld ixl,a			; col - cmin
+	inc hl
+	inc hl
+	inc hl				; HL -> +8 kind
+	ld a,(hl)
+	ld ixh,a			; IXH = kind
+	inc hl				; HL -> +9 rowgraph
+	ex de,hl			; DE -> rowgraph
+	ld hl,(rd_row_cell)
+	ld c,b
+	ld b,0
+	add hl,bc			; HL = cell = row * COLS + col
+	ld a,h
+	or 0xC0
+	ld b,a
+	ld c,l				; BC = the cell's screen line 0
+	ld iy,cc_scratch		; IY = the background
+	ex de,hl			; HL -> rowgraph
+	jp dc_mask_go
+
 ;; ---- MASK2 / IMASK: the background tile into IY ----
 ;; In: HL = cell, DE -> rowgraph, BC = screen
 dc_mask:
@@ -433,6 +465,7 @@ dc_mask:
 	push hl
 	pop iy				; IY = the tile
 	pop hl				; HL -> rowgraph
+dc_mask_go:				; IY = the background
 	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST
 	ELSE
 	ld a,ixh
@@ -833,6 +866,11 @@ dc_single:
 	inc hl
 	ld d,(hl)			; DE = the tile: its byte column 0
 	pop hl
+;; dc_single_bg: the same with another background (T11: the top sprite of a
+;; cell with two or more, over the scratch of lib/cpc/jsp_covered.asm).
+;; In: IX -> the entry's +4, HL = cell, DE = the background (COLBYTES
+;; columns of 8 bytes, as a tile), B = col; the loop's B and C on the stack
+dc_single_bg:
 	REPT JSP_GEOM_CELLSHIFT
 	add hl,hl
 	ENDR				; cell << CELLSHIFT = row * 80 + B0
