@@ -11,8 +11,9 @@
 ;;     common case: the whole initial redraw and every sprite trail)
 ;;   - covered by one sprite -> drawn straight to the screen by the kernels
 ;;     of lib/zx/jsp_draw_direct.asm
-;;   - covered by two or more -> composited in a scratch buffer and copied
-;;     to the screen (lib/zx/jsp_covered.asm)
+;;   - covered by two or more -> the sprites under the top one composited
+;;     in a scratch buffer, the top one drawn straight to the screen over it
+;;     (lib/zx/jsp_covered.asm)
 ;;
 ;; Each byte of a cell is written once => flicker-free.  See ENGINE.md.
 ;;
