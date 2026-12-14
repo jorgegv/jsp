@@ -24,9 +24,9 @@ CPC.
 | Stage | What                                                                          | State   |
 |-------|-------------------------------------------------------------------------------|---------|
 | C0    | Measurement tooling, correctness anchors, baseline, analysis, plan           | done    |
-| C1    | Dirty-table walk and background cells (T1-T5)                                 | planned |
+| C1    | Dirty-table walk and background cells (T1-T5)                                 | done on its branch (opt-cpc-c1); acceptance on the final anchors, then review |
 | C2    | Covered-cell path: row lists, folded clip, frame entry, register kernels (T6-T9, T14, X3) | planned |
-| C3    | Deferred operations (T12, T13, T13b, X6)                                      | planned |
+| C3    | Deferred operations (T12, T13, T13b, X6)                                      | done on its branch (opt-cpc-c3), reviewed; re-running the final anchors before merge |
 | C4    | Direct-to-screen kernels (T10), BAT dropped (X1), memory recovery (T15)       | planned |
 | C5    | Multi-sprite cells, Model B blit, MONO expansion (T11, X4, X5)                | planned |
 | C6    | Sprite-major pass (T16) and small tunings (T17, X2), decided on measurements  | planned |
