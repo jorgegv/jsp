@@ -39,6 +39,9 @@
 	public _jsp_draw_imasklb
 	public _jsp_draw_imaskrb
 	public _JSP_DRAW_IMASKNR
+	public _JSP_DRAW_IMASK
+	public _JSP_DRAW_IMASKLB
+	public _JSP_DRAW_IMASKRB
 
 	extern _jsp_rottbl
 	extern _jsp_current_rottbl_msb
@@ -115,6 +118,8 @@ _jsp_draw_imask:
 	push de				; restore ret addr
 	exx
 
+;; register entry: A = rottbl page, HL = graph, DE = left graph, BC = dst
+_JSP_DRAW_IMASK:
 	cp _jsp_rottbl/256 - 2		; xrot==0 aligned -> no-rotate kernel
 	jp z, _JSP_DRAW_IMASKNR
 
@@ -182,6 +187,8 @@ _jsp_draw_imasklb:
 	pop bc				; BC = dst
 	push de				; restore ret addr
 
+;; register entry: A = rottbl page, HL = graph, BC = dst
+_JSP_DRAW_IMASKLB:
 	cp _jsp_rottbl/256 - 2		; aligned -> no-rotate kernel
 	jp z, _JSP_DRAW_IMASKNR
 
@@ -216,6 +223,8 @@ _jsp_draw_imaskrb:
 	pop bc				; BC = dst
 	push de				; restore ret addr
 
+;; register entry: A = rottbl page, HL = graph (last column), BC = dst
+_JSP_DRAW_IMASKRB:
 	cp _jsp_rottbl/256 - 2		; aligned -> no spill: nothing to draw
 	ret z
 

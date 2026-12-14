@@ -180,6 +180,14 @@ class Pair:
         c = self.cfg
         ops = []
         if rng.random() < 0.3:
+            if rng.random() < 0.4:
+                # every sprite parked: a redraw without frame entries after
+                # one with them, so state patched by the previous redraw is
+                # exercised
+                ops = [('b', sp + 5, 0x05) for sp in sc.sprites]
+                dirt = [sc.bits(0.5, i) for i in range(c.dtt_bytes)]
+                self.apply_mutation(sc, mems, ops, dirt, [], False)
+                return
             # a quiet round: no sprite moves, some sprites parked or brought
             # back, and only the lowest sprite row is dirty -- likely the row
             # the previous redraw composited last, so state the library keeps
