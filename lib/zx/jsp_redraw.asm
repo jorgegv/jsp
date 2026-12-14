@@ -161,6 +161,9 @@ rd_walk_mode:
 	ld (rd_smc_pair+1),a
 	ld (rd_smc_pair_bg+1),a
 	ld (rd_smc_next+1),a		; no row reuses a list yet
+	ld hl,rd_map_build
+	ld (rd_smc_map+1),hl		; the first row that could reuse a list
+					; builds the change map
 
 	ld hl,_jsp_dtt
 	jp rd_walk
@@ -307,8 +310,11 @@ rd_smc_pair:
 rd_walk_list:
 	ld a,l
 rd_smc_next:
-	cp 0				; patched: L of the row that can reuse the list
-	jp z,rd_list_reuse		; of the row above (0: none)
+	cp 0				; patched: L of the row right below the last
+					; listed one (0: none)
+rd_smc_map:
+	jp z,rd_map_build		; patched: rd_map_build, then rd_map_look
+rd_list_build:
 	ld a,(_jsp_frame_count)
 	exx
 	ld b,a				; B' = entries left
@@ -320,9 +326,6 @@ rd_smc_next:
 	rrca				; A = row
 	exx
 	ld c,a				; C' = row
-	sub 24
-	ld ixh,a			; IXH = 256 - the rows to the next change of the
-					; list: at most the rows left, 24 - row
 	ld hl,_jsp_zx_frames
 	ld de,ZXF_SIZE - 1
 	exx
@@ -346,19 +349,10 @@ rd_list_entry:
 	inc hl
 	cp (hl)				; below nrows?
 	jr c,rd_list_add
-	cp ixh				; no: row - rmin = 256 - the rows to its first
-	jr c,rd_list_off		; row (an entry above the row: 23 or less)
-	ld ixh,a
-rd_list_off:
-	add hl,de			; next entry (75 T per entry off the row)
+	add hl,de			; no: next entry (55 T per entry off the row)
 	djnz rd_list_entry
 	jp rd_list_end
 rd_list_add:
-	sub (hl)			; row - rmin - nrows = 256 - the rows to its end
-	cp ixh
-	jr c,rd_list_on
-	ld ixh,a
-rd_list_on:
 	;; record: [cmin | L0 base][ncols][cell part high][cell part low]
 	inc hl
 	ld a,(hl)			; cmin
@@ -422,17 +416,9 @@ rd_list_step:
 	djnz rd_list_entry
 rd_list_end:
 	exx
-	;; the next 255 - IXH rows have the same records: the row below reuses
-	;; the list if it is dirty (rd_smc_next)
-	ld a,ixh
-	cpl				; 255 - IXH = the rows to the change - 1
-	or a
-	jr z,rd_list_next
-	ld (rd_smc_left+1),a
 	ld a,l
-	add a,4				; L of the row below
-rd_list_next:
-	ld (rd_smc_next+1),a
+	add a,4				; L of the row below: if it is dirty, it may
+	ld (rd_smc_next+1),a		; reuse this list (rd_walk_list)
 	;; end marker: [L0 base][0xFF][0].  Its first byte must be the row's L0
 	;; base: the sprite loop tests (L0 - first byte) < second byte, which
 	;; then passes for every cell of the row.
@@ -613,16 +599,79 @@ rd_reuse_nc:
 	jp rd_reuse_rec
 rd_reuse_end:
 	exx
-rd_smc_left:
-	ld a,0				; patched: the rows below that can reuse the list
-	dec a
-	jr z,rd_reuse_next
-	ld (rd_smc_left+1),a
 	ld a,l
 	add a,4				; L of the row below
-rd_reuse_next:
 	ld (rd_smc_next+1),a
 	jp rd_row_bytes
+
+;; ---- the change map: built by the first row of a redraw that could reuse
+;; the list of the row above ----
+;; rd_chg[ r ] == gen iff a frame entry starts at row r or ends at row r - 1:
+;; the records of rows r - 1 and r differ.  Every map has a new gen, so the
+;; map is never cleared: a byte left by an older map differs from gen (no
+;; change, which is right: every row that changes is written with gen) or,
+;; 256 maps later, equals it (a change: the list is built, which is always
+;; right).  Index rmin + nrows is 24 at most.
+;;
+;;     gen++;
+;;     for ( e = jsp_zx_frames; e < jsp_zx_frames + jsp_frame_count; e++ )
+;;         rd_chg[ e->rmin ] = rd_chg[ e->rmin + e->nrows ] = gen;
+;;     look = rd_map_look;
+;;
+;; and for every dirty row r right below a listed or reused one:
+;;
+;;     if ( rd_chg[ r ] == gen ) build the list; else reuse it;
+rd_map_build:
+	exx
+	ld hl,rd_smc_gen+1
+	inc (hl)
+	ld c,(hl)			; C' = gen
+	ld a,(_jsp_frame_count)
+	ld b,a				; B' = entries (1 at least)
+	ld hl,_jsp_zx_frames
+rd_map_entry:
+	ld a,(hl)			; rmin
+	add a,rd_chg & 0xFF
+	ld e,a
+	adc a,rd_chg / 256
+	sub e
+	ld d,a				; DE = &rd_chg[ rmin ]
+	ld a,c
+	ld (de),a
+	inc hl
+	ld a,(hl)			; nrows
+	add a,e
+	ld e,a
+	jr nc,rd_map_nc
+	inc d				; DE = &rd_chg[ rmin + nrows ]
+rd_map_nc:
+	ld a,c
+	ld (de),a
+	ld a,l				; next entry (16 bits: a C array)
+	add a,ZXF_SIZE - 1
+	ld l,a
+	jr nc,rd_map_step
+	inc h
+rd_map_step:
+	djnz rd_map_entry
+	exx
+	ld de,rd_map_look
+	ld (rd_smc_map+1),de
+rd_map_look:
+	ld a,l
+	rrca
+	rrca
+	and 0x3F			; L >> 2 = row + RD_DTT_LO / 4
+	add a,+( rd_chg - ( RD_DTT_LO >> 2 ) ) & 0xFF
+	ld e,a
+	adc a,+( rd_chg - ( RD_DTT_LO >> 2 ) ) / 256
+	sub e
+	ld d,a				; DE = &rd_chg[ row ]
+	ld a,(de)
+rd_smc_gen:
+	cp 0				; patched: the gen of the map
+	jp nz,rd_list_reuse		; the records of the row above: reuse its list
+	jp rd_list_build
 
 ;; ---- one dirty DTT byte, and the background loop over its cells ----
 ;; In: A = the dirty bits (not 0), HL -> the DTT byte.  Preserves HL.
@@ -822,3 +871,4 @@ rd_sprd_rec:
 
 	section bss_compiler
 rd_saved_ix:	ds 2			; the caller's IX
+rd_chg:		ds 25			; the change map (rd_map_build)
