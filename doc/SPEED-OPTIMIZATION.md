@@ -27,9 +27,9 @@ be filed once the ZX work is done and tested (stage 8).
 | 2     | Covered-cell path: row lists, folded clip, new frame entry (T6-T9, T14)  | done, merged                                                               |
 | 3     | Direct-to-screen kernels for single-sprite cells (T10)                   | done, merged                                                               |
 | 4     | Deferred operations: move/draw/park, dirty marking (T12, T13, T13b)      | done, merged                                                               |
-| 5     | Multi-sprite cells and memory recovery (T11, T15)                        | in progress                                                                |
-| 6     | Sprite-major pass (T16) and small tunings (T17), decided on measurements | in progress (in parallel with stage 5)                                     |
-| 7     | Showcase demos: maximum sprites at 25 and 50 fps, MASK2 and LOAD1        | demos done; counts measured after stages 1-4; final counts pending         |
+| 5     | Multi-sprite cells and memory recovery (T11, T15)                        | done, merged; the nine unused scratch-kernel files deleted                 |
+| 6     | Sprite-major pass (T16) and small tunings (T17), decided on measurements | done, merged: T17 kept, T16 rejected                                       |
+| 7     | Showcase demos: maximum sprites at 25 and 50 fps, MASK2 and LOAD1        | done; final counts 3 / 7 / 4 / 9 (see [Showcase demos](#showcase-demos))   |
 | 8     | CPC: file an issue for porting these techniques to `lib/cpc/`            | issue #27 filed; stage C0 (tooling, anchors, baseline, plan) merged; see `doc/CPC-SPEED-OPTIMIZATION.md` |
 
 ## HOW SPEED IS MEASURED
@@ -492,10 +492,26 @@ Sprites each demo holds:
 
 | Demo            | SP1 | JSP, baseline library | JSP, after stages 1-4 | JSP, optimized library |
 |-----------------|----:|----------------------:|----------------------:|-----------------------:|
-| MASK2 at 50 fps |   2 |                     1 |                     3 |                        |
-| MASK2 at 25 fps |   5 |                     2 |                     6 |                        |
-| LOAD1 at 50 fps |   3 |                     1 |                     4 |                        |
-| LOAD1 at 25 fps |   6 |                     3 |                     9 |                        |
+| MASK2 at 50 fps |   2 |                     1 |                     3 |                      3 |
+| MASK2 at 25 fps |   5 |                     2 |                     6 |                      7 |
+| LOAD1 at 50 fps |   3 |                     1 |                     4 |                      4 |
+| LOAD1 at 25 fps |   6 |                     3 |                     9 |                      9 |
+
+The optimized library is stages 1-6 merged (`make zx-demos-max` on the
+merged tree, 2026-12-14).  Stage 5 left the counts as they were (the demos
+never overlap sprites, and stage 5 only changes cells under two or more).
+Stage 6 raised MASK2 at 25 fps to 7.  On its way it also held 10 LOAD1
+sprites at 25 fps (head `2fe785a`), but the fix of the review's worst case
+(see stage 6 below) gave back part of that gain, and 10 sprites then ran 12
+updates late in the search: LOAD1 at 25 fps is 9 again, the price of
+removing a 2x slowdown on staircase layouts.
+
+Longest update of the optimized library at its counts (T-states, demo run
+of 3000 updates; the limit is 69,888 at 50 fps and 139,776 at 25 fps):
+MASK2 3 sprites 61,223 and 7 sprites 136,324; LOAD1 4 sprites 59,995 and
+9 sprites 126,789.  One more sprite does not fit: MASK2 4 at 50 fps
+80,716, MASK2 8 at 25 fps 155,238, LOAD1 5 at 50 fps 74,980, LOAD1 10 at
+25 fps 140,344.
 
 Longest update in T-states by number of sprites.  An update has 69,888
 T-states at 50 fps and 139,776 at 25 fps, less the roughly 300 that the
@@ -532,6 +548,188 @@ whether it was kept.
 | 2026-12-13 | stage 4 merged: deferred operations, T12 + T13 + T13b (`d1370cf`)     |    189,775 |    201,771 |            58% |           1364 |    9,060 B |
 | 2026-12-13 | stages 1-3 on their branch, without stage 4 (`opt-redraw`, `50fc6cb`) |     93,535 |    105,793 |           117% |            755 |   10,087 B |
 | 2026-12-13 | stages 1-3 merged with stage 4 (`2048549`)                            |     82,293 |     94,550 |           133% |            755 |    9,977 B |
+| 2026-12-14 | stage 5 on its branch, before the deletion (`opt-stage5`, `b014cb0`)  |     81,567 |     94,644 |           134% |            755 |   10,404 B |
+| 2026-12-14 | stage 5 merged, nine unused kernel files deleted (`f718ce1`)          |     81,567 |     94,644 |           134% |            755 |    9,571 B |
+| 2026-12-14 | stage 6 on its branch, without stage 5 (`opt-stage6`, `5bb1e48`)      |     79,455 |     91,758 |           138% |            748 |   10,363 B |
+| 2026-12-14 | stages 5 and 6 merged: the final ZX library (`aa2f408`)               |     78,730 |     91,847 |           139% |            748 |    9,957 B |
+
+### ZX final: stages 1-6 merged
+
+Measured on the merged tree (`aa2f408` library) on 2026-12-14, with the
+same benchmarks and profile as the rows above.  SP1's figures are the
+baseline ones (SP1 did not change).
+
+| Benchmark                            | Baseline |   Final |     SP1 | Final vs baseline | Final vs SP1 |
+|--------------------------------------|---------:|--------:|--------:|------------------:|-------------:|
+| A - A0, frames (200 full redraws)    |     1364 |     748 |    1314 |      1.82x faster |         176% |
+| B mixed, frames (1000 sprite frames) |     2917 |    1142 |    1587 |      2.55x faster |         139% |
+| B all-MASK2, frames                  |     3092 |    1332 |    1741 |      2.32x faster |         131% |
+| B mixed, T-states per iteration      |  201,019 |  78,730 | 109,317 |      2.55x faster |         139% |
+| B all-MASK2, T-states per iteration  |  213,018 |  91,847 | 119,929 |      2.32x faster |         131% |
+| B mixed, worst iteration             |  233,537 |  92,965 | 138,401 |      2.51x faster |         149% |
+| B all-MASK2, worst iteration         |          | 109,375 |         |                   |              |
+
+"vs SP1" is SP1's time over JSP's: above 100%, JSP is faster.  Both the
+floor (90% of SP1) and the stretch goal (faster than SP1) are met on every
+benchmark, by 31% to 76%.
+
+Memory, the same measure as [Memory at baseline](#memory-at-baseline):
+
+|                                             | JSP baseline | JSP final |      SP1 |
+|---------------------------------------------|-------------:|----------:|---------:|
+| Benchmark program image (code + data + bss) |      9,170 B |   9,957 B |  7,530 B |
+| Fixed tables                                |      6,080 B |   6,080 B | 13,612 B |
+| Total                                       |     15,250 B |  16,037 B | 21,142 B |
+
+The optimized library costs 787 bytes more than the baseline (the unrolled
+direct kernels of stage 3, the unrolled kernels below the top sprite of
+stage 5, the tunings of stage 6) and stays 5,105 bytes below SP1, before
+SP1's per-sprite heap.
+
+With a registry of 255 sprites (600 random redraws under `z88dk-ticks`,
+the harness of the stage reviews, measured on the merged tree), a redraw
+of the final library is at most 1.142 times as long as with stages 1-4
+(median 0.981): the worst is the same pile of every sprite in one row
+(3,485,810 -> 3,979,389 T); every other redraw sampled is at most 1.093
+times as long, all but two at most 1.052.  Against the original baseline
+the worst 255-sprite redraw is 1.225 times as long (1.557 with stages
+1-4; median 0.426).  With the default registry of 16 the differential
+runs of the acceptance show the final library at 0.39 to 0.46 of the
+baseline's T-states on the default, all-dirty and sparse mixes.
+
+### Stage 6: small tunings (T17); the sprite-major pass (T16) rejected
+
+All in `lib/zx/jsp_redraw.asm`, on branch `opt-stage6`, measured per
+commit on top of stages 1-4 (`692942a`, without stage 5) by the
+implementer and again by the reviewer (same figures).  T-states per
+benchmark iteration, mean / worst; bytes are `test_redraw_bench.bin`.
+
+| Technique | What changed | Mixed, T | All-MASK2, T | Bytes | Kept |
+|-----------|--------------|---------:|-------------:|------:|------|
+| (stages 1-4) |  | 82,293 / 96,165 | 94,550 / 111,688 | 9,977 |  |
+| T17-D | A frame without frame entries (no active sprite) sets up its dirty rows for the background cell only: the walk jump is patched once per redraw | 82,198 / 96,017 | 94,456 / 111,524 | +62 | yes |
+| T17-C | A row whose sprite records share no column stops the cell's scan at the first record that holds the cell (pair test when the row's list is built; own loop `rd_sprd_bits`) | 81,809 / 95,394 | 94,069 / 110,892 | +120 | yes |
+| T17-P | A dirty row of a row pair (rows 2m, 2m+1) whose four address high bytes are already set skips setting them | 81,270 / 94,885 | 93,531 / 110,385 | +29 | yes |
+| T17-R | A dirty row right below a listed one reuses its sprite list when no frame entry starts or ends between them: each record's `L0` base is stepped by `0x20` and each entry's row graphic pointer by 16 (MASK2) or 8 (LOAD1) | 79,431 / 93,100 | 91,732 / 108,376 | +104 | yes, reworked below |
+| T17-R2 | The rows to the next change tracked as 256 - n (no `NEG` per entry) | 79,146 / 92,905 | 91,448 / 108,178 | -5 | replaced below |
+| review: cap | The shared-column test of T17-C only for lists of 2 to 3 records (`RD_DJ_MAX = 3`); longer lists take the shared loop untested | 79,152 / 92,975 | 91,456 / 108,302 | +9 | yes |
+| review: change map | T17-R decided by a 25-byte change map built once per redraw, when a row first could reuse a list: `rd_chg[r]` holds the current generation number if an entry starts at row r or ends at row r - 1, so the map is never cleared (a stale byte can only read as "changed", which rebuilds the list); the per-entry tracking in the list build is gone | 79,455 / 93,384 | 91,758 / 108,833 | +67 (10,363) | yes |
+
+Stage 6 alone: mixed -2,838 T (-3.4%), worst -2,781; all-MASK2 -2,792
+(-3.0%), worst -2,855; `zx-bench` B 1194 -> 1152 frames, A 783 -> 776;
+386 bytes more.
+
+The review found that T17-C, as first committed, was O(n²) per list
+build: every pair of records was compared (about 99 T per pair), with no
+cap.  On hand-built staircase layouts (16 one-column sprites staggered by
+a row, one dirty cell per row), where an entry starts or ends on every row
+so the list is rebuilt every time and T17-R cannot help, one redraw took
+2.02 times as long as stages 1-4 (stair16, 146,132 -> 294,614 T), and
+1.55 times on the touching variant.  The two review commits above fix it:
+every such layout is now at most 1.043 times stages 1-4 (stair16 1.031,
+stair16s 1.043, stair16o 1.038, scatter12 1.005; band16 0.689 and stair8
+0.890 are faster), with identical screens.  The fix gives back about 300 T
+of the benchmark gain (79,146 -> 79,455) and one LOAD1 sprite at 25 fps
+(see [Showcase demos](#showcase-demos)): the price of removing the worst
+case.
+
+Tried and left out:
+
+| Technique | Measured | Why not |
+|-----------|----------|---------|
+| T16, sprite-major pass for isolated sprites (four versions; v3 best, v4 final) | v3 80,465 / 97,428 mixed, 92,774 / 112,072 all-MASK2; v4 80,776 / 98,047 and 93,087 / 112,602; +596 bytes | Faster only on the benchmark mean.  The worst iteration gets worse; against stages 1-4 in the differential harness every other scene is slower (1.02 to 1.18 times: default 1.039, sixteen sprites 1.064, idle scenes 1.177), from a fixed set-up of about 900 T per sprite.  The prototype's 10,500 T gain left that set-up out and excluded cells near other sprites in a way that draws cells an interrupt routine marks dirty during the redraw wrong; the safe form needs a margin ring around each sprite.  The patch is kept outside the repository |
+| T17, "foreground tiles in use" flag that skips the FTT split | upper bound -600 T (hack, wrong with foreground tiles) | A real flag breaks the public `jsp_ftt[]` contract (it is written directly) and needs changes in files the CPC build shares |
+| T17, offset of the last column in the frame entry | not built | Needs an 18-byte frame entry; collides with stage 5's use of the entry |
+| T17, per-row sprite bitmask | not built | Building the mask costs more per record than it saves |
+
+Review: 125,460 old-against-new scenarios under `z88dk-ticks` with
+new scenario kinds for this stage (sprites side by side at gaps of -1 to
+3 cells, across the screen edges, over foreground tiles, clipped, 15 to
+17 sprites; chains of 8 redraws alternating frames with and without
+sprites over the same rows; tall staggered sprites with alternating dirty
+rows for list reuse; an interrupt routine that marks cells dirty during
+the redraw), plus the reviewer's runs with every patched operand and the
+change map filled with garbage before each redraw: no mismatch.  87
+planted bugs, all reported.  Notes that apply to users of the library:
+
+- With a registry of 255 sprites, stage 6 makes a redraw at most 1.052
+  times as long as the code below it (median 0.982, 600 random redraws;
+  the same figures on top of stages 1-4 and on top of stage 5): the worst
+  case is a redraw with nothing dirty, about 211 T of fixed overhead
+  (4,051 -> 4,262 T).  This slowdown was accepted.  For the merged
+  library with 255 sprites see the end of
+  [ZX final](#zx-final-stages-1-6-merged).
+
+### Stage 5: multi-sprite cells and memory recovery (T11, T15)
+
+All in `lib/zx/jsp_covered.asm` (plus four handler entry points made
+public in `lib/zx/jsp_draw_direct.asm`), on branch `opt-stage5`, measured
+per commit on top of stages 1-4 (`15c8555`, the same library as
+`692942a`) by the implementer and again by the reviewer (same figures).
+T-states per benchmark iteration, mean / worst; bytes are
+`test_redraw_bench.bin` with the old kernel files still linked (the
+Makefile picks `lib/zx/*.asm` by wildcard) until the last row.
+
+| Technique | What changed | Mixed, T | All-MASK2, T | Bytes | Kept |
+|-----------|--------------|---------:|-------------:|------:|------|
+| (stages 1-4) |  | 82,293 / 96,165 | 94,550 / 111,688 | 9,977 |  |
+| T15 | Cells with two or more sprites composited by four looped kernels (MASK2 and LOAD1, rotated or not); a border column is drawn as a middle one next to a dummy column; the eight old scratch kernels are no longer called | 83,569 / 109,836 | 95,946 / 127,014 | 9,938 | yes, kernels reworked below |
+| T11 | A first pass over the cell's covering records writes the attribute (folded over all of them in z-order) and finds the top one.  A LOAD1 sprite on top hides everything below: it is drawn alone, straight to the screen, by the direct handlers.  A MASK2 sprite on top is drawn by the direct handlers too, reading the 8-byte scratch (the sprites below it) as its background | 81,739 / 99,376 | 95,336 / 119,229 | 10,027 | yes |
+| (reorder) | Multi-sprite path reordered, relative jumps where in range | 81,739 / 99,368 | 95,332 / 119,209 | 10,021 | yes |
+| F8 | Dead `exx` at the end of `jsp_redraw_begin` removed | 81,734 / 99,357 | 95,327 / 119,142 | 10,020 | yes |
+| unrolled MASK2 | The MASK2 middle and border kernels for the sprites below the top one unrolled (as fast as the old ones: 144 T per byte middle, 90 border); no MASK2 dummy column | 81,604 / 97,250 | 94,787 / 112,770 | 10,332 | yes |
+| unrolled MASK2 x-aligned | The x-aligned MASK2 kernel unrolled | 81,604 / 97,211 | 94,780 / 112,756 | 10,377 | yes |
+| no seed | The scratch is not seeded with the BTT tile: the bottom sprite reads the tile, the ones above it read the scratch | 81,576 / 96,801 | 94,677 / 112,298 | 10,391 | yes |
+| top test | The "is this the top record" test moves to the scan, which gets a loop of its own | 81,567 / 96,643 | 94,644 / 112,187 | 10,404 | yes |
+| deletion (`f718ce1`) | The nine files stage 5 leaves unused deleted: `lib/zx/jsp_draw_{mask2,load1}{,lb,nr,rb}.asm` and `lib/zx/jsp_screen.asm` (with the z88dk address routines it pulled in); their declarations made CPC-only | same | same | 9,571 | yes |
+
+Stage 5 alone: mixed -726 T, all-MASK2 +94 T; 406 bytes fewer than
+stages 1-4 (9,977 -> 9,571), 401 more than the original baseline.  The
+deletion alone is worth 833 bytes (10,404 -> 9,571); the unrolled kernels
+of the follow-up commits took back 384 of them.
+
+Accepted regression: cells where a MASK2 sprite lies over another MASK2
+sprite now pay a first pass over the covering records (about 130 T per
+record) and a second scan of the row list, which the old path did not.
+On all-MASK2 the mean is 94 T and the worst iteration 499 T slower than
+stages 1-4; on mixed the worst iteration is 478 T slower, while the mixed
+mean is 726 T faster (most of its multi-sprite cells have a LOAD1 on top,
+which now skips compositing altogether).  The showcase demos never overlap
+sprites, so their counts do not move.
+
+Tried and left out:
+
+| Technique | Measured | Why not |
+|-----------|----------|---------|
+| Top sprite drawn through the looped middle kernels with dummy borders, instead of the direct handlers | 82,068 / 101,420 mixed, 95,622 / 122,841 all-MASK2 | 18 bytes smaller, but the handlers save 329 T (mixed) and 286 T (all-MASK2) |
+| No "LOAD1 on top hides the rest" shortcut | 83,060 / 103,307 mixed | The shortcut saves 1,326 T for 2 bytes: kept |
+| Keep the first covering record's position instead of scanning again | on the final code: mixed +28 / +27 T, all-MASK2 -20 / -40 T, +25 bytes | Slower on mixed |
+| Take "second record - 4" as the first record's position | oracle mismatches | Wrong: the covering records need not be adjacent in the list |
+| Looped MASK2 kernel unrolled by 2 | 81,744 / 99,000 mixed, 95,238 / 118,146 all-MASK2 | Superseded by the full unroll |
+| x-aligned MASK2 top drawn through the handler | estimate: -18 bytes, +42 T mixed, +107 T all-MASK2 | Slower |
+| Start compositing at a LOAD1 sprite in the middle of a pile (not only on top) | not built | Never happens in either benchmark workload |
+
+The dummy columns reproduce the old border masks exactly because the ZX
+rotation tables satisfy CARRY(p, 0xFF) = ~IN(p, 0xFF) and IN(p, 0) =
+CARRY(p, 0) = 0; only the LOAD1 one is left.  Not to be ported to a CPC
+mode without checking that property.
+
+Review: 108,080 old-against-new scenarios under `z88dk-ticks`, with a
+new scenario kind for this stage (2 to 8 sprites piled 0 to 8 pixels
+apart, both types in any order, x-aligned, wide and clipped), interrupts,
+both table layouts and registry sizes 1, 16 and 20, every branch of the
+multi-sprite path reached; 68 planted bugs of the implementer and 22 of
+the reviewer, all reported.  The deepest stack use of `jsp_redraw` is back
+to 12 bytes below its caller (was 14); the multi-sprite path uses at most
+10.
+
+The stage 5 review could not run a registry of 255 sprites (its harness
+holds about 23); measured afterwards on its code (`b014cb0`): with 255
+sprites stage 5 makes a redraw up to 1.201 times as long as stages 1-4
+(median 1.000, 600 random redraws).  Eight of the nine redraws above
+1.03 put every registered sprite in the same screen row (cells covered by
+many sprites), which fits the per-record cost of the first pass of the
+multi-sprite path (about 130 T per record).
 
 ### Stage 4: deferred operations (T12, T13, T13b)
 
