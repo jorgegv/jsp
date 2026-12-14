@@ -57,6 +57,15 @@
 	defc XC_MASK = XB_MASK
 	defc XSUB_MASK = 0
 	ENDIF
+;; The single mark of an unchanged footprint (move, T13b) is left out where a
+;; cell is 2 pixels wide (byte model, Mode 0): there a sprite moving 2 pixels
+;; or more per frame never keeps its footprint, and the test only costs time
+;; and bytes (measured: +340 T per benchmark iteration, +55 bytes)
+	IFDEF JSP_CELL_MODEL_PIXEL
+	defc DEFER_SAME = 1
+	ELSE
+	defc DEFER_SAME = JSP_PPB_SHIFT > 1
+	ENDIF
 
 ;; ====================================================================
 ;; jsp_dtt_mark_rect — mark an inclusive cell rectangle dirty
@@ -433,7 +442,8 @@ mark_mask_tbl:
 ;; The last line is the pixel model's (Mode 1 and 0; elsewhere a cell is a
 ;; byte, XSUB_MASK is 0 and the line is true): with the first cell column the
 ;; same, the last one, ( ( c0 + W ) & 0xFF ) >> CELLSHIFT, is the same too
-;; if the first byte column is, or if W is a whole number of cells.
+;; if the first byte column is, or if W is a whole number of cells.  In the
+;; byte model's Mode 0 there is no test: same = 0 (DEFER_SAME).
 ;;
 ;; The assembly stores the new position before it marks the old footprint,
 ;; which it computes from the old position, kept in registers.
@@ -482,6 +492,7 @@ mv_flags:				; HL = &sp->flags
 	ld a,(hl)
 	ld (hl),c			; sp->ypos = ypos
 	ld b,a				; B = old ypos
+	IF DEFER_SAME
 	xor c
 	and 0xF8
 	jr nz,mv_ydiff			; ypos >> 3 changes
@@ -538,6 +549,7 @@ mv_same:				; same footprint: mark it once, unclipped
 	ld de,5
 	add hl,de			; HL = &sp->flags
 	jr defer_tail
+	ENDIF				; DEFER_SAME
 
 mv_ydiff:				; HL = &sp->ypos: store xpos, old one to DE
 	dec hl
