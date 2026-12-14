@@ -1415,6 +1415,8 @@ same library as `4687468`):
 | `12e1f35` | merge | `speed-optimization` merged in: the C2 review's corrections of this document (STATUS, the alternate-register contract) and `DEMO_N_mask2_25 = 7`, which the ZX identity check's reference taps were built with. |
 | `d12fafc` | tools | Mutant fixes from the acceptance run (below). |
 | `db5411b` | tests | The stress program's arena one page up, `0x6300-0x9700` (was `0x6200-0x9600`; `tests/cpc/test_cpc_stress.c`, the overlap check of `tools/cpc-stress.sh`): `0` pixel's program ends at `0x6159`, and the stress-layout pads of 167 bytes and more pushed it into the arena (`FAIL - the program (to 0x6201) overlaps the arena`).  A whole page keeps every page offset of the arena's pieces and its PRNG bytes, so the scenario is the same: all 18 trails pass unchanged.  The other configurations end at `0x5FD7` or lower. |
+| `5901a9e` | tools | The C4 review's finding: `cc_second`'s three 8-bit-step mutants, which `d12fafc` had dropped, back and killed by a fixed scenario at registry 20 (below). |
+| `72bdefc` | docs | `README.md` and `doc/ENGINE.md`: the CPC memory map after X1 (block `0xA000-0xBFFF`, no BAT, `REGISTER_SP=0xA000`). |
 
 **B mixed, T per iteration** (gain against the previous commit; last
 column against C2):
@@ -1616,7 +1618,7 @@ Image + fixed tables after the stage (bytes; C2's in brackets):
 Every configuration's total is 158-2,417 bytes below C2's, whose memory
 the earlier stages accepted as well below SP1's.
 
-Mutants: 268 (C2: 190).  84 new: T10's 65 (`t10-*`, `dc-*`, `dcb-*`,
+Mutants: 271 (C2: 190).  87 new: T10's 68 (`t10-*`, `dc-*`, `dcb-*`,
 `dk-*`: the second-sprite test, every handler path of both cell models,
 every kernel of the three sets, the pixel model's range, copies and column
 steps, AF' and below-SP hazards), T15's 17 (`a-*`, `b-*`, `k-dummy-*`,
@@ -1639,14 +1641,25 @@ of the library), so that the run's short plan (n 8) meets the boundary:
 after T10 a list-scan step or a Model B slot runs only in cells with two
 or more sprites, and `v-b-dst-8bit`, `spr-more-link-inc-l` and
 `mono-more-link-inc-l` survived the plan spread over all the layouts; in
-their own layouts each is caught.  Three 8-bit-step mutants of
-`cc_second`'s scan (the first entry's link, the second entry's `ncols`
-and link) were dropped as near-equivalent: they survive in the layouts
-that put the step across the boundary, because a wrong pointer there sends
-the scan through other memory until something looks like a covering entry,
-and the cell then takes the scratch path, which draws the same image (only
-the rarer wrong turn, a byte 0xFF where `ncols` is read, would draw a
-single sprite of two).
+their own layouts each is caught.  The three 8-bit-step mutants of
+`cc_second`'s scan (`t10-first-link-inc-l`, `t10-second-inc-l`,
+`t10-second-link-inc-l`: the first entry's link, the second entry's
+`ncols` and link) survive the plan even in the layouts that put the step
+across the boundary: at registry 16, the plan's, the wrong pointer reads
+the random bytes beyond the table, the scan soon finds something that
+looks like a covering entry, and the cell takes the scratch path, which
+draws the same image.  They are not equivalent: with a registry of 17 or
+more, frame entries k and k + 16 share a page offset, so a wrong step
+inside entry 16 reads entry 0's real link, left by an earlier row's list,
+reaches the end marker and draws a two-sprite cell with one sprite (the C4
+review's reproduction).  `mutants.py` runs them in that scenario instead of
+the plan (a fifth element `{'second_scan': (kf, kind)}`, `second_scan()`):
+registry 20, `jsp_frame_sprites`' boundary after 6 / 5 / 7 bytes, sprites
+0 and 1 on row 0 (entry 0 -> entry 1 -> end), sprites 16 and 17 over one
+cell of row 5 (or sprite 2 and 17 over it, sprite 16 elsewhere on the
+row).  Each is caught in `2` byte (12-13 screen bytes differ) and in `1`
+pixel (7-8); the unmutated library against itself in the same scenario
+shows no difference.
 
 Anchors changed by this stage (the C2 review's blind spot): the oracle's
 harness layouts now put `jsp_frame_sprites`' page boundary after 1 .. 32
@@ -1671,12 +1684,12 @@ size and the same T and NOPs to the decimal):
   `ORACLE: PASS (103680 scenarios, 0 mismatches)`, 248-256 map-driven
   layouts per configuration.  Deepest stack use 28 bytes (C2: 28).  The
   redraw takes 0.41-0.65 of the baseline's T in the oracle's scenarios.
-- `make cpc-oracle-mutants` (on `d12fafc`): `PASS (268/268 caught)`.  The
+- `make cpc-oracle-mutants` (on `5901a9e`): `PASS (271/271 caught)`.  The
   run on `12e1f35`'s tools had 264/271 caught: `k-imask-lut` did not build
   (it planted `_jsp_rottbl`, which T15 took out of the IMASK file), and the
-  six page-crossing mutants above survived; `d12fafc` fixes the first,
-  runs three of the six in their own layouts (caught) and drops the other
-  three (near-equivalent).
+  six page-crossing mutants above survived; `d12fafc` fixed the first and
+  ran three of the six in their own layouts (caught), `5901a9e` runs the
+  other three in the review's scenario (caught).
 - `make cpc-stress`: 18/18 `PASS`, trails unchanged, on `12e1f35` and again
   with `db5411b`'s arena (the same hashes).
 - `make cpc-stress-layouts`, the full set on every configuration (the stage
