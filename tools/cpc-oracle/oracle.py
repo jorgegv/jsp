@@ -38,7 +38,8 @@ import gen
 
 
 # A harness layout: bytes of jsp_sprite_registry (2-byte entries),
-# jsp_frame_sprites (16-byte entries) and jsp_cc_row_active (2-byte entries)
+# jsp_frame_sprites (16-byte entries) and jsp_cc_row_active (2-byte entries;
+# only the OLD library, 467b30b, has that table)
 # before the page boundary each one crosses, so the boundary falls after those
 # bytes (in the first entry, or between two), and bytes of padding between the
 # harness and the library (CODE_PAD, which moves the library's code and data).

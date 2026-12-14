@@ -39,13 +39,13 @@
 	public _jsp_imask_tbl
 	public _jsp_frame_sprites
 	public _jsp_frame_count
-	public _jsp_cc_row_active
+	public _jsp_cc_row_active		; OLD library (467b30b) only
 	public _jsp_sprite_registry
 	public _jsp_sprite_registry_count
 	public _JSP_TYPE_MASK2
 	public _JSP_TYPE_LOAD1
 	public _JSP_TYPE_IMASK
-	public _jsp_current_rottbl_msb
+	public _jsp_current_rottbl_msb		; OLD library (467b30b) only
 	public entry_redraw
 	public entry_redraw_ei
 	public isr

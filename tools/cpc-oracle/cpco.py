@@ -29,7 +29,7 @@ CONFIGS = ['%s:%s' % (m, c) for c in CELLS for m in MODES]
 # symbol -> bytes per registry entry, extra bytes.  A redraw may write them.
 WORK_TABLES = {
     '_jsp_frame_sprites': (16, 0),
-    '_jsp_cc_row_active': (2, 0),
+    '_jsp_cc_row_active': (2, 0),       # the OLD library's only (467b30b); the library has none since C4
 }
 
 
@@ -110,6 +110,7 @@ class Image:
         if op == 'redraw':
             a += [(SCREEN, 0x10000),
                   (s['_jsp_frame_count'], s['_jsp_frame_count'] + 1),
+                  # the OLD library's only (467b30b); the library has none since C4
                   (s['_jsp_current_rottbl_msb'], s['_jsp_current_rottbl_msb'] + 1)]
             for sym, (per, extra) in WORK_TABLES.items():
                 if sym in s:

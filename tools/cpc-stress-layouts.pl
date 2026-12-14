@@ -54,7 +54,6 @@ use warnings;
 my %sweep = (
     _jsp_frame_sprites   => 32, # two entries: the boundary inside entry 1 too (a list scan
                                 # past entry 0 steps the fields of a later entry)
-    _jsp_cc_row_active   => 2,
     _jsp_sprite_registry => 2,
     _jsp_tile_table      => 2,
     cc_scratch           => 32, # the compositing buffer, COLBYTES * 8 bytes: every offset inside it

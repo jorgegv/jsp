@@ -72,6 +72,7 @@ class Pair:
         self.old = Image(workdir, oldname, self.cfg)
         self.new = Image(workdir, newname, self.cfg)
         assert self.old.regsize == self.new.regsize
+        # (_jsp_cc_row_active: the harness's, for the OLD library only)
         for k in ('_jsp_sprite_registry', '_jsp_frame_sprites', '_jsp_cc_row_active', 'arg_sp', 'end_ix', 'reg_af'):
             assert self.old.syms[k] == self.new.syms[k]
         self.base = cpco.base_memory(self.cfg, self.old.syms)

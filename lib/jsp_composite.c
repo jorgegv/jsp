@@ -48,6 +48,24 @@ uint8_t             jsp_zx_row_list[ JSP_ZX_ROW_LIST_BYTES ];
 
 #else   // CPC
 
+// lib/cpc/jsp_frame.asm, jsp_redraw.asm, jsp_covered*.asm and
+// jsp_draw_direct.asm step through the entries with this size and read and
+// write the fields at fixed offsets: a reordered struct must not build
+typedef char jsp_cpc_frame_is_16_bytes[ sizeof( struct jsp_sprite_frame ) == 16 ? 1 : -1 ];
+typedef char jsp_cpc_frame_field_offsets[
+    ( offsetof( struct jsp_sprite_frame, rmin )      ==  0 &&
+      offsetof( struct jsp_sprite_frame, nrows )     ==  1 &&
+      offsetof( struct jsp_sprite_frame, gv )        ==  2 &&
+      offsetof( struct jsp_sprite_frame, cmin )      ==  4 &&
+      offsetof( struct jsp_sprite_frame, ncols )     ==  5 &&
+      offsetof( struct jsp_sprite_frame, next )      ==  6 &&
+      offsetof( struct jsp_sprite_frame, kind )      ==  8 &&
+      offsetof( struct jsp_sprite_frame, rowgraph )  ==  9 &&
+      offsetof( struct jsp_sprite_frame, dj )        == 11 &&
+      offsetof( struct jsp_sprite_frame, w )         == 12 &&
+      offsetof( struct jsp_sprite_frame, page )      == 13 &&
+      offsetof( struct jsp_sprite_frame, rowstride ) == 14 ) ? 1 : -1 ];
+
 struct jsp_sprite_frame jsp_frame_sprites[ JSP_SPRITE_REGISTRY_SIZE ];
 uint8_t                 jsp_frame_count;
 
