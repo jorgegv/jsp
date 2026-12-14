@@ -97,7 +97,10 @@ run() {
 # why <trail> : what is wrong with it (not the baseline)
 why() {
     if ! grep -q '^T ' "$1"; then
-        echo "no trail ($(grep -a -m1 -v '^T ' "${1%.trail}.out" || echo 'z88dk-ticks printed nothing'))"
+        # the first other line z88dk-ticks printed, escaped (cat -v): a run gone wrong may print binary
+        local first
+        first=$(grep -a -m1 -v '^T ' "${1%.trail}.out" | head -c 200 | LC_ALL=C cat -v || true)
+        echo "no trail (${first:-z88dk-ticks printed nothing})"
     else
         local k
         k=$(diff "$ref" "$1" | awk '/^[<>] T /{ print $3; exit }')

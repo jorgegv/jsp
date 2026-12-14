@@ -11,9 +11,13 @@ CPC.
 - Hard constraint: the optimized library renders exactly what the current one
   renders, frame for frame, byte for byte, in every configuration, and leaves
   the same set of cells dirty (see [Correctness](#correctness)).
-- The public API (`include/jsp.h`) does not change, the ZX target is not
-  touched, and no configuration uses more memory (program image + fixed
-  tables) than at the baseline.
+- The public API (`include/jsp.h`) does not change (one exception, X1:
+  the internal `jsp_bat` declaration becomes ZX-only, so the ZX header is
+  unchanged after preprocessing), and the ZX target is not touched (every
+  ZX binary byte-identical).
+- Speed first: a technique with a clear speed gain is kept whatever its
+  byte cost, as long as total memory (program image + fixed tables) stays
+  well below SP1's.
 
 ## STATUS
 
@@ -23,7 +27,7 @@ CPC.
 | C1    | Dirty-table walk and background cells (T1-T5)                                 | done (`opt-cpc-c1`) |
 | C2    | Covered-cell path: row lists, folded clip, frame entry, register kernels (T6-T9, T14, X3) | planned |
 | C3    | Deferred operations (T12, T13, T13b, X6)                                      | planned |
-| C4    | Direct-to-screen kernels (T10), with the memory to pay for them (X1, T15)     | planned |
+| C4    | Direct-to-screen kernels (T10), BAT dropped (X1), memory recovery (T15)       | planned |
 | C5    | Multi-sprite cells, Model B blit, MONO expansion (T11, X4, X5)                | planned |
 | C6    | Sprite-major pass (T16) and small tunings (T17, X2), decided on measurements  | planned |
 
@@ -62,13 +66,15 @@ difference.
 **CPC time.**  On the CPC the Gate Array stretches every instruction to a
 whole number of 4-T slots ("NOPs", 1 us each), so a saving that does not
 cross a 4-T boundary is worth nothing there (`jp` and `jr` are both 3 NOPs;
-`ld a,(ix+d)` is 5).  The reports give a NOP figure next to T: `ceil(T/4)`
-per instruction, with the known exceptions (`push` 4, `ldi` 5, `djnz` 4/3,
-`ex (sp),hl` 6, `out (c)` 4, conditional jumps and returns per outcome,
-...; the list is in the script).  It is a timing model, not a measurement:
-it has not been checked against an emulator yet (see
-[Decisions](#decisions)).  Techniques are judged on T and on NOPs;
-the results log carries both.
+`ld a,(ix+d)` is 5; `ld hl,(nn)` is 5, `ld de,(nn)` and `ld ix,(nn)` 6).
+The reports give a NOP figure next to T, computed per instruction from its
+opcode bytes with caprice32's own timing tables (`src/z80.cpp`: `cc_op`,
+`cc_cb`, `cc_ed`, `cc_xy`, `cc_xycb`, `cc_ex` and the wait-state extras of
+`OUT`, copied into `tools/cpc-profile-report.py` in NOPs); for a
+conditional instruction the times it was taken are recovered from its
+T-states.  So the NOP figure is the time cap32 gives the same code (not yet
+checked against a real CPC).  Techniques are judged on T and on NOPs; the
+results log carries both.
 
 There is no worst-iteration figure (the ZX had one from the emulator's
 frame counter); wall-clock timing on the emulator stays available with
@@ -77,31 +83,32 @@ frame counter); wall-clock timing on the emulator stays available with
 ## BASELINE
 
 Commit `467b30b` (the library CPC builds and tests have used so far), tools
-of this stage, 2026-12-13.  T-states and NOPs per phase-B iteration;
+of this stage, 2026-12-13 (NOPs from the caprice32 model, 2026-12-14; the
+T figures are unchanged).  T-states and NOPs per phase-B iteration;
 "full redraw" is T per whole-screen redraw (phase A); "image" is the
 benchmark program (code + data + bss, `__tail - __head`); "tables" the
 fixed tables of that configuration (below).
 
 | Config | B mixed, T | B mixed, NOPs | B all-MASK2, T | B all-MASK2, NOPs | Full redraw, T | Image | Tables |
 |--------|-----------:|--------------:|---------------:|------------------:|---------------:|------:|-------:|
-| `2` pixel | 223,930 | 64,022 | 235,951 | 67,296 | 1,449,552 | 6,685 B | 10,084 B |
-| `1` pixel | 282,266 | 80,552 | 306,099 | 87,001 | 1,209,927 | 7,182 B | 4,786 B |
-| `1_mono` pixel | 433,301 | 124,307 | 476,629 | 136,293 | 2,224,927 | 7,027 B | 4,786 B |
-| `0` pixel | 424,305 | 121,176 | 464,356 | 132,060 | 1,052,270 | 7,663 B | 2,162 B |
-| `2_fast` pixel | 194,627 | 55,696 | 202,624 | 57,890 | 1,449,552 | 5,998 B | 6,500 B |
-| `0_fast` pixel | 348,748 | 100,421 | 380,235 | 109,054 | 1,052,270 | 6,991 B | 1,650 B |
-| `1_fast` pixel | 236,876 | 68,003 | 252,703 | 72,343 | 1,209,927 | 6,392 B | 3,250 B |
-| `1_imask` pixel | 278,618 | 79,458 | 295,181 | 83,797 | 1,209,927 | 7,234 B | 5,042 B |
-| `0_imask` pixel | 414,401 | 118,313 | 447,361 | 126,972 | 1,052,270 | 7,408 B | 2,418 B |
-| `2` byte | 207,379 | 59,303 | 219,387 | 62,577 | 1,449,552 | 6,600 B | 10,084 B |
-| `1` byte | 301,139 | 86,030 | 323,048 | 92,055 | 1,449,552 | 7,031 B | 8,036 B |
-| `1_mono` byte | 451,661 | 129,660 | 493,397 | 141,380 | 2,486,552 | 6,890 B | 8,036 B |
-| `0` byte | 489,621 | 139,772 | 527,623 | 150,249 | 1,449,552 | 7,397 B | 7,012 B |
-| `2_fast` byte | 181,892 | 52,045 | 189,889 | 54,239 | 1,449,552 | 5,918 B | 6,500 B |
-| `0_fast` byte | 422,418 | 120,851 | 453,905 | 129,483 | 1,449,552 | 6,750 B | 6,500 B |
-| `1_fast` byte | 261,859 | 74,918 | 277,687 | 79,258 | 1,449,552 | 6,266 B | 6,500 B |
-| `1_imask` byte | 297,653 | 85,018 | 312,610 | 89,091 | 1,449,552 | 7,088 B | 8,292 B |
-| `0_imask` byte | 479,927 | 137,015 | 511,042 | 145,368 | 1,449,552 | 7,147 B | 7,268 B |
+| `2` pixel | 223,930 | 65,193 | 235,951 | 68,519 | 1,449,552 | 6,685 B | 10,084 B |
+| `1` pixel | 282,266 | 81,840 | 306,099 | 88,289 | 1,209,927 | 7,182 B | 4,786 B |
+| `1_mono` pixel | 433,301 | 125,575 | 476,629 | 137,561 | 2,224,927 | 7,027 B | 4,786 B |
+| `0` pixel | 424,305 | 122,943 | 464,356 | 133,828 | 1,052,270 | 7,663 B | 2,162 B |
+| `2_fast` pixel | 194,627 | 56,749 | 202,624 | 58,943 | 1,449,552 | 5,998 B | 6,500 B |
+| `0_fast` pixel | 348,748 | 102,046 | 380,235 | 110,678 | 1,052,270 | 6,991 B | 1,650 B |
+| `1_fast` pixel | 236,876 | 69,194 | 252,703 | 73,534 | 1,209,927 | 6,392 B | 3,250 B |
+| `1_imask` pixel | 278,618 | 80,746 | 295,181 | 85,085 | 1,209,927 | 7,234 B | 5,042 B |
+| `0_imask` pixel | 414,401 | 120,081 | 447,361 | 128,740 | 1,052,270 | 7,408 B | 2,418 B |
+| `2` byte | 207,379 | 60,317 | 219,387 | 63,643 | 1,449,552 | 6,600 B | 10,084 B |
+| `1` byte | 301,139 | 87,539 | 323,048 | 93,617 | 1,449,552 | 7,031 B | 8,036 B |
+| `1_mono` byte | 451,661 | 131,274 | 493,397 | 142,994 | 2,486,552 | 6,890 B | 8,036 B |
+| `0` byte | 489,621 | 142,272 | 527,623 | 152,783 | 1,449,552 | 7,397 B | 7,012 B |
+| `2_fast` byte | 181,892 | 52,986 | 189,889 | 55,180 | 1,449,552 | 5,918 B | 6,500 B |
+| `0_fast` byte | 422,418 | 123,200 | 453,905 | 131,833 | 1,449,552 | 6,750 B | 6,500 B |
+| `1_fast` byte | 261,859 | 76,338 | 277,687 | 80,678 | 1,449,552 | 6,266 B | 6,500 B |
+| `1_imask` byte | 297,653 | 86,500 | 312,610 | 90,573 | 1,449,552 | 7,088 B | 8,292 B |
+| `0_imask` byte | 479,927 | 139,480 | 511,042 | 147,833 | 1,449,552 | 7,147 B | 7,268 B |
 
 All configurations draw the same five sprites, but a sprite covers 2-3
 cell columns in Mode 2 pixel, 4-5 Mode-1 cells in byte model Mode 1, 8-9
@@ -146,16 +153,24 @@ What stands out against the ZX baseline:
 
 - **Every dirty cell takes the covered path** when any sprite is active.
   The CPC walk has no coverage test of its own: `rd_dirty` sends each
-  non-foreground dirty cell to `jsp_redraw_covered_cell`, which scans the
-  row's sprite list, finds nothing for a trail cell and draws the BTT tile
-  through the scratch path.  The background-cell path (`rd_bg_cell`) is
-  only used for foreground cells and when no sprite is active (phase A).
+  non-foreground dirty cell to `jsp_redraw_covered_cell`, which checks the
+  row's sprite list (rebuilt when the row changes), tests every sprite of
+  the list against the cell's column, finds none for a trail cell and, at
+  `cc_draw` with `cc_covered` still 0, blits the BTT tile straight to the
+  screen: no scratch seed, no scratch.  (MONO expands the 1bpp tile into
+  `cc_scratch` first, as its background path does.)  A trail cell costs
+  about 1,500 T this way in Mode 2 pixel (see T6).  The background-cell
+  path (`rd_bg_cell`) is only used for foreground cells and when no sprite
+  is active (phase A).
 - **The walk** (`jsp_redraw`: 65,400 T in Mode 2; 80,200 and 108,600 T in
   byte model M1 and M0; 48,000 T in the pixel-model M1/M0 grids) is three
-  things: the 250 (125, 75) DTT bytes
-  visited one by one with their state in memory, about 140 T per clean
-  byte; the `LDIR` that clears the DTT at the end (5,245 T for 250 bytes);
-  and per dirty cell the spills plus the lazy row/column catch-up
+  things: the 250 (125, 75) DTT bytes visited one by one with their state
+  in memory, 113 T per clean byte (`rd_group` 66 T + `rd_group_next` 47 T;
+  about 220 T in the row-padded Mode 0 pixel grid, which also tracks its
+  cell base in memory), so about 26,100 T for the 231 clean bytes of a
+  Mode-2 iteration (18.9 of the 250 are dirty); the `LDIR` that clears the
+  DTT at the end (5,224 T for its 249 bytes, 5,268 T with the set-up); and
+  per dirty cell the spills plus the lazy row/column catch-up
   (`rd_rowcatch` / `rd_rowfound`, about 16,000 T per iteration in Mode 2).
 - **The covered cell** costs about 1,570 T of set-up in Mode 2 (77,900 T
   for 49.7 cells) before the kernels: row sweep, column test, per-cell clip
@@ -203,8 +218,12 @@ uses of it:
 | `2_fast` / `1_fast` / `0_fast`, pixel | 0 | 4,000 / 2,000 / 1,000 | 500 / 250 / 150 | 2,000 / 1,000 / 500 | 6,500 / 3,250 / 1,650 |
 
 The BAT is allocated but unused on the CPC (there are no attributes; the
-library still writes it from `jsp_init.c` and `jsp_tiles.c`): 2,000, 1,000 or 500 bytes that
-can pay for new code (X1).
+library still writes it from `jsp_init.c` and `jsp_tiles.c`): 2,000, 1,000
+or 500 bytes, at `0x9800` in every configuration (the CPC addresses of
+`lib/jsp_data.c` are the same for all of them).  That is above the stack,
+which starts at `0x9800` (`REGISTER_SP`) and grows down into the free RAM
+of the program area, so dropping the array alone frees nothing; X1 says
+what makes the 2 KB usable.
 
 ## CORRECTNESS
 
@@ -217,15 +236,30 @@ display).
 The library of git revision `OLD` (default `467b30b`, the baseline; its
 `lib/cpc` is exported with `git archive`) and the working tree's `lib/cpc`
 are each assembled with a small harness (`harness.asm`: entry points that
-load every register with a known value, an IM 1 interrupt routine, a C
-`jsp_register_sprite` stand-in) for one configuration, and run the same
-call from the same random 64K image (`gen.py`: registry, sprite structs
-with clip rects, graphics, BTT, DTT, FTT, the type pointers, rotation and
-IMASK tables).  Afterwards (`diff.py`) the screen, the DTT, the return
-value, the registry and the sprite structs must be the same; IX, SP and
-AF' must be what the harness loaded; and nothing else in the 64K may have
-changed (the image starts from fixed pseudo-random bytes, so a stray write
-of any value shows).  It runs single redraws of 17 kinds of scenario
+load SP, IX (`0x1234`) and AF' (`0x5AA5`) with known values and every other
+register (A, F, BC, DE, HL where it is not an argument, IY, BC', DE', HL')
+with random bytes drawn per scenario and per chain round, the same in OLD
+and NEW; an IM 1 interrupt routine; a C `jsp_register_sprite` stand-in) for
+one configuration, and run the same call from the same random 64K image
+(`gen.py`: registry, sprite structs with clip rects, graphics, BTT, DTT,
+FTT, the type pointers, rotation and IMASK tables).  The C arrays the
+library shares with C (`jsp_sprite_registry`, `jsp_frame_sprites`,
+`jsp_cc_row_active`) each cross a page boundary, and every configuration is
+built in harness layouts derived from the map of a first build of NEW
+(`oracle.layouts()`): each moves the library's own code and data by a pad
+that puts one of its data objects (`cc_scratch`, the `mono_*` buffers,
+`rb_regptr`, `mr_rowptr`, every `rd_` / `cc_` / `defer_` word) across a
+page boundary, one layout per byte offset inside every object; there are
+16 at least, and round them the `jsp_frame_sprites` boundary falls after 1
+.. 16 bytes (every field of its first entry, then between two entries) and
+the registry's and `jsp_cc_row_active`'s after 1 .. 16 bytes too (20 to 58
+layouts per configuration).  The scenarios of a configuration go round the
+layouts one each in turn, across the whole plan.  Afterwards (`diff.py`)
+the screen, the DTT, the return value, the registry and the sprite structs
+must be the same; IX, SP and AF' must be what the harness loaded (AF'
+only in runs without interrupts, whose routine changes it); and nothing else in the 64K may have changed (the image starts
+from fixed pseudo-random bytes, so a stray write of any value shows).  It
+runs single redraws of 17 kinds of scenario
 (default, all dirty, sparse, no sprites, full registry, every sprite
 clipped, foreground tiles, piled sprites, aligned, screen edges, tall,
 wide, one column, same row, other type pointers, degenerate clips, huge
@@ -233,62 +267,109 @@ sprites), chains of four redraws with the same random changes made to both
 images in between (including "quiet" rounds that only dirty the lowest
 sprite row, for state kept from one redraw to the next), every deferred
 operation (move, draw, park, mark_rect; registered or not, initialized or
-not, full registry, moves across the edges of the sprite's clip rect), and
+not, full registry, moves across the edges of the sprite's clip rect and
+across exactly one edge of it, on a clean DTT half the time), the same
+deferred operations with interrupts on in NEW every 260-1,200 T, and
 redraws with interrupts on in NEW every 300-20,000 T (an ISR that uses AF'
-and pushes below SP).  All of it for each of the 18 configurations and for
-registry sizes 16, 1 and 20.  The oracle covers the assembly of `lib/cpc`;
-the C modules it calls (`jsp_register_sprite`) are stood in for by the
-harness, and the C side (tiles, pool, init) is covered by the stress
-scenario.  `make cpc-oracle` on
-the baseline (OLD and NEW the same library): `ORACLE: PASS (71280
-scenarios, 0 mismatches, 559 s)`, deepest stack use 30 bytes.
+and pushes below SP).  About a third of the clip rects have their edges at
+the sprite footprint's edges or one cell off.  All of it for each of the 18
+configurations and for registry sizes 16, 1 and 20.  The oracle covers
+the assembly of `lib/cpc`; the C modules it calls (`jsp_register_sprite`)
+are stood in for by the harness, and the C side (tiles, pool, init) is
+covered by the stress scenario.  `make cpc-oracle` on the baseline (OLD
+and NEW the same library): `ORACLE: PASS (81000 scenarios, 0 mismatches,
+827 s)`, deepest stack use 30 bytes (619 s with the four fixed layouts it
+had before the map-driven ones).
 
-**2. Planted bugs** (`make cpc-oracle-mutants`, `tools/cpc-oracle/mutants.py`).
-86 single-point bugs, each applied to a copy of `lib/cpc` and run against
-the pristine one in the configurations its code reaches: the DTT walk, the
-row tracking, the Mode-0 row padding, the background blit, the row sweep,
-the column and clip tests, the graph pointer, kernel dispatch, Model B's
-byte-column loop, every frame-entry field, the clip folding, the
-row-active cache, every clamp and mask of the dirty marking, the register
-call and return value, the screen blit, every kernel family (MASK2, LOAD1,
-IMASK, NR / LB / RB), the MONO expansion, and IX / AF' / below-SP
-hazards.  All 86 are caught.  The first run caught 81 of them: one
-survivor was an equivalent mutant (it only made the clip folding more
-conservative; replaced by one that does not), and the other four showed
-three blind spots of the oracle, now fixed (unregistered sprites were
-always generated with the registered flag set; clipped moves rarely
-crossed the edges of the clip rect; the row-active cache was never reused
-from one redraw to the next).  The list edits the
-baseline code by pattern, so each stage replaces the mutants of the code it
-rewrites with ones for the new code, keeping every category.
+**2. Planted bugs** (`make cpc-oracle-mutants`,
+`tools/cpc-oracle/mutants.py`).  119 single-point bugs (86 written with the
+oracle, 20 of the 21 the stage C0 review planted, its 21st being
+equivalent, and the 13 of the fix's verifier), each applied to a copy of
+`lib/cpc` and run against the pristine one in the configurations its code reaches: the DTT walk, the row
+tracking, the Mode-0 row padding, the background blit, the row sweep, the
+column and clip tests, the graph pointer, kernel dispatch, Model B's
+byte-column loop, every frame-entry field, the clip folding, the row-active
+cache, every clamp and mask of the dirty marking, the register call and
+return value, the screen blit, every kernel family (MASK2, LOAD1, IMASK,
+NR / LB / RB), the MONO expansion, and IX / AF' / below-SP hazards.  All
+119 are caught (`MUTANTS: PASS (119/119 caught, 0 survived, 0 errors,
+229 s)`; 106 in 84 s with the four fixed layouts).  The first run of the
+86 caught 81: one survivor was an equivalent mutant (it only made the clip folding more conservative; replaced by one
+that does not), and the other four showed three blind spots of the oracle,
+now fixed (unregistered sprites were always generated with the registered
+flag set; clipped moves rarely crossed the edges of the clip rect; the
+row-active cache was never reused from one redraw to the next).  The
+review's mutants showed four more, also fixed: entry registers were zero or
+fixed (a library that relied on A = 0 or DE = 0 at entry passed), the C
+arrays sat at one address each (only one field of `jsp_frame_sprites`
+crossed a page), no deferred operation ran with interrupts on (a read below
+SP in `jsp_dtt_mark_rect` passed), and clip rects rarely had an edge
+exactly at the footprint's.  The fix's verifier then showed that the four
+fixed harness layouts never put the library's own data across a page (three
+of its 13 mutants, 8-bit steps into `cc_scratch` and `jsp_frame_sprites`+11,
+survived): the layouts are map-driven since.  The list edits the baseline
+code by pattern, so each stage replaces the mutants of the code it rewrites with ones for the
+new code, keeping every category.
 
 **3. The stress scenario** (`tests/cpc/test_cpc_stress.c`, `make
-cpc-stress`), the CPC port of the ZX `test_stress`: the same 1,738 steps
-of PRNG-driven public-API calls (both sprite types or IMASK, seven shapes,
+cpc-stress`), the CPC port of the ZX `test_stress`: the same 1,738 steps of
+PRNG-driven public-API calls (both sprite types or IMASK, seven shapes,
 every alignment, screen edges, overlaps, clip rects, foreground tiles,
 parking, the pool, tiles, menus), and after every `jsp_redraw()` a 32-bit
-hash of the whole 16K screen and of the guard zone a write past `0xFFFF`
-would hit (`0x0100-0x11FF`; page 0 holds the interrupt vector, whose
-target moves with the link layout).  Interrupts are on in four steps out of five
-(IM 1 every 1,999 T, a routine that writes below SP and changes AF'), and
-the last phases fill the screen with a pattern before each step, so the
-hash pins the exact set of cells redrawn.  The trail of every configuration
-was recorded on the baseline library (`tests/refs/cpc/stress/*.trail`);
-`make cpc-stress` reports `PASS` or the first differing step per
-configuration, `STRESS_UPDATE=1` rewrites the trails (a deliberate
-rendering change only).  `make cpc-stress-layouts` links the scenario again
-at 20 other origins (`0x1200 + shift`, a different interrupt period each)
-and requires the same trail: a bug that one link layout hides (an 8-bit
-pointer step across a page) shows in another.  Mode 0 shapes are narrower
-(tall 8x128 and wide 32x16 pixels instead of 16x128 and 64x16) so that the
-graphics fit the arena.  Planted bugs from the oracle's list are caught
-by it too (see the stage C0 log).
+hash of the whole 16K screen and of everything a write past `0xFFFF` would
+hit, `0x0000-0x11FF` (filled with a guard value; the interrupt vector's
+`JP` target at `0x0039`, which moves with the link layout, is hashed as its
+distance to the interrupt routine, 0 when intact).  Interrupts are on in
+four steps out of five (IM 1 every 1,999 T, a routine that writes below SP
+and changes AF'), and the last phases fill the screen with a pattern before
+each step, so the hash pins the exact set of cells redrawn.  The trail of
+every configuration was recorded on the baseline library
+(`tests/refs/cpc/stress/*.trail`); `make cpc-stress` reports `PASS` or the
+first differing step per configuration, `STRESS_UPDATE=1` rewrites the
+trails (a deliberate rendering change only).  A run that never ends is
+stopped at 6e9 T (a whole run takes 2.1e9-2.9e9 T).  `make
+cpc-stress-layouts` links the scenario again once per layout that
+`tools/cpc-stress-layouts.pl` (the port of the ZX `zx-stress-layouts.pl`)
+derives from the map of the normal build: every data object of the library
+at every byte offset across a page boundary (16 at most), and the tables at
+every offset of an entry (`jsp_frame_sprites` 16, `jsp_cc_row_active`, the
+registry and the tile table 2, `cc_scratch` 32, its Mode-0 pixel size);
+each layout is checked to put its objects on the boundary, runs with
+another interrupt period, and must give the baseline trail: a bug that one
+link layout hides (an 8-bit pointer step across a page) shows in
+another.  The last object of a section (the tile table, last in BSS) ends
+at the section's tail.  That is 41-91 layouts per configuration, 1027 in
+all.  Mode 0 shapes
+are narrower (tall 8x128 and wide 32x16 pixels instead of 16x128 and 64x16)
+so that the graphics fit the arena.  Planted bugs from the oracle's list are
+caught by it too (see the stage C0 log).
 
 Contracts the optimized library keeps:
 
 - `IX` is preserved by every entry point; `IY` is not.
-- `AF'` is never used (the oracle checks it); the kernels use `DE'`
-  through `exx` (as today).
+- `AF'` is never used (the oracle checks it; the oracle's and the stress
+  scenario's interrupt routines both change it).
+- The alternate `BC'`, `DE'` and `HL'` belong to the library during
+  `jsp_redraw`.  Today: the `__smallc` entries of the three-argument
+  kernels (`jsp_draw_load1`, `jsp_draw_mask2`, `jsp_draw_imask`) keep their
+  return address in `DE'` while they pop their arguments;
+  `jsp_draw_mask2lb` and `jsp_draw_mask2rb` (through
+  `_JSP_DRAW_MASK2LB_ALT`, rotating case) keep the edge mask in `B'` for the
+  whole kernel.  LOAD1 LB / RB / NR, MASK2 NR, IMASK LB / RB / NR, the
+  register entries and the rest of `lib/cpc` do not touch the alternate
+  set; nothing writes `HL'` or `C'` today, but an optimized library may use
+  the whole of `BC'` / `DE'` / `HL'`.  So a user interrupt routine must
+  leave `BC'`, `DE'` and `HL'` as it found them (it may use `AF'`).  The
+  CPC firmware's interrupt handler cannot run during a library call: it
+  expects `BC'` to hold the Gate Array port (`0x7Fxx`, with the ROM / mode
+  selection in `C'`), which the MASK2 border kernels overwrite.  Programs
+  call the library with the firmware's interrupts off: `DI`, or an IM 1
+  routine of their own that keeps to the rule above.  The cap32 tests run
+  with interrupts disabled (`di` in their set-up, never `ei`), the
+  benchmark too (`ticks_crt0.asm`); the stress scenario (4 steps in 5) and
+  the oracle's `--ints` runs have interrupts on, through their own IM 1
+  routine at `0x0038`, which changes `AF'` and writes below SP but leaves
+  `BC'` / `DE'` / `HL'` alone.  No test runs the firmware handler.
 - No data is kept below SP (an interrupt would overwrite it).
 - The set of cells a deferred operation marks dirty is unchanged.
 
@@ -311,9 +392,41 @@ by measurements stage by stage.
 model and in Mode 2 (25 rows, 250 bytes), 5 in Mode 1 pixel, 3 in Mode 0
 pixel; the walk is up to 2.6 times longer than the ZX's 96 bytes, so this
 matters more.  OR-ing 10 bytes per row costs about 100 T; a per-row dirty
-summary kept by the marking code would cost less per redraw but touches
-every mark (decide on measurements).  Expected: 35,000 T of clean walk
-down to 3,000-5,000 T in the 250-byte grids.
+summary kept by the marking code would cost less per redraw but must be
+kept by every DTT writer (decide on measurements; see the risk below).  A
+clean DTT byte costs 113 T today (`rd_group` 66 T + `rd_group_next`
+47 T), and a Mode-2 iteration has 231 clean bytes of 250.  Expected: about
+26,000 T of clean walk down to 3,000-5,000 T in the 250-byte grids.
+
+*Risk of a per-row summary.*  It adds a DTT invariant (a row with a dirty
+bit has its summary set) that every DTT writer must keep, on the CPC only:
+`mark_rect_core` in `lib/cpc/jsp_sprite_defer.asm` (`jsp_dtt_mark_rect`,
+the footprints of every move, draw and park, `jsp_invalidate_rect`); the
+SMC `jsp_dtt_mark_dirty` / `jsp_dtt_mark_clean` / `jsp_dtt_is_dirty` of
+`lib/jsp_dtt.asm`, which the ZX build assembles too (the CPC part goes
+inside `IF JSP_TARGET_CPC`, or into a CPC copy, and the ZX object stays
+byte-identical); the C code that reaches them (`lib/jsp_tile.c`:
+background, foreground and deleted tiles, hence `jsp_tile_put` and
+printing; `lib/jsp_tiles.c`: `jsp_clear_rect`, its colour-only path
+included); `jsp_init_dtt` (`lib/jsp_init.c`); and the clear at the end of
+`jsp_redraw`.  `jsp_dtt_mark_clean` leaves the summary set (harmless if
+the summary means "may be dirty"; an exact summary must be updated), and
+`jsp_dtt[]` is declared in `jsp.h`, so a program that writes it directly
+bypasses the summary.  What checks it: the oracle generates its DTTs
+directly (`gen.py`, `mutate`), so it must derive the summary from them (or
+NEW skips rows that OLD walks), and it never runs a deferred operation
+followed by a redraw; it assembles only `lib/cpc/*.asm`, so neither
+`lib/jsp_dtt.asm` nor the C side is in it.  The stress scenario covers a
+writer that forgets the summary: it links the whole library (C,
+`lib/*.asm`, `lib/cpc`), redraws after every step and pre-fills the
+screen in its last phases, so a row left unwalked shows in the trail; its
+steps reach tiles, foreground tiles, `jsp_tile_put`, printing,
+`jsp_clear_rect` with every flag combination, `jsp_invalidate_rect`,
+moves, draws, parks and `jsp_init`.  No anchor covers `jsp_dtt_mark_dirty`,
+`jsp_dtt_mark_clean`, `jsp_dtt_is_dirty` or `jsp_dtt_mark_rect` called
+directly by a program (the scenario never calls them); the oracle's defer
+runs must compare the summary as part of the DTT to catch a missing update
+in `lib/cpc`.
 
 **T2. Walk state in registers, early exit per byte.**  Applies as on the
 ZX.  The pixel-model Mode 0 grid has 4 dead bits per DTT row (20 cells in
@@ -322,8 +435,9 @@ with T1: the per-dirty-cell walk overhead (spills, catch-up: about 450 T
 per dirty cell) down to under 100 T; the lazy row/column catch-up goes
 away because the walk knows its row.
 
-**T3. Clear the DTT as it is consumed.**  Applies: 5,245 T per redraw
-(250 bytes; 2,600 T / 1,550 T in the smaller grids).
+**T3. Clear the DTT as it is consumed.**  Applies: 5,268 T per redraw
+(the `LDIR` over 249 bytes and its set-up; 2,640 T / 1,590 T in the
+smaller grids).
 
 **T4. Inline background blit.**  Applies, in a simpler form: a cell's
 screen address is `0xC000 + (cell << CELLSHIFT)` in every configuration, so
@@ -347,8 +461,19 @@ cache is rebuilt per row but tested per cell with memory state).  The
 walk builds the row's list once per dirty row and tests each dirty cell's
 column against it; a cell no sprite covers takes the T4 blit.  Byte columns
 (`c0`, `c1`) are compared in cell units in the pixel model (`>> CELLSHIFT`
-precomputed per sprite).  Expected: 11 trail cells x about 1,300 T, plus
-the per-cell sweep and column tests: 20,000-25,000 T.
+precomputed per sprite).  A trail cell costs about 1,500 T in Mode 2 pixel
+today: the walk's dispatch, spills and catch-up (454 T, T2's), its share of
+the row sweep (160 T, which the row list replaces), the cache check
+(57 T), about 200 T for every row sprite that does not cover it (1.4 on
+average, in the three trail cells out of four whose row has a sprite), the
+BTT lookup and screen address in `cc_draw` (166 T) and the blit (400 T,
+T4's).  What T6 itself removes is about 500 T per trail cell, plus the
+rejected row sprites of covered cells (about 16 per iteration, 3,200 T)
+and the cache check of each of the 38.8 covered cells (2,200 T), less the
+new column test.  Expected: 11 x 500 T + 5,400 T: 8,000-11,000 T.  As on
+the ZX, the per-row lists grow with the sprites on a row, so with a large
+registry (255 sprites, many sharing rows) a redraw can be slower than the
+baseline; the same trade-off was accepted there.
 
 **T7. Clip folded into the visible rectangle.**  Applies.  `jsp_frame.asm`
 already stores a NULL clip when the footprint lies wholly inside the clip
@@ -364,10 +489,16 @@ column part an addition per step.  No colour on the CPC.
 
 **T9. Kernels called with register arguments.**  Applies to all four
 kernel families (MASK2, LOAD1, IMASK and the FAST `nr` ones): today 2-3
-words are pushed per call for `__smallc` entries that pop them through
-`exx`, and the rotation table goes through the global
-`jsp_current_rottbl_msb`.  The kernels already have register entry points
-(`_JSP_DRAW_*`).
+words are pushed per call for `__smallc` entries that pop them (the
+three-argument ones through `exx`), and the rotation table goes through
+the global `jsp_current_rottbl_msb`.  MASK2 and LOAD1 have a register
+entry for every kernel (`_JSP_DRAW_MASK2`, `_JSP_DRAW_MASK2LB` (and
+`_ALT`), `_JSP_DRAW_MASK2RB`, `_JSP_DRAW_MASK2NR`, the same for LOAD1);
+IMASK has one only for its no-rotate kernel (`_JSP_DRAW_IMASKNR`: HL =
+graph, BC = dst).  The IMASK mid, LB and RB kernels need register entries:
+a label after their argument pops, where they already work from A
+(rotation page), HL (graph), BC (dst) and DE (left graph, mid only), as
+the MASK2 ones do.
 
 **X3 (CPC). Model B: only the covered byte columns.**  In the pixel model
 `cb_kloop` runs `COLBYTES` times per covered cell (2 in M1, 4 in M0),
@@ -409,26 +540,66 @@ to 7,000-10,000 T in every configuration.
 ### Direct-to-screen kernels (stage C4)
 
 **T10. Single-sprite cells straight to the screen.**  Applies, with more
-variants than on the ZX: the kernels' destination is already abstracted by
-`CC_RD` / `CC_WR` (`jsp_cc_store.inc`: absolute scratch in Model A,
-`(iy+n)` in Model B), so a screen variant reads the background from the
-BTT tile and writes to the screen address.  The line step is `+0x800`
-(`ld a,b` / `add a,8` / `ld b,a`, against the ZX's `inc b`), so the gain
-per byte is smaller than on the ZX.  Kernel sets: MASK2 + LOAD1 in the
-rotating modes, IMASK + LOAD1 in the `_imask` modes, NR only in FAST; each
-build links one set.  Expected: the scratch seed (8 `ldi`, 128 T; 16 / 32 of them in
-Model B) and the scratch blit (400 T per Mode-2 cell) for about 30
-single-sprite cells per iteration: 15,000-17,000 T in Mode 2, more in
-Model B.  Cost: about 700 bytes per build on the ZX; paid for with T15
-and X1 (memory must not rise).
+variants than on the ZX, and as new kernel code: `CC_RD` / `CC_WR`
+(`jsp_cc_store.inc`) reach only the scratch, at `cc_scratch + n` in
+Model A or `(iy+n)` in Model B, where the 8 lines of a byte column are
+consecutive bytes; the 8 lines of a screen cell are `0x800` apart, out of
+reach of an address offset or a displacement.  A screen variant reads the
+background from the BTT tile (8 consecutive bytes per byte column,
+column-major in Model B) and writes through a screen pointer stepped by
+`+0x800` per line (`ld a,b` / `add a,8` / `ld b,a`, 15 T, against the
+ZX's `inc b`), so the gain per byte is smaller than on the ZX; the NR
+kernels, which reach their destination through `(ix+n)`, need the same.
+In MONO the BTT tile is 1bpp, so a screen variant must expand the
+background to Mode 1 as it goes (with X5), or MONO keeps the scratch path.
+Kernel sets: MASK2 + LOAD1 in the rotating modes, IMASK + LOAD1 in the
+`_imask` modes, NR only in FAST; each build links one set.  Expected: the
+scratch seed (8 `ldi`, 128 T; 16 / 32 of them in Model B) and the scratch
+blit (400 T per Mode-2 cell), less the dearer line step, for the
+single-sprite cells: about 38 per iteration in Mode 2 (the benchmark's
+sprites seldom overlap: 0.4 cells per iteration have a second sprite),
+15,000-18,000 T in Mode 2, more in Model B.  Cost: about 700 bytes per
+build on the ZX, more here (a screen variant of every kernel of the
+build's set); kept for its speed (speed first), with T15 recovering part
+of it.
 
 **T15. Memory recovery.**  As on the ZX: once T10 lands, the scratch
 kernels only serve overlaps and can become compact looped ones.
 
 **X1 (CPC). Drop the BAT.**  2,000 / 1,000 / 500 bytes of fixed table that
-the CPC never reads.  Removing it (and the BAT writes in the shared C code,
-`jsp_init.c` and `jsp_tiles.c`, behind the CPC target switch) frees that memory below `0xA000`; it is a
-memory-map change, approved for stage C4 (see [Decisions](#decisions)).
+the CPC never reads, in a slot (`0x9800-0x9FFF`) that sits above the
+stack.  Agreed with the user: the BAT goes on the CPC and the 2 KB go to
+the program area, which means moving the stack up.  The change, in C4:
+
+- `lib/jsp_data.c`, CPC layout: no `BAT_ADDR`, and the `jsp_bat`
+  definition inside `#ifdef JSP_TARGET_ZX`; the block is
+  `0xA000-0xBFFF`; ROTTBL, BTT, DTT and FTT keep their addresses.
+- `include/jsp.h`: `extern uint8_t jsp_bat[];` inside
+  `#ifdef JSP_TARGET_ZX` (the guard the header already uses for
+  target-only declarations; `jsp_target.h` defines `JSP_TARGET_ZX`
+  whenever `JSP_TARGET_CPC` is not defined).
+- `lib/jsp_init.c` (`jsp_init_bat`, its call in `jsp_init`, the local
+  `extern`) and `lib/jsp_tiles.c` (the `jsp_bat` writes of `jsp_tile_put`
+  and `jsp_clear_rect`, the local `extern`) inside the same guard.
+  `jsp_clear_rect` with `JSP_RFLAG_COLOUR` alone still marks its cells
+  dirty on the CPC (the dirty set must not change); the `attr` arguments
+  of `jsp_init`, `jsp_tile_put` and `jsp_clear_rect` stay, unused there.
+- The stack moves up 2 KB, to just below the FTT: `REGISTER_SP=0xA000`
+  in `CPC_CFLAGS` (Makefile, and its comment) and `TAR__register_sp =
+  0xA000` in `tests/cpc/ticks_crt0.asm`.  Programs then have
+  `0x1200-0x9FFF` for code, data, free RAM and stack: 2,048 bytes more
+  in every configuration.
+- The other copies of the layout: `tests/cpc/test_cpc_stress.c` keeps
+  `ARENA_START` / `ARENA_END` (moving the arena changes its PRNG fill and
+  so every trail; only the comment "it starts at 0x9800" changes);
+  `tools/cpc-oracle/harness.asm` (`_jsp_bat = 0x9800`) and `cpco.py`
+  (`BAT = 0x9800`) can lose the BAT, which no `lib/cpc` code references;
+  the oracle's own stack (`0x4F00-0x5000`) and data area (to
+  `DATA_HI = 0x9800`) do not move; `tests/cpc/tile_defaults_test.c`
+  (host test of `jsp_tiles.c`) defines a `jsp_bat` it no longer needs;
+  `doc/CPC-USAGE.md` (the `REGISTER_SP=0x9800` build line and the memory
+  map) tells programs the new value.  A program still built with
+  `REGISTER_SP=0x9800` keeps working, without the 2 KB.
 
 ### Multi-sprite cells, blit and MONO (stage C5)
 
@@ -480,9 +651,9 @@ label, so the choice is measured, not guessed.
 Stages run in the order of the status table: walk first (it is the base the
 covered path hangs from), then the covered path, then the deferred
 operations (independent, could run in parallel with C2 in its own
-worktree), then the memory-costing kernels with the memory that pays for
-them, then the measurement-driven rest.  One technique per commit, each
-measured.
+worktree), then the memory-costing kernels with the BAT drop and the
+memory recovery, then the measurement-driven rest.  One technique per
+commit, each measured.
 
 A stage is accepted when, for every one of the 18 configurations:
 
@@ -494,21 +665,28 @@ A stage is accepted when, for every one of the 18 configurations:
 - `make cpc-tests`: `PASS` (cap32);
 - the results log has T and NOPs per iteration (mixed and all-MASK2) per
   technique, and the bytes it costs, from `make cpc-bench-all`;
-- `include/jsp.h` is unchanged and every ZX binary is byte-identical;
-- program image + fixed tables are not above the baseline in any
-  configuration.
+- `include/jsp.h` is unchanged (from C4: but for the ZX-only guard around
+  `jsp_bat`, X1) and every ZX binary is byte-identical;
+- program image + fixed tables stay well below SP1's in every
+  configuration (speed first: a byte cost is accepted for a clear speed
+  gain).
 
 ## DECISIONS
 
-The three questions this plan left open, as decided after stage C0:
+The three questions this plan left open, decided by the user after stage
+C0:
 
-1. **The NOP model** is checked against cap32 wall-clock timing
-   (`make cpc-perf-matrix`) by the main agent after stage C1; until then
-   every stage reports both T-states and NOPs.
+1. **The NOP model** is caprice32's own timing tables: they are the
+   reference (there is no real CPC to check against).  The main agent
+   still compares the NOP figures with cap32's wall-clock timing
+   (`make cpc-perf-matrix`) once stage C1 is merged.  Every stage reports
+   both T-states and NOPs.
 2. **Dropping the BAT on the CPC** (X1) is approved: the unused BAT leaves
-   the CPC memory map, and the freed memory goes to the program area.  It is
-   done in stage C4 (with T10, which it pays for), not before.
-3. **MONO** gets no stage of its own: X5 stays in stage C5.
+   the CPC memory map and the freed 2 KB go to the program area (the stack
+   moves up to `0xA000`, see X1).  It is done in stage C4 (with T10, which
+   it pays for), not before.
+3. **MONO** stays with the other configurations, with no stage of its own:
+   X5 stays in stage C5.
 
 ## RESULTS LOG
 
@@ -528,11 +706,23 @@ Tooling, anchors and baseline (branch `opt-cpc`):
 - `tools/cap32-shot.sh`, `tools/cap32-time.sh` take their Xvfb display and
   log from `CAP32_DISPLAY` / `CAP32_LOG` (defaults unchanged).
 - `make cpc-bench-profile` / `cpc-bench-all`: the benchmark under
-  `z88dk-ticks`, T, NOPs, per-module profile.
+  `z88dk-ticks`, T, NOPs (caprice32's timing tables), per-module profile.
 - `make cpc-oracle` / `cpc-oracle-mutants`: the differential oracle and its
-  planted bugs (86 of 86 caught).
+  planted bugs.
 - `make cpc-stress` / `cpc-stress-layouts`: the stress scenario and its 18
   baseline trails.
+- The stage C0 review's findings were fixed in `213a322`..`3ae2418`
+  (anchors, NOP model) and in this document.
+- `make cpc-oracle`: `ORACLE: PASS (81000 scenarios, 0 mismatches, 619 s)`,
+  deepest stack use 30 bytes.
+- `make cpc-oracle-mutants`: `MUTANTS: PASS (106/106 caught, 0 survived,
+  0 errors, 84 s)`; with the map-driven layouts and the fix verifier's 13:
+  `MUTANTS: PASS (119/119 caught, 0 survived, 0 errors, 229 s)`,
+  `cpc-oracle` `PASS (81000 scenarios, 0 mismatches, 827 s)`.
+- `make cpc-stress`: 18 of 18 `PASS`, three runs identical (trails
+  recorded on the baseline library).
+- `make cpc-stress-layouts`: 18 of 18 `PASS`, 997 layouts in all (39-91
+  per configuration), 5,850 s.
 - No file under `lib/` or `include/` changed: every CPC binary of
   `make cpc-tests` builds byte-identical to `467b30b`'s.
 - The stress scenario checked by planting 11 of the oracle's mutants
@@ -541,14 +731,12 @@ Tooling, anchors and baseline (branch `opt-cpc`):
   padding) in a scratch copy, one at a time: all 11 caught, at step 1 for
   most (step 11 for an under-marking, step 113 for the below-SP read, which
   needs an interrupt at the wrong instruction).
-- Determinism: the trails were recorded once and replayed twice, 18 of 18
-  `PASS` each time.
-- `make cpc-stress-layouts` on six configurations (`2` byte, `1` pixel,
-  `0` pixel, `1_mono` byte, `0_imask` pixel, `1_fast` byte): `PASS` with
-  20 layouts each.  Its first run failed in every layout: the hash covered
-  page 0, where the IM 1 vector's `JP` holds the address of the interrupt
-  routine, which moves with the origin.  The hash now covers
-  `0x0100-0x11FF` past the wrap and the trails were re-recorded.
+- The review's 20 mutants against the anchors: the oracle catches every
+  one; the stress anchors catch 18: `cpc-stress` 17 (9 at step 1;
+  `f-entry-inc-l` and `d-markrect-below-sp` hang the run, reported in
+  seconds by the 6e9 T bound), `cpc-stress-layouts` one more
+  (`c-slot-inc-l`, layout +37 `_jsp_frame_sprites+16`, step 407);
+  `f-xor-a-entry` and `f-type-lo-only` only the oracle catches.
 
 ### Stage C1: dirty-table walk and background cells (T1-T5)
 
@@ -760,8 +948,8 @@ its patched tail, the covered cell's index and column, and the IX / AF' /
 below-SP hazards (the below-SP one is caught only with interrupts on).
 
 The NOP figures of this section are from the caprice32 timing model of the
-profile report (`f80b816`), baseline included (re-measured on `5df2cc3`);
-the [Baseline](#baseline) table above still has the first model's.
+profile report (`f80b816`), baseline included (re-measured on `5df2cc3`,
+the same figures as the [Baseline](#baseline) table).
 
 Notes for users of the library:
 

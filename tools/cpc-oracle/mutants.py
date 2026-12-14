@@ -178,6 +178,33 @@ MUTANTS = [
     ('k-mask2-ix3', 'jsp_draw_mask2.asm', [(r'ld l,\(ix\+3\)(\n\tld c,\(hl\))', r'ld l,(ix+2)\1', 1)], [A, P0]),
     ('k-imask-border-or', 'jsp_draw_imask.asm', [(r'(and l\n)\tor e\n(\tCC_WR n\n\tENDM)', r'\1\2', 1)], ['1_imask:pixel', '0_imask:byte']),
     ('s-blit-a-src-inc-l', 'jsp_screen.asm', [(r'(tile_line:\n\tld a,\(hl\)\t+; src byte\n\tld \(de\),a\t+; -> screen\n\t)inc hl', r'\1inc l', 1)], [A, '2_fast:pixel']),
+
+    # ---- planted by the stage C0 fix's verifier: the three marked "layout" survived
+    # the four fixed harness layouts (caught by cpc-stress-layouts only) ----
+    ('v-rb-regptr-inc-l', 'jsp_frame.asm', [(r'(ld d,\(hl\)\t+; DE = sp\n\t)inc hl\n(\tld \(rb_regptr\),hl)', r'\1inc l\n\2', 1)], [A, P1]),
+    # layout: an 8-bit step inside a frame entry at +10 -> +11
+    ('v-fs-base-inc-l', 'jsp_frame.asm', [(r'(\tsub c\n\tld \(hl\),a\n\t)inc hl', r'\1inc l', 1)], [A, P1]),
+    # layout: Model B dst slot = cc_scratch + k*8 with an 8-bit add
+    ('v-b-dst-8bit', 'jsp_covered.asm', [(r'ld hl,cc_scratch\n\tadd hl,de\n(\tld \(cc_dst\),hl)', r'ld hl,cc_scratch\n\tld a,l\n\tadd a,e\n\tld l,a\n\1', 1)], [P1, P0]),
+    # layout: MONO tile expand, an 8-bit step into cc_scratch
+    ('v-mono-mte-inc-e', 'jsp_covered_mono.asm', [(r'(mte_hi:\n\tld a,\(hl\)\n\tand 0xF0\n\tld \(de\),a\n\tinc hl\n\t)inc de', r'\1inc e', 1)], ['1_mono:pixel', '1_mono:byte']),
+    ('v-imask-nr-inc-e', 'jsp_draw_imask.asm', [(r'(ld a,\(de\)\t+; G = graph \(no shift\)\n\t)inc de', r'\1inc e', 1)], ['1_imask:byte', '0_imask:pixel']),
+    ('v-markrect-b-entry', 'jsp_sprite_defer.asm', [(r'(\tld \(mr_r0\),a\n)\tcall mark_rect_core\n(\tld hl,\(defer_ret\))', r'\1\tld a,b\n\tor a\n\tcall z,mark_rect_core\n\2', 1)], [A, P1]),
+    ('v-rb-below-sp', 'jsp_frame.asm', [(r'(\tpush hl\t+; save frame-entry pointer\n)(\tld hl,\(rb_regptr\))', r'\1\tpop hl\n\2', 1),
+                                        (r'\tpop hl(\t+; restore frame-entry pointer\n\tpush de)', r'\tdec sp\n\tdec sp\n\tpop hl\1', 1)], [A, P1]),
+    ('v-defer-afx', 'jsp_sprite_defer.asm', [(r'(_jsp_move_sprite:\n)', "\\1\tld a,1\n\tex af,af'\n", 1),
+                                             (r'(_jsp_draw_sprite:\n)', "\\1\txor a\n\tex af,af'\n", 1),
+                                             (r'\tpop hl\n\tld a,l\n\tld \(defer_ypos\),a\n', '\tpop hl\n\tld (defer_ypos),hl\n', 1),
+                                             (r'\tpop hl\n\tld a,l\n\tld \(defer_ypos\),a\n', '\tpop hl\n\tld (defer_ypos),hl\n', 1),
+                                             (r'\tld a,1\n\tld \(defer_ismove\),a\n(\tjr defer_body)', r'\1', 1),
+                                             (r'\txor a\n\tld \(defer_ismove\),a\n', '', 1),
+                                             (r'(defer_body:\n)', "\\1\tex af,af'\n\tld (defer_ismove),a\n", 1)], [A, P1]),
+    ('v-f-clip-top-1', 'jsp_frame.asm', [(r'(ld a,\(rb_r0\)\n\t)(cp \(hl\)\t+; r0 < row)', r'\1inc a\n\t\2', 1)], [A, P1]),
+    ('v-cc-clip-bottom-1', 'jsp_covered.asm', [(r'(add a,\(hl\)\t+; A = rect->row \+ height\n\tld d,a\n\tld a,\(cc_row\)\n\t)cp d', r'\1inc a\n\tcp d', 1)], [A, P1]),
+    ('v-d-clip-c1-under', 'jsp_sprite_defer.asm', [(r'\tld a,c\n(\tld \(mr_c1\),a)', r'\tld a,c\n\tdec a\n\1', 1)], [A, P1]),
+    # a 9th write of the Model A blit that lands in page 0 only (0x0000-0x002F)
+    ('v-blit-page0', 'jsp_screen.asm', [(r'(\tdjnz tile_line\n)\tret', r'\1\tld a,d\n\tor a\n\tret nz\n\tld a,e\n\tcp 0x30\n\tret nc\n\tld (de),a\n\tret', 1)], [A, '1:byte']),
+    ('v-m0fast-xrot', 'jsp_cpc_geom.inc', [(r'(IFDEF CPC_MODE0_FAST\n\tdefc JSP_PPB_SHIFT = 1\n\tdefc JSP_XROT_MASK = )0', r'\g<1>1', 1)], ['0_fast:pixel', '0_fast:byte']),
 ]
 
 
@@ -198,14 +225,31 @@ def apply(src_dir, dst_dir, fname, edits):
     return None
 
 
+class LazyPairs:
+    """The pairs of a configuration, one per harness layout, each built when a
+    scenario first runs in it (most mutants are caught before most are used)."""
+    def __init__(self, n, make):
+        self.n, self.make, self.pairs = n, make, {}
+
+    def __len__(self):
+        return self.n
+
+    def __getitem__(self, i):
+        if i not in self.pairs:
+            self.pairs[i] = self.make(i)
+        return self.pairs[i]
+
+
 def first_mismatch(pairs, n, seed):
     """Run oracle.py's full plan until the first mismatch: (op, kind, ints, it, why) or None.
-    pairs: one per harness layout (oracle.LAYOUTS); scenario it runs in pairs[it % len]."""
+    pairs: one per harness layout (oracle.layouts); the plan goes round them as in oracle.py."""
+    done = 0
     for op, kind, cnt, ints in oracle.plan(n, True):
         for it in range(cnt):
-            why = pairs[it % len(pairs)].scenario(op, kind, seed, it, ints)[0]
+            why = pairs[(done + it) % len(pairs)].scenario(op, kind, seed, it, ints)[0]
             if why:
                 return op, kind, ints, it, why
+        done += cnt
     return None
 
 
@@ -240,21 +284,22 @@ def main():
         verdict = None
         if not err:
             for cfg in cfgs:
-                pairs = []
-                for lay in range(len(oracle.LAYOUTS)):
-                    tag = '%s_l%d' % (cfg.replace(':', '_'), lay)
+                try:        # the layouts of the mutated library (its probe build)
+                    lays, first = oracle.layouts(a.out, msrc, cfg, 16)
+                except SystemExit:
+                    err = 'mutated build failed for %s' % cfg
+                    break
+
+                def make(i, cfg=cfg, lays=lays, first=first):
+                    lay = lays[i]
+                    tag = '%s_%d_%d_%d_%d' % ((cfg.replace(':', '_'),) + lay)
                     if tag not in olds:
                         oracle.build(a.out, 'old_' + tag, a.src, cfg, 16, lay)
                         olds.add(tag)
-                    try:
-                        oracle.build(a.out, 'mut_' + tag, msrc, cfg, 16, lay)
-                    except SystemExit:
-                        err = 'mutated build failed for %s' % cfg
-                        break
-                    pairs.append(diff.Pair(a.out, 'old_' + tag, 'mut_' + tag, cfg, a.seed))
-                if err:
-                    break
-                hit = first_mismatch(pairs, a.n, a.seed)
+                    oracle.build(a.out, 'mut_' + tag, msrc, cfg, 16, lay)
+                    oracle.check_layout(a.out, 'mut_' + tag, lay, first)
+                    return diff.Pair(a.out, 'old_' + tag, 'mut_' + tag, cfg, a.seed)
+                hit = first_mismatch(LazyPairs(len(lays), make), a.n, a.seed)
                 if hit:
                     op, kind, ints, it, why = hit
                     verdict = 'CAUGHT    %-13s %s/%s%s #%d: %s' % (
