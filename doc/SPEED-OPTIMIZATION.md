@@ -549,7 +549,7 @@ whether it was kept.
 | 2026-12-13 | stages 1-3 on their branch, without stage 4 (`opt-redraw`, `50fc6cb`) |     93,535 |    105,793 |           117% |            755 |   10,087 B |
 | 2026-12-13 | stages 1-3 merged with stage 4 (`2048549`)                            |     82,293 |     94,550 |           133% |            755 |    9,977 B |
 | 2026-12-14 | stage 5 on its branch, before the deletion (`opt-stage5`, `b014cb0`)  |     81,567 |     94,644 |           134% |            755 |   10,404 B |
-| 2026-12-14 | stage 5 merged, nine unused kernel files deleted (`f718ce1`)          |     81,567 |     94,644 |           134% |            755 |    9,571 B |
+| 2026-12-14 | stage 5 merged, nine unused kernel files deleted (`f718ce1`)          |     81,567 |     94,643 |           134% |            755 |    9,571 B |
 | 2026-12-14 | stage 6 on its branch, without stage 5 (`opt-stage6`, `5bb1e48`)      |     79,455 |     91,758 |           138% |            748 |   10,363 B |
 | 2026-12-14 | stages 5 and 6 merged: the final ZX library (`aa2f408`)               |     78,730 |     91,847 |           139% |            748 |    9,957 B |
 
@@ -590,7 +590,10 @@ With a registry of 255 sprites (600 random redraws under `z88dk-ticks`,
 the harness of the stage reviews, measured on the merged tree), a redraw
 of the final library is at most 1.142 times as long as with stages 1-4
 (median 0.981): the worst is the same pile of every sprite in one row
-(3,485,810 -> 3,979,389 T); every other redraw sampled is at most 1.093
+(3,485,810 -> 3,979,389 T), the cost of stage 5's first pass over the
+covering records (about 130 T per record, see stage 5; stage 5 alone
+reached 1.201 there, stage 6 brings it down), accepted as documented;
+every other redraw sampled is at most 1.093
 times as long, all but two at most 1.052.  Against the original baseline
 the worst 255-sprite redraw is 1.225 times as long (1.557 with stages
 1-4; median 0.426).  With the default registry of 16 the differential
@@ -650,7 +653,9 @@ sprites over the same rows; tall staggered sprites with alternating dirty
 rows for list reuse; an interrupt routine that marks cells dirty during
 the redraw), plus the reviewer's runs with every patched operand and the
 change map filled with garbage before each redraw: no mismatch.  87
-planted bugs, all reported.  Notes that apply to users of the library:
+planted bugs of the implementer, all reported, and 8 of the reviewer: 7
+reported, the eighth (the generation stepping by 0x80) can only force
+extra list rebuilds, never change the output.  Notes that apply to users of the library:
 
 - With a registry of 255 sprites, stage 6 makes a redraw at most 1.052
   times as long as the code below it (median 0.982, 600 random redraws;
@@ -662,8 +667,9 @@ planted bugs, all reported.  Notes that apply to users of the library:
 
 ### Stage 5: multi-sprite cells and memory recovery (T11, T15)
 
-All in `lib/zx/jsp_covered.asm` (plus four handler entry points made
-public in `lib/zx/jsp_draw_direct.asm`), on branch `opt-stage5`, measured
+Mostly in `lib/zx/jsp_covered.asm` (plus four handler entry points made
+public in `lib/zx/jsp_draw_direct.asm`, F8 in `lib/zx/jsp_frame.asm`, and
+the deletion's declarations in `include/jsp.h` and `lib/jsp_data.c`), on branch `opt-stage5`, measured
 per commit on top of stages 1-4 (`15c8555`, the same library as
 `692942a`) by the implementer and again by the reviewer (same figures).
 T-states per benchmark iteration, mean / worst; bytes are
@@ -681,12 +687,12 @@ Makefile picks `lib/zx/*.asm` by wildcard) until the last row.
 | unrolled MASK2 x-aligned | The x-aligned MASK2 kernel unrolled | 81,604 / 97,211 | 94,780 / 112,756 | 10,377 | yes |
 | no seed | The scratch is not seeded with the BTT tile: the bottom sprite reads the tile, the ones above it read the scratch | 81,576 / 96,801 | 94,677 / 112,298 | 10,391 | yes |
 | top test | The "is this the top record" test moves to the scan, which gets a loop of its own | 81,567 / 96,643 | 94,644 / 112,187 | 10,404 | yes |
-| deletion (`f718ce1`) | The nine files stage 5 leaves unused deleted: `lib/zx/jsp_draw_{mask2,load1}{,lb,nr,rb}.asm` and `lib/zx/jsp_screen.asm` (with the z88dk address routines it pulled in); their declarations made CPC-only | same | same | 9,571 | yes |
+| deletion (`f718ce1`) | The nine files stage 5 leaves unused deleted: `lib/zx/jsp_draw_{mask2,load1}{,lb,nr,rb}.asm` and `lib/zx/jsp_screen.asm` (with the z88dk address routines it pulled in); their declarations made CPC-only | 81,567 / 96,643 | 94,643 / 112,187 | 9,571 | yes |
 
 Stage 5 alone: mixed -726 T, all-MASK2 +94 T; 406 bytes fewer than
 stages 1-4 (9,977 -> 9,571), 401 more than the original baseline.  The
-deletion alone is worth 833 bytes (10,404 -> 9,571); the unrolled kernels
-of the follow-up commits took back 384 of them.
+deletion alone is worth 833 bytes (10,404 -> 9,571); the four follow-up
+commits took back 384 of them (the unrolled kernels 357).
 
 Accepted regression: cells where a MASK2 sprite lies over another MASK2
 sprite now pay a first pass over the covering records (about 130 T per
@@ -719,9 +725,9 @@ new scenario kind for this stage (2 to 8 sprites piled 0 to 8 pixels
 apart, both types in any order, x-aligned, wide and clipped), interrupts,
 both table layouts and registry sizes 1, 16 and 20, every branch of the
 multi-sprite path reached; 68 planted bugs of the implementer and 22 of
-the reviewer, all reported.  The deepest stack use of `jsp_redraw` is back
-to 12 bytes below its caller (was 14); the multi-sprite path uses at most
-10.
+the reviewer, all reported.  The deepest stack use of `jsp_redraw` is down
+to 10 bytes below its caller (was 14; 12 at the original baseline), in the
+multi-sprite path.
 
 The stage 5 review could not run a registry of 255 sprites (its harness
 holds about 23); measured afterwards on its code (`b014cb0`): with 255
