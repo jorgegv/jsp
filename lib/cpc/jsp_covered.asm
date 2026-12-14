@@ -34,50 +34,60 @@
 	extern _jsp_frame_sprites
 	extern _jsp_cc_row_active	; row-sweep set, sized in C (lib/jsp_composite.c)
 	extern _jsp_btt
-	extern _jsp_current_rottbl_msb
 	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST
 	; FAST (byte-aligned): only the no-rotate kernels exist; the rotating
 	; kernels are not assembled (see lib/cpc/jsp_draw_*.asm).
-	extern _jsp_draw_load1nr
-	extern _jsp_draw_mask2nr
+	extern _JSP_DRAW_LOAD1NR
+	extern _JSP_DRAW_MASK2NR
 	ELSE
-	extern _jsp_draw_load1
-	extern _jsp_draw_load1lb
-	extern _jsp_draw_load1rb
+	extern _JSP_DRAW_LOAD1
+	extern _JSP_DRAW_LOAD1LB
+	extern _JSP_DRAW_LOAD1RB
 	; The transparent kernel family is MASK2 normally, or IMASK (graph-only,
-	; LUT-derived mask) in _IMASK builds — same signatures, so only the call
-	; target below changes (CALL_MASK_* macros).
+	; LUT-derived mask) in _IMASK builds — same register entries, so only the
+	; call target below changes (CALL_MASK_* macros).
 	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
-	extern _jsp_draw_imask
-	extern _jsp_draw_imasklb
-	extern _jsp_draw_imaskrb
+	extern _JSP_DRAW_IMASK
+	extern _JSP_DRAW_IMASKLB
+	extern _JSP_DRAW_IMASKRB
 	ELSE
-	extern _jsp_draw_mask2
-	extern _jsp_draw_mask2lb
-	extern _jsp_draw_mask2rb
+	extern _JSP_DRAW_MASK2
+	extern _JSP_DRAW_MASK2LB
+	extern _JSP_DRAW_MASK2RB
 	ENDIF
 	ENDIF
 
 	; Transparent-kernel call macros: IMASK in _IMASK builds, MASK2 otherwise.
+	; The kernels are entered at their register entry points (no arguments on
+	; the stack):
+	;   mid  A = rotation page, HL = graph, DE = graph of the column on the
+	;        left, BC = dst
+	;   lb   A = rotation page, HL = graph, BC = dst
+	;   rb   A = rotation page, HL = graph of the last column, BC = dst
+	;   nr   HL = graph, BC = dst
+	; dst is the scratch slot of the byte column (Model B), or cc_scratch
+	; (Model A, where only the no-rotate kernels read it: the rotating ones
+	; write cc_scratch directly, and branch to the no-rotate one with BC
+	; intact when the page is the no-rotation one).
 	MACRO CALL_MASK_MID
 	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
-	call _jsp_draw_imask
+	call _JSP_DRAW_IMASK
 	ELSE
-	call _jsp_draw_mask2
+	call _JSP_DRAW_MASK2
 	ENDIF
 	ENDM
 	MACRO CALL_MASK_LB
 	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
-	call _jsp_draw_imasklb
+	call _JSP_DRAW_IMASKLB
 	ELSE
-	call _jsp_draw_mask2lb
+	call _JSP_DRAW_MASK2LB
 	ENDIF
 	ENDM
 	MACRO CALL_MASK_RB
 	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
-	call _jsp_draw_imaskrb
+	call _JSP_DRAW_IMASKRB
 	ELSE
-	call _jsp_draw_mask2rb
+	call _JSP_DRAW_MASK2RB
 	ENDIF
 	ENDM
 	extern jsp_draw_screen_tile_saddr
@@ -211,8 +221,6 @@ cb_clip_ok:
 	ENDR
 cb_seeded:
 
-	ld a,(ix+6)			; rottbl_msb (same for all byte-columns)
-	ld (_jsp_current_rottbl_msb),a
 	ld a,(cc_row)			; i = row - r0
 	sub (ix+0)
 	ld (cc_i),a
@@ -280,19 +288,17 @@ cb_no_pdc:
 	add hl,de
 	ld (cc_dst),hl
 
+	ld bc,(cc_dst)			; BC = dst
 	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST
 	;; FAST: no rotation/border/graph_left
-	ld de,(cc_dst)
-	push de
-	ld de,(cc_graph)
-	push de
+	ld hl,(cc_graph)		; HL = graph
 	ld a,(ix+5)			; ismask2
 	or a
 	jr nz,cb_fast_mask
-	call _jsp_draw_load1nr
+	call _JSP_DRAW_LOAD1NR
 	jp cb_knext
 cb_fast_mask:
-	call _jsp_draw_mask2nr
+	call _JSP_DRAW_MASK2NR
 	jp cb_knext
 	ELSE
 	;; dispatch: j==0 left border, j>=cols right border, else middle
@@ -307,41 +313,35 @@ cb_fast_mask:
 	ld d,(ix+13)
 	or a
 	sbc hl,de
-	ld de,(cc_dst)
-	push de
-	ld de,(cc_graph)
-	push de
-	push hl				; graph_left
+	ex de,hl			; DE = graph_left
+	ld hl,(cc_graph)		; HL = graph
 	ld a,(ix+5)
 	or a
+	ld a,(ix+6)			; A = rotation page (the flags stay)
 	jr nz,cb_mid_mask
-	call _jsp_draw_load1
+	call _JSP_DRAW_LOAD1
 	jp cb_knext
 cb_mid_mask:
 	CALL_MASK_MID
 	jp cb_knext
 cb_lb:
-	ld de,(cc_dst)
-	push de
-	ld de,(cc_graph)
-	push de
+	ld hl,(cc_graph)
 	ld a,(ix+5)
 	or a
+	ld a,(ix+6)
 	jr nz,cb_lb_mask
-	call _jsp_draw_load1lb
+	call _JSP_DRAW_LOAD1LB
 	jp cb_knext
 cb_lb_mask:
 	CALL_MASK_LB
 	jp cb_knext
 cb_rb:
-	ld de,(cc_dst)
-	push de
-	ld de,(cc_graph)
-	push de
+	ld hl,(cc_graph)
 	ld a,(ix+5)
 	or a
+	ld a,(ix+6)
 	jr nz,cb_rb_mask
-	call _jsp_draw_load1rb
+	call _JSP_DRAW_LOAD1RB
 	jp cb_knext
 cb_rb_mask:
 	CALL_MASK_RB
@@ -403,9 +403,6 @@ cc_clip_ok:
 cc_seeded:
 
 	;; --- composite this frame sprite's slice into cc_scratch ---
-	ld a,(ix+6)			; rottbl_msb
-	ld (_jsp_current_rottbl_msb),a
-
 	;; i = row - r0 ; j = col - c0
 	ld a,(cc_row)
 	sub (ix+0)
@@ -449,24 +446,21 @@ cc_i_add:
 cc_no_i:
 	ld (cc_graph),hl
 
+	ld bc,cc_scratch		; BC = dst (read by the no-rotate kernels only)
 	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST
 
 ;; ---- FAST (byte-aligned): straight no-rotate copy of this column ----
 ;; xrot is forced to 0, so every covering cell maps to exactly one source
 ;; column — there is no sub-byte shift, no left/right border and no
-;; graph_left.  Call the no-rotate kernel with (dst, graph); no rotating
+;; graph_left.  Call the no-rotate kernel (HL = graph, BC = dst); no rotating
 ;; kernel (or its rottbl redirect) is linked into a FAST binary.
-	ld de,cc_scratch
-	push de				; dst
-	ld de,(cc_graph)
-	push de				; graph
 	ld a,(ix+5)			; ismask2
 	or a
 	jr nz,cc_fast_mask
-	call _jsp_draw_load1nr
+	call _JSP_DRAW_LOAD1NR
 	jr cc_comp_next
 cc_fast_mask:
-	call _jsp_draw_mask2nr
+	call _JSP_DRAW_MASK2NR
 	jr cc_comp_next
 
 	ELSE
@@ -479,51 +473,41 @@ cc_fast_mask:
 	jp nc,cc_draw_rb		; j >= cols
 
 ;; ---- middle column: graph_left = graph - rowstride ----
-	ld hl,(cc_graph)
 	ld e,(ix+12)
 	ld d,(ix+13)
 	or a				; clear carry
-	sbc hl,de			; HL = graph_left
-	;; push args (__smallc: dst, graph, graph_left)
-	ld de,cc_scratch
-	push de
-	ld de,(cc_graph)
-	push de
-	push hl				; graph_left
+	sbc hl,de
+	ex de,hl			; DE = graph_left
+	ld hl,(cc_graph)		; HL = graph
 	ld a,(ix+5)			; ismask2
 	or a
+	ld a,(ix+6)			; A = rotation page (the flags stay)
 	jr nz,cc_mid_mask
-	call _jsp_draw_load1
+	call _JSP_DRAW_LOAD1
 	jr cc_comp_next
 cc_mid_mask:
 	CALL_MASK_MID
 	jr cc_comp_next
 
-;; ---- left border ----
+;; ---- left border (HL = graph) ----
 cc_draw_lb:
-	ld de,cc_scratch
-	push de
-	ld de,(cc_graph)
-	push de
 	ld a,(ix+5)
 	or a
+	ld a,(ix+6)
 	jr nz,cc_lb_mask
-	call _jsp_draw_load1lb
+	call _JSP_DRAW_LOAD1LB
 	jr cc_comp_next
 cc_lb_mask:
 	CALL_MASK_LB
 	jr cc_comp_next
 
-;; ---- right border ----
+;; ---- right border (HL = graph of the last column) ----
 cc_draw_rb:
-	ld de,cc_scratch
-	push de
-	ld de,(cc_graph)
-	push de
 	ld a,(ix+5)
 	or a
+	ld a,(ix+6)
 	jr nz,cc_rb_mask
-	call _jsp_draw_load1rb
+	call _JSP_DRAW_LOAD1RB
 	jr cc_comp_next
 cc_rb_mask:
 	CALL_MASK_RB

@@ -38,9 +38,8 @@
 	extern _jsp_frame_sprites
 	extern _jsp_cc_row_active	; row-sweep set, sized in C (lib/jsp_composite.c)
 	extern _jsp_btt
-	extern _jsp_current_rottbl_msb
-	extern _jsp_draw_load1
-	extern _jsp_draw_mask2
+	extern _JSP_DRAW_LOAD1
+	extern _JSP_DRAW_MASK2
 	extern jsp_draw_screen_tile_saddr
 
 	public _jsp_redraw_covered_cell
@@ -187,9 +186,6 @@ cc_clip_ok:
 cc_seeded:
 
 ;; ==== MONO compositing slice ========================================
-	ld a,(ix+6)			; rottbl_msb (Mode-1 table)
-	ld (_jsp_current_rottbl_msb),a
-
 	;; i = row - r0  (constant across the cell's Mode-1 byte-columns)
 	ld a,(cc_row)
 	sub (ix+0)
@@ -318,21 +314,16 @@ mono_left_zero:
 	call mono_fill_transparent
 mono_left_done:
 
-	;; call the middle kernel: (dst=mono_dst, graph=mono_this, graph_left=mono_left)
-	ld de,(mono_dst)
-	push de
-	ld de,mono_this
-	push de
+	;; the middle kernel, at its register entry: A = rotation page (Mode-1
+	;; table), HL = graph (mono_this), DE = graph_left (mono_left), BC = dst
+	ld bc,(mono_dst)
+	ld hl,mono_this
 	ld de,mono_left
-	push de
 	ld a,(ix+5)			; ismask2
 	or a
-	jr nz,cc_mono_mask
-	call _jsp_draw_load1
-	ret
-cc_mono_mask:
-	call _jsp_draw_mask2
-	ret
+	ld a,(ix+6)			; A = rotation page (the flags stay)
+	jp nz,_JSP_DRAW_MASK2		; (its RET returns from mono_slice_body)
+	jp _JSP_DRAW_LOAD1
 
 cc_comp_next:
 	ld hl,cc_loop_n
