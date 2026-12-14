@@ -49,7 +49,6 @@
 	public rd_spr_bits
 	public rd_smc_head
 	public cc_scratch
-	public mono_tile_expand		; also used by the MONO bg path in jsp_redraw.asm
 
 ;; ---- sprite loop: the dirty cells of a byte that are not foreground ----
 ;; (lib/cpc/jsp_covered.asm has the C reference.)  Same B and C as the

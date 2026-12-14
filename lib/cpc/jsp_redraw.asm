@@ -15,9 +15,9 @@
 ;;     (rd_spr_bits, lib/cpc/jsp_covered*.asm)
 ;;
 ;; The walk state lives in registers; the walk knows its row, so the cell
-;; index, the column, the BTT entry and the screen address come from
-;; per-row constants, and the background cell is drawn inline.  Each dirty DTT byte
-;; is cleared when it is read.
+;; index and the column come from a per-row constant (rd_row_cell), the BTT
+;; entry and the screen address from the cell index, and the background cell
+;; is drawn inline.  Each dirty DTT byte is cleared when it is read.
 ;;
 ;; IX is saved at entry and restored at exit (the covered-cell code uses
 ;; it); IY is not preserved.  The DTT must lie inside one 256-byte page and
@@ -136,7 +136,6 @@ rd_walk:
 	or (hl)
 	ENDR
 	jr nz,rd_walk_dirty		; some cell of this row is dirty
-rd_walk_next:
 	inc l				; HL -> the next row's first DTT byte
 rd_walk_row:
 	djnz rd_walk
