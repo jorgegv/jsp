@@ -1,8 +1,8 @@
-# Reference screenshots (visual regression baseline)
+# Reference screenshots and trails (regression baseline)
 
-Committed PNG references for the JSP test programs, for eyeball / pixel
-comparison after changes. All captured at a **deterministic frame** so they are
-reproducible.
+Committed references for the JSP test programs: PNG screenshots, all captured
+at a **deterministic frame** so they are reproducible, and the per-step hash
+trails of the stress scenarios.
 
 ## Layout
 
@@ -10,7 +10,21 @@ reproducible.
 - `cpc/pixel/`    — CPC tests, pixel-cell model (the default), `JSP_CELL_MODEL=pixel`
 - `cpc/artifact/` — CPC bottom-line artifact regression (CPCART/1/0/M, see below)
 - `cpc/clip/`     — CPC frame clip regression (CPCCLIP0/M, see below)
-- `zx/`           — ZX Spectrum tests (48K), incl. `test_artifact.png`
+- `cpc/stress/`   — CPC stress scenario trails, one per configuration
+  (`<mode>_<cell model>.trail`, see below)
+- `zx/`           — ZX Spectrum tests (48K), incl. `test_artifact.png`, and the
+  stress trail `test_stress.trail`
+
+What checks each one:
+
+| References                         | Checked by                                    |
+|------------------------------------|-----------------------------------------------|
+| `zx/*.png`                         | `make zx-tests` (AE, 0 = pass)                |
+| `zx/test_stress.trail`             | `make zx-stress`, `make zx-stress-layouts`    |
+| `cpc/artifact/`                    | `make cpc-artifact-check` (run by `cpc-tests`) |
+| `cpc/clip/`                        | `make cpc-clip-check` (run by `cpc-tests`)    |
+| `cpc/stress/`                      | `make cpc-stress`, `make cpc-stress-layouts`  |
+| `cpc/byte/`, `cpc/pixel/`          | no target: compare by eye                     |
 
 The CPC `byte/` and `pixel/` images are **pixel-identical per test** (the cell
 model is internal) — both are kept to document that parity. CPC files are named
@@ -29,9 +43,9 @@ within the wait. (Do NOT use a `TIME_LIMITED` build for screenshots: its `rst 0`
 is the CPC firmware reset, which blanks the screen to blue.)
 
 ```sh
-make <cpc-target> JSP_CELL_MODEL=<byte|pixel>
+make cpc-run-test TEST=<test> MODE=<mode> SHOT=0 JSP_CELL_MODEL=<byte|pixel>
 CAP32_SHOT_OPTS='-O system.limit_speed=0' CAP32_SHOT_WAIT=10 \
-  tools/cap32-shot.sh <NAME>.dsk <NAME>          # shot.png = the F3 dump
+  tools/cap32-shot.sh build/<NAME>.dsk <NAME>    # shot.png = the F3 dump
 cp shot.png tests/refs/cpc/<model>/<NAME>.png
 ```
 
@@ -121,3 +135,17 @@ last frame have the FLASH bit set, so the PNG also depends on the capture frame:
 take it at exactly `ZX_SHOT_FRAMES_test_stress`. If the scenario gets longer,
 raise `ZX_SHOT_FRAMES_test_stress` (at least twice the frame the run ends at)
 and `STRESS_MAX_FRAMES` in the Makefile.
+
+## CPC stress scenario (`cpc/stress/*.trail`)
+
+`tests/cpc/test_cpc_stress.c` is the CPC counterpart of the ZX scenario, run
+under `z88dk-ticks` (`tools/cpc-stress.sh`) in every configuration (mode token
+x cell model, 18 trails). Each trail has the same format as the ZX one.
+`make cpc-stress` compares a fresh run of every configuration with its trail
+and names the first step that differs (`CONFIGS="2:pixel ..."` runs some only);
+`make cpc-stress-layouts` does the same once per link layout. As on the ZX, a
+trail is rewritten only when a rendering change is intended:
+
+```sh
+make cpc-stress STRESS_UPDATE=1    # rewrites cpc/stress/*.trail (CONFIGS= to restrict)
+```
