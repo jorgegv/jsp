@@ -238,7 +238,7 @@ cb_rot_lb:
 
 ;; BC = dst for the kernel
 	MACRO CC_LOAD_DST
-	IFDEF JSP_CELL_MODEL_PIXEL
+	IF JSP_GEOM_COLBYTES > 1
 	ld bc,(cc_dst)
 	ELSE
 	ld bc,cc_scratch
@@ -281,7 +281,7 @@ cc_first_found:
 	;; ---- covered cell: the scratch starts as the BTT tile ----
 	;; The kernels destroy BC: the loop's B and C wait on the stack.
 	push bc
-	IFDEF JSP_CELL_MODEL_PIXEL
+	IF JSP_GEOM_COLBYTES > 1
 	ld a,b				; B0 = col << CELLSHIFT
 	REPT JSP_GEOM_CELLSHIFT
 	add a,a
@@ -318,7 +318,7 @@ cc_record:
 	inc hl				; HL -> +8 kind
 	push de				; the next entry of the list
 
-	IFDEF JSP_CELL_MODEL_PIXEL
+	IF JSP_GEOM_COLBYTES > 1	; pixel model, M1 / M0 (M2 pixel has the byte model's geometry)
 ;; ============================================================
 ;; Pixel-cell model: the cell spans COLBYTES screen byte columns
 ;; [B0 .. B0+COLBYTES-1], B0 = col << CELLSHIFT; the sprite's footprint
@@ -465,7 +465,7 @@ cc_mask_nr:
 	ENDIF
 	ENDIF
 
-	ENDIF			; JSP_CELL_MODEL_PIXEL
+	ENDIF			; JSP_GEOM_COLBYTES > 1
 
 cc_kernel_done:
 
@@ -502,7 +502,7 @@ cc_more_found:
 	jp rd_bg_blit			; then the next dirty cell (rd_bg_done)
 
 	section data_compiler
-	IFDEF JSP_CELL_MODEL_PIXEL
+	IF JSP_GEOM_COLBYTES > 1
 cc_bcol:		db 0		; B0 = first screen byte-column of the cell
 cb_j:			db 0		; sprite column of the byte column
 cb_n:			db 0		; byte columns left in the range

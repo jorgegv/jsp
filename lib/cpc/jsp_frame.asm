@@ -35,9 +35,10 @@
 ;;                          (xrot != 0; MONO: and 2 * cols < 256, so the
 ;;                          column j == w is a transparent spill column)
 ;;   +9 rowgraph(w)         gv + row * cs: set by the redraw for its row
-;;   +11 dj / c0            byte-cell model: cmin - c0, so the sprite column of
-;;                          a cell is col - cmin + dj; pixel-cell model: c0,
-;;                          the footprint's first byte column
+;;   +11 dj / c0            byte-cell model and Mode 2 pixel (one byte column
+;;                          per cell): cmin - c0, so the sprite column of a
+;;                          cell is col - cmin + dj; pixel-cell model in M1 /
+;;                          M0: c0, the footprint's first byte column
 ;;   +12 w                  c1 - c0: the footprint's byte columns are c0 ..
 ;;                          c0 + w (w = cols when rotated, the right border)
 ;;   +13 page               rotation table page: rottbl >> 8 + 2 * xrot - 2
@@ -358,7 +359,7 @@ rb_cols:
 	inc hl
 	inc hl				; +9/10 rowgraph: set by the redraw
 	inc hl
-	IFDEF JSP_CELL_MODEL_PIXEL
+	IF JSP_GEOM_COLBYTES > 1	; pixel model M1 / M0 (M2 pixel: the byte model's dj)
 	ld (hl),e			; +11 c0
 	ELSE
 	ld a,b
