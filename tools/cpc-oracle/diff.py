@@ -8,7 +8,11 @@ harness.asm at 0x1200) run the same call from the same random 64K memory image
 
   - the screen (0xC000-0xFFFF) and the DTT are the same in OLD and NEW
   - IX, SP and AF' at exit are what the harness loaded (0x1234, 0x5000, 0x5AA5)
-    in both: IX and AF' are preserved by every entry point
+    in both: IX and AF' are preserved by every entry point.  Every other
+    register (A, F, BC, DE, HL unless an argument, IY, BC', DE', HL') enters
+    the call with random values, drawn per scenario (and per chain round), the
+    same in OLD and NEW: a library that relies on a register it did not set
+    fails
   - nothing changed outside what the call may change (Image.allowed): the
     screen, the DTT, the stack area 0x4F00-0x4FFF, the library's own smc/data/
     bss, the work tables C owns for the redraw (cpco.WORK_TABLES, exactly their
@@ -67,7 +71,7 @@ class Pair:
         self.old = Image(workdir, oldname, self.cfg)
         self.new = Image(workdir, newname, self.cfg)
         assert self.old.regsize == self.new.regsize
-        for k in ('_jsp_sprite_registry', '_jsp_frame_sprites', '_jsp_cc_row_active', 'arg_sp', 'end_ix'):
+        for k in ('_jsp_sprite_registry', '_jsp_frame_sprites', '_jsp_cc_row_active', 'arg_sp', 'end_ix', 'reg_af'):
             assert self.old.syms[k] == self.new.syms[k]
         self.base = cpco.base_memory(self.cfg, self.old.syms)
         self.unch = {}
@@ -128,6 +132,7 @@ class Pair:
         so = self.old.syms
         ob, nb = cpco.with_code(mem, self.old), cpco.with_code(mem, self.new)
         why, depth, t_old, t_new = [], 0, 0, 0
+        self.set_regs(rng, (ob, nb))
         if op in ('redraw', 'chain'):
             rounds = 4 if op == 'chain' else 1
             intr = rng.randint(300, 20000) if ints else 0
@@ -145,6 +150,7 @@ class Pair:
                 if k + 1 < rounds:
                     ob, nb = bytearray(oa), bytearray(na)
                     self.mutate(rng, sc, (ob, nb))
+                    self.set_regs(rng, (ob, nb))
             return why, depth, t_old / rounds, t_new / rounds
         # defer
         entry = self.setup_defer(rng, sc, (ob, nb))
@@ -154,6 +160,13 @@ class Pair:
         if why:
             why.insert(0, entry)
         return why, max(self.stack_depth(nb, na), self.stack_depth(ob, oa)), to, tn
+
+    def set_regs(self, rng, mems):
+        """random entry registers (reg_af .. reg_hl2: 16 bytes), the same in both images"""
+        a = self.old.syms['reg_af']
+        regs = bytes(rng.getrandbits(8) for _ in range(16))
+        for m in mems:
+            m[a:a + 16] = regs
 
     def mutate(self, rng, sc, mems):
         """the same public-API-like changes to both images between two redraws:
