@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-JSP (Jorge's Sprite Library) is an experimental sprite and background tile management library for the ZX Spectrum, built with the Z88DK toolchain (C + Z80 Assembly). It implements the same algorithms as SP1 but with ~6 KB less memory overhead. See `doc/SP1-COMPARISON.md` and `doc/ENGINE.md` for design rationale.
+JSP (Jorge's Sprite Library) is an experimental sprite and background tile management library for the ZX Spectrum and the Amstrad CPC, from one API (`include/jsp.h`), built with the Z88DK toolchain (C + Z80 Assembly). It implements the same algorithms as SP1 but with ~6 KB less memory overhead. See `doc/SP1-COMPARISON.md` and `doc/ENGINE.md` for design rationale.
 
 ## Build Commands
 
@@ -92,7 +92,7 @@ byte/pixel `.dsk` archive).
 
 ## Code Structure
 
-- `lib/` — Library source files (C and Z80 ASM)
+- `lib/` — Library source files (C and Z80 ASM): `lib/*` is shared by both platforms; `lib/zx/` and `lib/cpc/` hold the per-platform layer (redraw, per-frame precompute, deferred sprite ops, kernels): the `zx-*` targets build `lib/zx/`, the `cpc-*` targets build `lib/cpc/` with `-DJSP_TARGET_CPC`
 - `include/jsp.h` — Public API (single header)
 - `main.c` — Test harness
 - `demos/zx/` — ZX showcase demo (most sprites at a locked frame rate)
@@ -107,7 +107,8 @@ drawing/moving a sprite only updates its descriptor and marks cells dirty;
 sprite state. Nothing is baked, so overlapping/moving/animated sprites
 render correctly (SP1-equivalent semantics).
 
-The engine manages four memory tables:
+The engine manages four memory tables (sizes for the ZX's 32x24 cells; the
+CPC sizes them to its own grid, and has no attribute RAM, so its BAT is unused):
 
 | Table                            | Size   | Purpose                                                                                                       |
 |----------------------------------|--------|---------------------------------------------------------------------------------------------------------------|
@@ -124,14 +125,20 @@ screen during `jsp_redraw`.
    the sprite descriptor and mark old/new footprint cells dirty. Sprites
    self-register in a bounded registry on first draw/move.
 2. `jsp_redraw()` — single-pass, flicker-free. `jsp_redraw_begin()` first
-   precomputes each active sprite's footprint rectangle + compositing
-   constants into `jsp_frame_sprites[]`. The asm DTT-walk then visits each
-   dirty cell: a foreground or uncovered cell is blitted straight from BTT +
-   BAT (the common case — no scratch); a sprite-covered cell goes to the asm
-   helper `jsp_redraw_covered_cell()`, which builds the final image in an
-   8-byte scratch (BTT tile + every covering sprite in z-order) and writes it
-   with one store. Each cell is written exactly once — no intermediate
-   background-only state. The walk clears each DTT byte as it reads it.
+   precomputes each active sprite's visible rectangle (footprint cut to the
+   screen and to its clip rectangle) + compositing constants into one frame
+   entry (ZX: `jsp_zx_frames[]`). The asm walk then goes over the DTT a row
+   at a time, clearing each dirty DTT byte as it reads it; for a dirty row
+   with sprites it first builds the row's sprite list, in z-order (on the ZX
+   the row below reuses it when no sprite starts or ends between them). A
+   foreground or uncovered dirty cell is blitted straight from its BTT tile
+   (plus its BAT attribute on the ZX; the common case — no scratch). On the
+   ZX a cell covered by one sprite is drawn straight to the screen
+   (`lib/zx/jsp_draw_direct.asm`); in a cell covered by several
+   (`lib/zx/jsp_covered.asm`) a LOAD1 top sprite is drawn alone, and a MASK2
+   one is drawn to the screen over an 8-byte scratch where the sprites below
+   it were composited over the BTT tile. Each screen byte is written
+   exactly once — no intermediate background-only state.
 
 **Foreground tiles**: `jsp_draw_foreground_tile()` stores the tile in BTT,
 sets the FTT bit and marks the cell dirty. `jsp_redraw` blits foreground
@@ -151,11 +158,12 @@ E840-EB3F  BAT (768 bytes)
 ```
 
 **Key implementation files**:
-- `lib/zx/jsp_redraw.asm` — Single-pass flicker-free redraw: the DTT-walk hot loop, with the inline background-cell blit (assembly)
+- `lib/zx/jsp_redraw.asm` — Single-pass flicker-free redraw: the row-by-row DTT walk, the per-row sprite lists, the inline background-cell blit (assembly)
 - `lib/zx/jsp_frame.asm` — `jsp_redraw_begin()` (per-frame per-sprite precompute) (assembly)
 - `lib/zx/jsp_covered.asm` — cells covered by several sprites: the sprites below the top one are composited into a scratch, then the top sprite is drawn straight to the screen (assembly)
 - `lib/zx/jsp_draw_direct.asm` — direct-to-screen MASK2/LOAD1 kernels (rotated, border, x-aligned); a cell with one sprite is drawn by these alone
-- `lib/jsp_sprite_c.c` — Deferred draw/move/park, sprite registry, type wrappers
+- `lib/zx/jsp_sprite_defer.asm` — Deferred draw/move/park and DTT rectangle marking (assembly)
+- `lib/jsp_sprite_c.c` — Sprite registry, type and frame wrappers of the deferred ops, clip rectangle
 - `lib/jsp_tile.c` — Background/foreground tile placement (deferred)
 - `lib/jsp_color.c` — `jsp_apply_sprite_color()`: writes sprite attributes, skipping FTT-protected cells
 - `lib/jsp_pool.c` — Dynamic sprite allocation

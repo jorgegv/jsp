@@ -14,7 +14,7 @@
 #include "jsp_target.h"
 #include "jsp_config.h"
 
-// JSP data block placement (compile-time); the names refer to the Z80's
+// ZX: JSP data block placement (compile-time); the names refer to the Z80's
 // 16K memory slots.  Define JSPDATA_SLOT2 to put the JSP data block in
 // slot 2 (0xA840-0xBFFF), keeping slot 3 (0xC000-0xFFFF) free of JSP
 // data; the default JSPDATA_SLOT3 places it at 0xE840-0xFFFF.  Both
@@ -38,7 +38,8 @@
 
 // initialize engine, set default background tile and default attribute
 void jsp_init( uint8_t *default_bg_tile, uint8_t default_attr );
-// redraw dirty parts of screen (three-pass recompositing)
+// redraw dirty parts of screen (single pass: each dirty cell is recomposited
+// from the tables and the live sprites, and written once)
 void jsp_redraw( void );
 
 /////////////////////////////////////////
@@ -88,8 +89,9 @@ struct jsp_sprite_s {
     // pointer to pixel data - can be changed at any moment (animation, etc.)
     uint8_t *pixels;	// ofs: ZX +5 / CPC +6
 
-    // sprite type (16 bits) - pointer to table of drawing functions,
-    // handled automatically by the jsp_*_mask2 / jsp_*_load1 wrappers
+    // sprite type (16 bits) - pointer to a type tag (JSP_TYPE_MASK2 / _LOAD1,
+    // and JSP_TYPE_IMASK in the CPC IMASK modes), handled automatically by the
+    // jsp_*_mask2 / jsp_*_load1 (/ jsp_*_imask) wrappers
     uint8_t *type_ptr;	// ofs: ZX +7 / CPC +8
 
     // sprite colour attribute applied each frame (0 = no colour management)
@@ -161,7 +163,8 @@ void jsp_sprite_free( struct jsp_sprite_s *sp ) __z88dk_fastcall;
 
 // Set the colour applied to all sprite cells each frame.
 void jsp_sprite_set_color( struct jsp_sprite_s *sp, uint8_t color, uint8_t color_mask );
-// Write colour to attribute memory for the sprite's current cell positions.
+// Write colour to attribute memory for the sprite's current cell positions
+// (ZX; a no-op on the CPC, which has no attribute RAM).
 void jsp_apply_sprite_color( struct jsp_sprite_s *sp );
 
 // Text print context
@@ -328,7 +331,7 @@ void jsp_dtt_mark_clean( uint8_t row, uint8_t col ) __smallc __z88dk_callee;
 uint8_t jsp_dtt_is_dirty( uint8_t row, uint8_t col ) __smallc __z88dk_callee;
 
 // mark every cell of the inclusive rectangle [r0..r1] x [c0..c1] dirty
-// (clamped to the 24x32 screen)
+// (clamped to the screen's cell grid: 24x32 on the ZX)
 void jsp_dtt_mark_rect( uint8_t r0, uint8_t c0, uint8_t r1, uint8_t c1 )
     __smallc __z88dk_callee;
 
