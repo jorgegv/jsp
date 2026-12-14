@@ -19,12 +19,14 @@ import os
 import re
 import shutil
 import sys
+import random
 import time
 
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 import cpco
 import diff
+import gen
 import oracle
 
 # a mutant that loops would otherwise run to the 2e9 T default counter
@@ -42,6 +44,8 @@ P0 = '0:pixel'      # Model B, Mode 0 (4 byte-columns per cell, row-padded DTT)
 # {'kf': {k...}}: those whose jsp_frame_sprites boundary falls after k bytes;
 # {'obj': (label, {k...})}: those whose pad puts that data object of the
 # library across a boundary after its first k bytes.
+# {'second_scan': (kf, kind)}: instead of the plan, second_scan()'s fixed
+# scenario at registry 20 (see there).
 MUTANTS = [
     # ---- jsp_redraw.asm: DTT walk (stage C1: row skip, walk in registers,
     # DTT cleared as read, inline background cell, FTT split) ----
@@ -282,12 +286,12 @@ MUTANTS = [
     # jsp_draw_direct.asm) ----
     ('t10-second-always', 'jsp_covered.asm', [(r'jp z,dc_single', 'jp dc_single', 1)], [A, P1]),
     ('t10-second-eq', 'jsp_covered.asm', [(r'jr c,cc_second_found', 'jr z,cc_second_found', 1)], [A, P0]),
-    # (no 8-bit-step mutants of cc_second's scan: a wrong pointer there sends
-    # the scan through other memory until something looks like a covering
-    # entry, and the cell takes the scratch path, which draws the same image;
-    # all three of them, t10-first-link-inc-l, t10-second-inc-l and
-    # t10-second-link-inc-l, survived the run in the layouts that put the step
-    # across the boundary, kf 5 / 6 / 7 and 21 / 22 / 23)
+    # 8-bit steps inside the entries cc_second's scan reads; at registry 16
+    # (the plan's) they survive, so they run second_scan()'s scenario instead
+    # (the C4 review's)
+    ('t10-first-link-inc-l', 'jsp_covered.asm', [(r'(\tpush hl\t+; HL -> the first one.s ncols \(\+5\)\n\t)inc hl', r'\1inc l', 1)], [A, P1], {'second_scan': (6, 'A')}),
+    ('t10-second-inc-l', 'jsp_covered.asm', [(r'(cc_second:\n\tld a,b\n\tsub \(hl\)\t+; col - cmin\n\t)inc hl', r'\1inc l', 1)], [A, P1], {'second_scan': (5, 'B')}),
+    ('t10-second-link-inc-l', 'jsp_covered.asm', [(r'(jr c,cc_second_found\n\tinc hl\n\tld a,\(hl\)\n\t)inc hl', r'\1inc l', 1)], [A, P1], {'second_scan': (7, 'B')}),
     # the C2 review's: the skip path of the scan for further covering entries
     ('spr-more-link-inc-l', 'jsp_covered.asm', [(r'(jr c,cc_more_found\n\tinc hl\n\tld a,\(hl\)\n\t)inc hl', r'\1inc l', 1)], [A, P1], {'kf': {7, 23}}),
     ('mono-more-link-inc-l', 'jsp_covered_mono.asm', [(r'(jr c,cc_more_found\n\tinc hl\n\tld a,\(hl\)\n\t)inc hl', r'\1inc l', 1)], ['1_mono:byte', '1_mono:pixel'], {'kf': {7, 23}}),
@@ -412,6 +416,71 @@ def select(lays, out, cfg, sel):
     return keep
 
 
+SCAN_REG = 20
+
+
+def second_scan(out, src, msrc, cfg, kf, kind):
+    """The C4 review's scenario for the 8-bit steps of cc_second's scan: the
+    mismatches (a list, empty if none) of one redraw of NEW = msrc against
+    OLD = src, both at registry SCAN_REG with jsp_frame_sprites' page
+    boundary after kf bytes.  With a registry of 17 or more, frame entries k
+    and k + 16 share a page offset, so a wrong 8-bit step inside entry 16
+    reads entry 0's fields: a real link, left by an earlier row's list (from
+    random bytes, the plan's, the scan nearly always finds some "covering
+    entry" and takes the scratch path, which draws the same image).  Sprites
+    0 and 1 are on row 0 (entry 0 -> entry 1 -> end); sprites 16 and 17
+    overlap one cell on row 5; kind 'B' adds sprite 2 over that cell and
+    moves sprite 16 elsewhere on the row.  A mutant that follows entry 0's
+    link reaches the end marker and draws the two-sprite cell with one."""
+    lay = (1, kf, 1, 0)
+    tag = '%s_%d' % (cfg.replace(':', '_'), kf)
+    oracle.build(out, 'sold_' + tag, src, cfg, SCAN_REG, lay)
+    oracle.build(out, 'smut_' + tag, msrc, cfg, SCAN_REG, lay)
+    pair = diff.Pair(out, 'sold_' + tag, 'smut_' + tag, cfg, 1)
+    c = pair.cfg
+    sc = gen.make(c, pair.old, pair.base, 1, 'nosprites')
+    m, s = sc.mem, pair.old.syms
+    ppb = c.ppb if c.cm == 'byte' else 8            # pixels per cell
+
+    def cx(col):                                    # a cell column's x, rotated when it can be
+        return col * ppb + max(1, ppb // 2) if c.ppb > 1 else col * ppb
+    pos = {0: (0, 0), 1: (12 * ppb, 0)}
+    for i in range(2, 16):
+        pos[i] = ((4 * (i - 2) % (c.cols - 4)) * ppb, 160)
+    for i in (18, 19):
+        pos[i] = ((10 * i % (c.cols - 4)) * ppb, 176)
+    x = c.cols // 2
+    if kind == 'A':
+        pos[16] = (cx(x), 40)
+    else:
+        pos[2] = (cx(x), 40)
+        pos[16] = (cx(x + 10), 40)
+    pos[17] = (cx(x) + 1, 40)
+    p = cpco.STRUCT_LO
+    tm = s['_JSP_TYPE_IMASK'] if c.imask else s['_JSP_TYPE_MASK2']
+    for i in range(SCAN_REG):                       # 1x1-cell sprites, active and visible
+        m[p + 0], m[p + 1] = 1, 1
+        sc.put16(p + 2, pos[i][0])
+        m[p + 4], m[p + 5] = pos[i][1], 0x07
+        sc.put16(p + 6, 0x7000 + 0x80 * i)
+        sc.put16(p + 8, tm)
+        m[p + 10], m[p + 11] = 0, 0
+        sc.put16(p + 12, 0)
+        sc.put16(s['_jsp_sprite_registry'] + 2 * i, p)
+        p += 16
+    m[s['_jsp_sprite_registry_count']] = SCAN_REG
+    for i in range(c.dtt_bytes):
+        m[cpco.DTT + i] = sc.valid_mask(i)
+        m[cpco.FTT + i] = 0
+    ob, nb = cpco.with_code(m, pair.old), cpco.with_code(m, pair.new)
+    pair.set_regs(random.Random(7), (ob, nb))
+    oa, _ = cpco.run(ob, s['entry_redraw'], s['entry_halt'], pair.tmp, 'old')
+    na, _ = cpco.run(nb, pair.new.syms['entry_redraw'], pair.new.syms['entry_halt'], pair.tmp, 'new')
+    why = []
+    pair.compare('redraw', ob, oa, nb, na, why)
+    return why
+
+
 class LazyPairs:
     """The pairs of a configuration, one per harness layout, each built when a
     scenario first runs in it (most mutants are caught before most are used)."""
@@ -475,7 +544,17 @@ def main():
         msrc = os.path.join(a.out, 'src')
         err = apply(a.src, msrc, fname, edits)
         verdict = None
-        if not err:
+        if not err and sel and 'second_scan' in sel[0]:
+            for cfg in cfgs:
+                try:
+                    why = second_scan(a.out, a.src, msrc, cfg, *sel[0]['second_scan'])
+                except SystemExit:
+                    err = 'mutated build failed for %s' % cfg
+                    break
+                if why:
+                    verdict = 'CAUGHT    %-13s second_scan: %s' % (cfg, '; '.join(why[:2]))
+                    break
+        elif not err:
             for cfg in cfgs:
                 try:        # the layouts of the mutated library (its probe build)
                     lays, first = oracle.layouts(a.out, msrc, cfg, 16)
