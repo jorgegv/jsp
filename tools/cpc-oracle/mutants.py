@@ -201,19 +201,17 @@ MUTANTS = [
     # layout: MONO tile expand, an 8-bit step into cc_scratch
     ('v-mono-mte-inc-e', 'jsp_covered_mono.asm', [(r'(mte_hi:\n\tld a,\(hl\)\n\tand 0xF0\n\tld \(de\),a\n\tinc hl\n\t)inc de', r'\1inc e', 1)], ['1_mono:pixel', '1_mono:byte']),
     ('v-imask-nr-inc-e', 'jsp_draw_imask.asm', [(r'(ld a,\(de\)\t+; G = graph \(no shift\)\n\t)inc de', r'\1inc e', 1)], ['1_imask:byte', '0_imask:pixel']),
-    ('v-markrect-b-entry', 'jsp_sprite_defer.asm', [(r'(\tld \(mr_r0\),a\n)\tcall mark_rect_core\n(\tld hl,\(defer_ret\))', r'\1\tld a,b\n\tor a\n\tcall z,mark_rect_core\n\2', 1)], [A, P1]),
+    # (stage C3: v-markrect-b-entry, v-defer-afx and v-d-clip-c1-under rewritten
+    # for the new jsp_sprite_defer.asm, same categories)
+    ('v-move-entry-b', 'jsp_sprite_defer.asm', [(r'(_jsp_move_sprite:\n)', r'\1\tbit 7,b\n\tjp nz,_jsp_draw_sprite\n', 1)], [A, P1]),
     ('v-rb-below-sp', 'jsp_frame.asm', [(r'(\tpush hl\t+; save frame-entry pointer\n)(\tld hl,\(rb_regptr\))', r'\1\tpop hl\n\2', 1),
                                         (r'\tpop hl(\t+; restore frame-entry pointer\n\tpush de)', r'\tdec sp\n\tdec sp\n\tpop hl\1', 1)], [A, P1]),
     ('v-defer-afx', 'jsp_sprite_defer.asm', [(r'(_jsp_move_sprite:\n)', "\\1\tld a,1\n\tex af,af'\n", 1),
-                                             (r'(_jsp_draw_sprite:\n)', "\\1\txor a\n\tex af,af'\n", 1),
-                                             (r'\tpop hl\n\tld a,l\n\tld \(defer_ypos\),a\n', '\tpop hl\n\tld (defer_ypos),hl\n', 1),
-                                             (r'\tpop hl\n\tld a,l\n\tld \(defer_ypos\),a\n', '\tpop hl\n\tld (defer_ypos),hl\n', 1),
-                                             (r'\tld a,1\n\tld \(defer_ismove\),a\n(\tjr defer_body)', r'\1', 1),
-                                             (r'\txor a\n\tld \(defer_ismove\),a\n', '', 1),
-                                             (r'(defer_body:\n)', "\\1\tex af,af'\n\tld (defer_ismove),a\n", 1)], [A, P1]),
+                                             (r'\tjp nz,defer_place(\t+; +return)', "\tex af,af'\n\txor a\n\tex af,af'\n\tjp nz,mv_flags\\1", 1),
+                                             (r'(\tjr z,defer_uninit\t+;.*\n)', "\\1\tex af,af'\n\tor a\n\tex af,af'\n\tjp z,defer_place\n", 1)], [A, P1]),
     ('v-f-clip-top-1', 'jsp_frame.asm', [(r'(ld a,\(rb_r0\)\n\t)(cp \(hl\)\t+; r0 < row)', r'\1inc a\n\t\2', 1)], [A, P1]),
     ('v-cc-clip-bottom-1', 'jsp_covered.asm', [(r'(add a,\(hl\)\t+; A = rect->row \+ height\n\tld d,a\n\tld a,\(cc_row\)\n\t)cp d', r'\1inc a\n\tcp d', 1)], [A, P1]),
-    ('v-d-clip-c1-under', 'jsp_sprite_defer.asm', [(r'\tld a,c\n(\tld \(mr_c1\),a)', r'\tld a,c\n\tdec a\n\1', 1)], [A, P1]),
+    ('v-d-clip-c1-under', 'jsp_sprite_defer.asm', [(r'(\tcp c\t+; if \( c1 > cc1 \) c1 = cc1;\n\tjr nc,mark_rect_core\n)\tld c,a', r'\1\tdec a\n\tld c,a', 1)], [A, P1]),
     # a 9th write of the Model A blit that lands in page 0 only (0x0000-0x002F)
     ('v-blit-page0', 'jsp_screen.asm', [(r'(\tdjnz tile_line\n)\tret', r'\1\tld a,d\n\tor a\n\tret nz\n\tld a,e\n\tcp 0x30\n\tret nc\n\tld (de),a\n\tret', 1)], [A, '1:byte']),
     ('v-m0fast-xrot', 'jsp_cpc_geom.inc', [(r'(IFDEF CPC_MODE0_FAST\n\tdefc JSP_PPB_SHIFT = 1\n\tdefc JSP_XROT_MASK = )0', r'\g<1>1', 1)], ['0_fast:pixel', '0_fast:byte']),
