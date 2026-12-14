@@ -25,7 +25,7 @@ CPC.
 |-------|-------------------------------------------------------------------------------|---------|
 | C0    | Measurement tooling, correctness anchors, baseline, analysis, plan           | done    |
 | C1    | Dirty-table walk and background cells (T1-T5)                                 | done, reviewed, merged |
-| C2    | Covered-cell path: row lists, folded clip, frame entry, register kernels (T6-T9, T14, X3) | done (`opt-cpc-c2`) |
+| C2    | Covered-cell path: row lists, folded clip, frame entry, register kernels (T6-T9, T14, X3) | done, reviewed, merged |
 | C3    | Deferred operations (T12, T13, T13b, X6)                                      | done, reviewed, merged |
 | C4    | Direct-to-screen kernels (T10), BAT dropped (X1), memory recovery (T15)       | planned |
 | C5    | Multi-sprite cells, Model B blit, MONO expansion (T11, X4, X5)                | planned |
