@@ -40,33 +40,12 @@
 ;;       uint8_t attr, covered = 0;
 ;;       n = number of records of the list, end marker aside, with
 ;;           (uint8_t)( L0 - rec[ 0 ] ) < rec[ 1 ];
-;;       if ( n == 1 ) {                         // dc_single_ixl: the same cell,
-;;           single_sprite_cell( row, col, f, L0 - rec[ 0 ] );  // without the
-;;           return;                             // scratch
-;;       }
-;;       for ( ;; rec += 4 ) {
-;;           if ( (uint8_t)( L0 - rec[ 0 ] ) >= rec[ 1 ] )
-;;               continue;                       // column not in the record
-;;           if ( !rec[ 2 ] )
-;;               break;                          // end marker
-;;           f = (cell part *)( rec[ 2 ] << 8 | rec[ 3 ] );
-;;           if ( !covered ) {                   // first covering sprite
-;;               covered = 1;
-;;               attr = jsp_bat[ cell ];
-;;               memcpy( cc_scratch, jsp_btt[ cell ], 8 );
-;;           }
-;;           // every covering sprite, in z-order: a lower sprite's colour
-;;           // survives under an upper one with colour 0 or a partial mask
-;;           attr = ( attr & f->cm ) | f->pre;
-;;           composite_record( f, (uint8_t)( L0 - rec[ 0 ] ) );   // cc_record
-;;       }
-;;       if ( !covered ) {
+;;       if ( n == 0 )
 ;;           background_cell( row, col );        // rd_bg_cell
-;;           return;
-;;       }
-;;       for ( n = 0; n < 8; n++ )
-;;           *screen_address( row, col, n ) = cc_scratch[ n ];
-;;       *attribute_address( row, col ) = attr;
+;;       else if ( n == 1 )                      // dc_single_ixl: no scratch
+;;           single_sprite_cell( row, col, f, L0 - rec[ 0 ] );
+;;       else
+;;           multi_sprite_cell( row, col );      // cc_multi, below
 ;;   }
 
 	section code_compiler
@@ -87,8 +66,6 @@
 	extern dk_mask2_n
 
 	public rd_sprn_bits
-	public cc_scratch		; compositing buffer; the jsp_draw_* kernels
-					; address it absolutely (see those files)
 
 	extern RD_BAT_LO		; low byte of _jsp_bat (lib/zx/jsp_redraw.asm;
 					; asserted in lib/jsp_data.c)

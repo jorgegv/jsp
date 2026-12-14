@@ -337,11 +337,14 @@ void jsp_ftt_mark_fg( uint8_t row, uint8_t col ) __smallc __z88dk_callee;
 void jsp_ftt_mark_bg( uint8_t row, uint8_t col ) __smallc __z88dk_callee;
 uint8_t jsp_ftt_is_fg( uint8_t row, uint8_t col ) __smallc __z88dk_callee;
 
+#ifndef JSP_TARGET_ZX
+// CPC only (lib/cpc/jsp_screen.asm; the ZX redraw draws its cells inline)
 // draw 8x8 tile to screen
 void jsp_draw_screen_tile( uint8_t row, uint8_t col, uint8_t *pix ) __smallc __z88dk_callee;
 
 // draw 8x8 tile to screen with attribute
 void jsp_draw_screen_tile_attr( uint8_t row, uint8_t col, uint8_t *pix, uint8_t attr ) __smallc __z88dk_callee;
+#endif
 
 // some utility functions
 void jsp_memzero( void *dst, uint16_t numbytes ) __smallc __z88dk_callee;
