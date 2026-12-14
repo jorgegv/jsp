@@ -12,12 +12,18 @@ sprite library's observable semantics (see `doc/legacy/RECOMPOSITE-REDESIGN.md`
 for the full rationale).
 
 The model, the tables and the public API (`include/jsp.h`) are the same on
-the ZX Spectrum and on the Amstrad CPC: one program source builds for both.
-The code in `lib/` is shared; the redraw, the per-frame precompute, the
-deferred sprite operations and the drawing kernels are per platform, in
-`lib/zx/` or `lib/cpc/` (the Makefile builds `lib/$(JSP_TARGET)/`).  The
-sections below describe the ZX implementation; the last section,
-"AMSTRAD CPC TARGET", says where the CPC differs.
+the ZX Spectrum and on the Amstrad CPC: a program makes the same API calls
+on both.  It still adapts to each platform: the cell grid (32x24 on the
+ZX; on the CPC 80/40/20x25 in Modes 2/1/0 with the default cell model), the
+assets (converted per platform and mode), the screen set-up (the CPC needs
+its mode and palette set) and colour (sprite colour is a no-op on the CPC);
+the `_imask` sprite calls exist only in the CPC IMASK modes.  The code in
+`lib/` is shared; the redraw, the per-frame precompute, the deferred sprite
+operations and the drawing kernels are per platform: the `zx-*` targets
+build `lib/zx/`, the `cpc-*` targets build `lib/cpc/` with
+`-DJSP_TARGET_CPC` (see the CPC section).  The sections below describe the
+ZX implementation; the last section, "AMSTRAD CPC TARGET", says where the
+CPC differs.
 
 ## ENGINE MEMORY AREAS
 
@@ -50,8 +56,8 @@ map below), with the program area and free RAM contiguous below it.
   (graphics only) format.
 
 - A sprite descriptor (`struct jsp_sprite_s`: 13 bytes on the ZX, 14 on the
-  CPC, whose X coordinate is 16-bit) holding size,
-  position, flags, pixel pointer, type, colour and an optional clip rect.
+  CPC, whose X coordinate is 16-bit) holding size, position, flags, pixel
+  pointer, type, colour and an optional clip rect.
   No drawing buffer is needed: sprites composite straight to the screen.
 
 - All sprites that must appear on screen are kept in a small bounded
@@ -154,9 +160,10 @@ most once per redraw).  Then, for each dirty cell of the row:
   `lib/zx/jsp_draw_direct.asm` with the scratch as its background.
 
 The cell code of a row is chosen when its list is ready: background only
-(no record), one record, records that share no column (the first record
-that holds a cell's column is its only sprite), or the general loop that
-counts the sprites of each cell.
+(no record), one record, 2 to 3 records (`RD_DJ_MAX`) that share no column
+(the first record that holds a cell's column is its only sprite), or the
+general loop that counts the sprites of each cell (records that share a
+column, and every list of more than 3 records, untested).
 
 Compositing in z-order means sprite B over sprite A produces `bg+A+B`.
 Foreground cells show only their BTT tile, so sprites pass *behind*
@@ -178,9 +185,11 @@ next cell.
   restores it; the cell code uses it).
 - `IY` is not preserved: see below.
 - The alternate `BC'`/`DE'`/`HL'` set is used inside `jsp_redraw()` (by
-  `jsp_redraw_begin()` and by the build of the row lists): an interrupt
-  routine that can run during `jsp_redraw()` must preserve it.  `AF'` is
-  never used by the library.
+  `jsp_redraw_begin()`, the build and the reuse of the row lists, the
+  change map and the shared-column test): an interrupt routine that can run
+  during `jsp_redraw()` must preserve it.  `jsp_redraw()` does not restore
+  it for its caller either: a program that returns to BASIC must save `HL'`
+  around it.  `AF'` is never used by the library.
 - Do not call JSP functions from an interrupt routine that can interrupt
   other JSP calls: marking a cell dirty is a read-modify-write of the DTT
   (`jsp_dtt_mark_dirty()` even patches its own code), and `jsp_redraw()`

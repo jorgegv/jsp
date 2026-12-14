@@ -92,7 +92,7 @@ byte/pixel `.dsk` archive).
 
 ## Code Structure
 
-- `lib/` — Library source files (C and Z80 ASM): `lib/*` is shared by both platforms; `lib/zx/` and `lib/cpc/` hold the per-platform layer (redraw, per-frame precompute, deferred sprite ops, kernels), selected by `JSP_TARGET`
+- `lib/` — Library source files (C and Z80 ASM): `lib/*` is shared by both platforms; `lib/zx/` and `lib/cpc/` hold the per-platform layer (redraw, per-frame precompute, deferred sprite ops, kernels): the `zx-*` targets build `lib/zx/`, the `cpc-*` targets build `lib/cpc/` with `-DJSP_TARGET_CPC`
 - `include/jsp.h` — Public API (single header)
 - `main.c` — Test harness
 - `demos/zx/` — ZX showcase demo (most sprites at a locked frame rate)
@@ -131,12 +131,13 @@ screen during `jsp_redraw`.
    at a time, clearing each dirty DTT byte as it reads it; for a dirty row
    with sprites it first builds the row's sprite list, in z-order (on the ZX
    the row below reuses it when no sprite starts or ends between them). A
-   foreground or uncovered dirty cell is blitted straight from BTT + BAT
-   (the common case — no scratch). On the ZX a cell covered by one sprite is
-   drawn straight to the screen (`lib/zx/jsp_draw_direct.asm`); a cell
-   covered by several has the sprites below the top one composited into an
-   8-byte scratch over the BTT tile, and the top one drawn to the screen
-   over that scratch (`lib/zx/jsp_covered.asm`). Each screen byte is written
+   foreground or uncovered dirty cell is blitted straight from its BTT tile
+   (plus its BAT attribute on the ZX; the common case — no scratch). On the
+   ZX a cell covered by one sprite is drawn straight to the screen
+   (`lib/zx/jsp_draw_direct.asm`); in a cell covered by several
+   (`lib/zx/jsp_covered.asm`) a LOAD1 top sprite is drawn alone, and a MASK2
+   one is drawn to the screen over an 8-byte scratch where the sprites below
+   it were composited over the BTT tile. Each screen byte is written
    exactly once — no intermediate background-only state.
 
 **Foreground tiles**: `jsp_draw_foreground_tile()` stores the tile in BTT,

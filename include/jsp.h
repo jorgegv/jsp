@@ -89,8 +89,9 @@ struct jsp_sprite_s {
     // pointer to pixel data - can be changed at any moment (animation, etc.)
     uint8_t *pixels;	// ofs: ZX +5 / CPC +6
 
-    // sprite type (16 bits) - pointer to a type tag (JSP_TYPE_MASK2 / _LOAD1),
-    // handled automatically by the jsp_*_mask2 / jsp_*_load1 wrappers
+    // sprite type (16 bits) - pointer to a type tag (JSP_TYPE_MASK2 / _LOAD1,
+    // and JSP_TYPE_IMASK in the CPC IMASK modes), handled automatically by the
+    // jsp_*_mask2 / jsp_*_load1 (/ jsp_*_imask) wrappers
     uint8_t *type_ptr;	// ofs: ZX +7 / CPC +8
 
     // sprite colour attribute applied each frame (0 = no colour management)
