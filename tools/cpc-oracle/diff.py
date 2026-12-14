@@ -238,6 +238,8 @@ class Pair:
         clipall = sc.k.kind == 'clipall'
         if clipall:                     # the operations that clip
             op = rng.choice(['entry_move', 'entry_move', 'entry_draw'])
+        if sc.k.kind == 'samefp':       # mostly moves
+            op = rng.choice(['entry_move'] * 6 + ['entry_draw', 'entry_park'])
         if clipall or rng.random() < 0.5:   # a clean DTT: every cell the operation marks shows
             for m in mems:
                 m[DTT:DTT + c.dtt_bytes] = bytes(c.dtt_bytes)
@@ -252,9 +254,36 @@ class Pair:
                 cl = w16(sc.mem, sp + 12)
                 if cl:
                     m[cl:cl + 4] = sc.mem[cl:cl + 4]
+        if sc.k.kind == 'samefp' and op == 'entry_move' and rng.random() < 0.9:
+            for m in mems + (sc.mem,):  # a move of an active sprite: the old footprint counts
+                m[sp + 5] |= 0x03
         x = rng.choice([rng.randint(0, c.width + 32), rng.randint(0, 0xFFFF), c.width - rng.randint(0, 24)])
         y = rng.choice([rng.randint(0, 215), rng.randint(0, 255), rng.randint(0, 24) * 8])
-        if rng.random() < 0.3:      # a small move: the footprint may stay
+        r = rng.random() if sc.k.kind == 'samefp' else 1.0
+        if r < 0.15:
+            # x moved by a multiple of 256 pixels, y kept: the first byte
+            # column changes in its high bits only (or wraps to the same one);
+            # one of the two positions has x < 256, which is on the screen
+            # (but in Mode 0 for x >= 160)
+            a, b = rng.randint(0, 255), rng.randint(0, 255) + 256 * rng.randint(1, 8)
+            b = (b & 0xFF00) | (a & 0xFF)
+            xo, x = (a, b) if rng.random() < 0.5 else (b, a)
+            for m in mems + (sc.mem,):
+                m[sp + 2], m[sp + 3] = xo & 0xFF, xo >> 8
+            y = sc.mem[sp + 4]
+        elif r < 0.9:
+            # a move within about a cell: the footprint stays or just changes
+            # (first byte or cell column, the y alignment class, the cell row)
+            cw = 8 if c.cm == 'pixel' else c.ppb
+            xo = w16(sc.mem, sp + 2)
+            if rng.random() < 0.5:      # within the same cell column
+                x = (xo & ~(cw - 1)) | rng.randint(0, cw - 1)
+            else:
+                x = (xo + rng.randint(-cw - 1, cw + 1)) & 0xFFFF
+            # (y: kept, or moved a little; up by 1-7 from an aligned y adds a
+            # row above that the old footprint does not have)
+            y = (sc.mem[sp + 4] + rng.choice([0, 0, 0, rng.randint(-9, 9), -rng.randint(1, 7)])) & 0xFF
+        elif rng.random() < 0.3:    # a small move: the footprint may stay
             x = (w16(sc.mem, sp + 2) + rng.randint(-3, 3)) & 0xFFFF
             y = (sc.mem[sp + 4] + rng.randint(-3, 3)) & 0xFF
         cl = w16(sc.mem, sp + 12)
@@ -316,7 +345,7 @@ def main():
     ap.add_argument('--new', required=True)
     ap.add_argument('--cfg', required=True)
     ap.add_argument('--op', default='redraw', choices=['redraw', 'chain', 'defer'])
-    ap.add_argument('--kind', default='default', choices=gen.KINDS)
+    ap.add_argument('--kind', default='default', choices=gen.KINDS + gen.DEFER_KINDS)
     ap.add_argument('--n', type=int, default=200)
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--ints', action='store_true')

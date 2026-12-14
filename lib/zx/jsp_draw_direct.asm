@@ -4,10 +4,11 @@
 ;; The usual covered cell has one sprite on it.  It needs no compositing
 ;; buffer: its attribute is written first, then one of six unrolled kernels
 ;; writes the 8 pixel bytes of the cell directly (each byte once, final).
-;; The kernels compute, byte for byte, what the jsp_draw_* kernels leave in
-;; the compositing buffer of lib/zx/jsp_covered.asm for a buffer seeded with
-;; the background tile; that path stays for the cells with two or more
-;; sprites.
+;; The kernels compute, byte for byte, what the looped kernels of
+;; lib/zx/jsp_covered.asm leave in its compositing buffer for a buffer
+;; seeded with the background tile.  A cell with two or more sprites uses
+;; these handlers too, for its top sprite (with that buffer as the
+;; background of a MASK2 sprite).
 ;;
 ;; The cell part of a struct jsp_zx_frame (include/jsp.h), read here in this
 ;; order through the address held by the record of the row list:
@@ -89,6 +90,13 @@
 	public dc_smc_bat_hi
 	public dc_smc_attr_hi
 	public dc_smc_scr_hi
+	;; the top sprite of a cell with two or more sprites (lib/zx/jsp_covered.asm)
+	;; is drawn by these handlers, with the compositing buffer as the
+	;; background tile of a MASK2 sprite
+	public dc_load1_rot
+	public dc_load1_nr
+	public dc_mask2_rot_iy
+	public dk_mask2_n
 
 	extern RD_BAT_LO		; low byte of _jsp_bat (lib/zx/jsp_redraw.asm;
 					; asserted in lib/jsp_data.c)
@@ -370,6 +378,7 @@ dc_mask2_rot:
 	inc e				; no carry: the BTT is 256-aligned
 	ld a,(de)
 	ld iyh,a			; IY = tile
+dc_mask2_rot_iy:			; (entry: IY = the background, cc_scratch)
 	ld e,(hl)
 	inc hl
 	ld d,(hl)			; DE = rowgraph

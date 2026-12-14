@@ -225,7 +225,11 @@ extern uint8_t	jsp_dtt[];
 extern uint8_t	jsp_ftt[];
 extern uint8_t	jsp_bat[];
 extern uint8_t	*jsp_default_bg_tile;
+#ifndef JSP_TARGET_ZX
+// CPC only: the rotation page of the sprite being composited (ZX passes it
+// to its kernels in a register)
 extern uint8_t  jsp_current_rottbl_msb;
+#endif
 
 extern uint8_t JSP_TYPE_LOAD1[];
 extern uint8_t JSP_TYPE_MASK2[];
@@ -333,17 +337,23 @@ void jsp_ftt_mark_fg( uint8_t row, uint8_t col ) __smallc __z88dk_callee;
 void jsp_ftt_mark_bg( uint8_t row, uint8_t col ) __smallc __z88dk_callee;
 uint8_t jsp_ftt_is_fg( uint8_t row, uint8_t col ) __smallc __z88dk_callee;
 
+#ifndef JSP_TARGET_ZX
+// CPC only (lib/cpc/jsp_screen.asm; the ZX redraw draws its cells inline)
 // draw 8x8 tile to screen
 void jsp_draw_screen_tile( uint8_t row, uint8_t col, uint8_t *pix ) __smallc __z88dk_callee;
 
 // draw 8x8 tile to screen with attribute
 void jsp_draw_screen_tile_attr( uint8_t row, uint8_t col, uint8_t *pix, uint8_t attr ) __smallc __z88dk_callee;
+#endif
 
 // some utility functions
 void jsp_memzero( void *dst, uint16_t numbytes ) __smallc __z88dk_callee;
 void jsp_memcpy( void *dst, void *src, uint16_t numbytes ) __smallc __z88dk_callee;
 
-// drawing wrappers for hijacked SP1 functions (thanks Alvin ;-) )
+#ifndef JSP_TARGET_ZX
+// drawing wrappers for hijacked SP1 functions (thanks Alvin ;-) ).  CPC
+// only: the ZX redraw has its own kernels (lib/zx/jsp_draw_direct.asm and
+// lib/zx/jsp_covered.asm), entered with register arguments
 void jsp_draw_mask2( uint8_t *dst, uint8_t *graph, uint8_t *graph_left ) __smallc __z88dk_callee;
 void jsp_draw_mask2nr( uint8_t *dst, uint8_t *graph ) __smallc __z88dk_callee;
 void jsp_draw_mask2lb( uint8_t *dst, uint8_t *graph ) __smallc __z88dk_callee;
@@ -353,5 +363,6 @@ void jsp_draw_load1( uint8_t *dst, uint8_t *graph, uint8_t *graph_left ) __small
 void jsp_draw_load1nr( uint8_t *dst, uint8_t *graph ) __smallc __z88dk_callee;
 void jsp_draw_load1lb( uint8_t *dst, uint8_t *graph ) __smallc __z88dk_callee;
 void jsp_draw_load1rb( uint8_t *dst, uint8_t *graph ) __smallc __z88dk_callee;
+#endif
 
 #endif // _JSP_H

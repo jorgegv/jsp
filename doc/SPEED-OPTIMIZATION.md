@@ -18,19 +18,19 @@ be filed once the ZX work is done and tested (stage 8).
 
 ## STATUS
 
-| Stage | What                                                                      | State       |
-|-------|---------------------------------------------------------------------------|-------------|
-| 0     | Measurement tooling, baseline, analysis, plan                             | done        |
-| 0b    | Equivalence stress test (correctness anchor)                              | done, merged (review fixes included) |
-| 0c    | Design review: two independent critiques, one with a working prototype    | done        |
-| 1     | Dirty-table walk + background-cell blit (T1-T5)                           | done, merged |
-| 2     | Covered-cell path: row lists, folded clip, new frame entry (T6-T9, T14)   | done, merged |
-| 3     | Direct-to-screen kernels for single-sprite cells (T10)                    | done, merged |
-| 4     | Deferred operations: move/draw/park, dirty marking (T12, T13, T13b)       | done, merged |
-| 5     | Multi-sprite cells and memory recovery (T11, T15)                         | planned     |
-| 6     | Sprite-major pass (T16) and small tunings (T17), decided on measurements  | planned     |
-| 7     | Showcase demos: maximum sprites at 25 and 50 fps, MASK2 and LOAD1         | demos done; counts measured after stages 1-4; final counts pending |
-| 8     | CPC: file an issue for porting these techniques to `lib/cpc/`             | waits for the ZX work to be done and tested |
+| Stage | What                                                                     | State                                                                      |
+|-------|--------------------------------------------------------------------------|----------------------------------------------------------------------------|
+| 0     | Measurement tooling, baseline, analysis, plan                            | done                                                                       |
+| 0b    | Equivalence stress test (correctness anchor)                             | done, merged (review fixes included)                                       |
+| 0c    | Design review: two independent critiques, one with a working prototype   | done                                                                       |
+| 1     | Dirty-table walk + background-cell blit (T1-T5)                          | done, merged                                                               |
+| 2     | Covered-cell path: row lists, folded clip, new frame entry (T6-T9, T14)  | done, merged                                                               |
+| 3     | Direct-to-screen kernels for single-sprite cells (T10)                   | done, merged                                                               |
+| 4     | Deferred operations: move/draw/park, dirty marking (T12, T13, T13b)      | done, merged                                                               |
+| 5     | Multi-sprite cells and memory recovery (T11, T15)                        | in progress                                                                |
+| 6     | Sprite-major pass (T16) and small tunings (T17), decided on measurements | in progress (in parallel with stage 5)                                     |
+| 7     | Showcase demos: maximum sprites at 25 and 50 fps, MASK2 and LOAD1        | demos done; counts measured after stages 1-4; final counts pending         |
+| 8     | CPC: file an issue for porting these techniques to `lib/cpc/`            | issue #27 filed; stage C0 (tooling, anchors, baseline, plan) merged; see `doc/CPC-SPEED-OPTIMIZATION.md` |
 
 ## HOW SPEED IS MEASURED
 
@@ -428,8 +428,12 @@ the display file, the dirty table, the registers at exit and everything
 else in the 64K are compared.  That catches what a screen hash cannot see:
 a stray write, or a different set of cells marked dirty.
 
-Every stage is accepted only if the differential run, `make zx-stress`,
-`make zx-stress-layouts` and `make zx-tests` pass, and `make cpc-tests` still passes for the CPC target.
+Every stage is accepted only if the differential run, `make zx-stress`
+and `make zx-tests` pass, and `make cpc-tests` still passes for the CPC
+target.  `make zx-stress-layouts` ran per stage up to stage 4; from stages
+5 and 6 on it runs once, on the merged tree at the end of the ZX work
+(decided 2026-12-14, to shorten the stages; the differential run already
+places the library's tables across page boundaries).
 
 Contracts the optimized library keeps or adds:
 
@@ -521,13 +525,13 @@ To be filled in as each stage lands: date, commit, T-states per iteration
 (mixed and all-MASK2), benchmark frames, bytes, and for each technique
 whether it was kept.
 
-| Date | Stage | B mixed, T | B MASK2, T | vs SP1 (mixed) | A - A0, frames | Image size |
-|------|-------|-----------:|-----------:|---------------:|---------------:|-----------:|
-| 2026-12-13 | baseline, as first measured (benchmark stack in contended memory) | 203,937 | 215,970 | 54% | 1375 | 9,167 B |
-| 2026-12-13 | baseline, benchmark stack at `0xE600` (`e1b368e`) | 201,019 | 213,018 | 54% | 1364 | 9,170 B |
-| 2026-12-13 | stage 4 merged: deferred operations, T12 + T13 + T13b (`d1370cf`) | 189,775 | 201,771 | 58% | 1364 | 9,060 B |
-| 2026-12-13 | stages 1-3 on their branch, without stage 4 (`opt-redraw`, `50fc6cb`) | 93,535 | 105,793 | 117% | 755 | 10,087 B |
-| 2026-12-13 | stages 1-3 merged with stage 4 (`2048549`) | 82,293 | 94,550 | 133% | 755 | 9,977 B |
+| Date       | Stage                                                                 | B mixed, T | B MASK2, T | vs SP1 (mixed) | A - A0, frames | Image size |
+|------------|-----------------------------------------------------------------------|-----------:|-----------:|---------------:|---------------:|-----------:|
+| 2026-12-13 | baseline, as first measured (benchmark stack in contended memory)     |    203,937 |    215,970 |            54% |           1375 |    9,167 B |
+| 2026-12-13 | baseline, benchmark stack at `0xE600` (`e1b368e`)                     |    201,019 |    213,018 |            54% |           1364 |    9,170 B |
+| 2026-12-13 | stage 4 merged: deferred operations, T12 + T13 + T13b (`d1370cf`)     |    189,775 |    201,771 |            58% |           1364 |    9,060 B |
+| 2026-12-13 | stages 1-3 on their branch, without stage 4 (`opt-redraw`, `50fc6cb`) |     93,535 |    105,793 |           117% |            755 |   10,087 B |
+| 2026-12-13 | stages 1-3 merged with stage 4 (`2048549`)                            |     82,293 |     94,550 |           133% |            755 |    9,977 B |
 
 ### Stage 4: deferred operations (T12, T13, T13b)
 

@@ -36,7 +36,8 @@ typedef char row_list_size_check[
 //
 // The canary sits in a byte that belongs to another object, the one the
 // linker placed after jsp_zx_row_list (build/test_registry_limit.map; today
-// jsp_current_rottbl_msb, which nothing reads or writes on ZX).  That only
+// the low byte of jsp_default_bg_tile, which jsp_redraw() does not touch:
+// only jsp_init() and the tile calls use it).  That only
 // works while jsp_redraw() neither reads nor writes that neighbour: a
 // neighbour it writes makes this test fail with nothing wrong, and one it
 // reads gets 0xA5 as input for that redraw (a garbage screen, not a verdict).

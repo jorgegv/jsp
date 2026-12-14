@@ -69,13 +69,15 @@ typedef char jsp_layout_ftt_is_in_the_page_of_the_dtt[
     ( JSP_FTT_BYTES == 96 && FTT_ADDR < DTT_ADDR &&
       ( FTT_ADDR >> 8 ) == ( DTT_ADDR >> 8 ) ) ? 1 : -1 ];
 // lib/zx/jsp_frame.asm keeps a sprite's rotation table as one byte, the high
-// byte of its address (as the jsp_draw_* kernels take it)
+// byte of its address (as the drawing kernels take it)
 typedef char jsp_layout_rottbl_is_256_aligned[ ( ROTTBL_ADDR & 0xFF ) == 0 ? 1 : -1 ];
 #endif
 #ifdef JSP_TARGET_CPC
-// lib/cpc/jsp_redraw.asm walks the DTT with INC L (the table must lie in one
-// page) and reaches the FTT byte of 8 cells by loading the FTT's page into H
-// (the two tables must have the same low byte)
+// The DTT must lie in one page: lib/cpc/jsp_redraw.asm walks it with INC L,
+// and lib/cpc/jsp_sprite_defer.asm forms a DTT byte's address from the low
+// byte only and steps along a row with INC L.  jsp_redraw.asm also reaches
+// the FTT byte of 8 cells by loading the FTT's page into H, so the two tables
+// must have the same low byte.
 typedef char jsp_layout_cpc_dtt_is_in_one_page[
     ( ( DTT_ADDR & 0xFF ) + JSP_DTT_BYTES <= 0x100 ) ? 1 : -1 ];
 typedef char jsp_layout_cpc_ftt_has_the_low_byte_of_the_dtt[
@@ -110,11 +112,12 @@ __at( BAT_ADDR ) uint8_t jsp_bat[ JSP_GRID_CELLS ];
 // rottbl parameter does not change while drawing a full sprite, so better
 // to set it up in a global once at the beginning instead of passing it
 // around as a parameter.
-// CPC only: lib/cpc/jsp_covered*.asm sets it for each composited sprite.  On
-// ZX nothing sets it any more (the redraw hands the rotation page to the
-// kernels in a register); only the __smallc entries of lib/zx/jsp_draw_*.asm,
-// which the library does not call, still read it.
+// CPC only: lib/cpc/jsp_covered*.asm sets it for each composited sprite.  The
+// ZX redraw hands the rotation page to its kernels in a register, and nothing
+// on ZX reads or writes this byte: it is not built there.
+#ifndef JSP_TARGET_ZX
 uint8_t jsp_current_rottbl_msb;
+#endif
 
 // Sprite type tags.  In the recompositing model the compositing code is C
 // and selects the draw primitives directly, so a type is just a distinct

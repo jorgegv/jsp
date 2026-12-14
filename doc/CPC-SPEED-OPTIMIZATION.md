@@ -24,9 +24,9 @@ CPC.
 | Stage | What                                                                          | State   |
 |-------|-------------------------------------------------------------------------------|---------|
 | C0    | Measurement tooling, correctness anchors, baseline, analysis, plan           | done    |
-| C1    | Dirty-table walk and background cells (T1-T5)                                 | done (`opt-cpc-c1`) |
+| C1    | Dirty-table walk and background cells (T1-T5)                                 | done, reviewed, merged |
 | C2    | Covered-cell path: row lists, folded clip, frame entry, register kernels (T6-T9, T14, X3) | planned |
-| C3    | Deferred operations (T12, T13, T13b, X6)                                      | planned |
+| C3    | Deferred operations (T12, T13, T13b, X6)                                      | done, reviewed, merged |
 | C4    | Direct-to-screen kernels (T10), BAT dropped (X1), memory recovery (T15)       | planned |
 | C5    | Multi-sprite cells, Model B blit, MONO expansion (T11, X4, X5)                | planned |
 | C6    | Sprite-major pass (T16) and small tunings (T17, X2), decided on measurements  | planned |
@@ -430,7 +430,10 @@ in `lib/cpc`.
 
 **T2. Walk state in registers, early exit per byte.**  Applies as on the
 ZX.  The pixel-model Mode 0 grid has 4 dead bits per DTT row (20 cells in
-3 bytes); the row loop takes them out of the last byte's count.  Expected,
+3 bytes); the row loop takes them out of the last byte's count.  (As
+built, the walk relies on the dead bits being 0 instead: `mark_rect` clamps
+to the grid, and only invalid input — `jsp_dtt_mark_dirty` with a column of
+20 or more, or a direct write to `jsp_dtt[]` — can set one.)  Expected,
 with T1: the per-dirty-cell walk overhead (spills, catch-up: about 450 T
 per dirty cell) down to under 100 T; the lazy row/column catch-up goes
 away because the walk knows its row.
@@ -661,7 +664,15 @@ A stage is accepted when, for every one of the 18 configurations:
   (`--n 60`, registry sizes 16, 1, 20);
 - `make cpc-oracle-mutants`: every mutant caught, with the mutants of the
   rewritten code replaced by mutants of the new code;
-- `make cpc-stress` and `make cpc-stress-layouts`: `PASS`;
+- `make cpc-stress`: `PASS`;
+- `make cpc-stress-layouts`: `PASS` for the layouts of the data objects the
+  stage moves or adds (`CPC_STRESS_LAYOUTS=`, picked from the generator's
+  list on the stage's own map), plus the full set on `2:pixel`.  A stage
+  that touches tile, clear or colour code (which the oracle does not run)
+  runs the full set on every configuration.  The full set on every
+  configuration runs once more at the end of the campaign, on the merged
+  tree (decided 2026-12-14: the map-driven oracle layouts cover what the
+  full per-stage run used to catch, at a fraction of its 4 hours);
 - `make cpc-tests`: `PASS` (cap32);
 - the results log has T and NOPs per iteration (mixed and all-MASK2) per
   technique, and the bytes it costs, from `make cpc-bench-all`;
@@ -673,24 +684,33 @@ A stage is accepted when, for every one of the 18 configurations:
 
 ## DECISIONS
 
-The three questions this plan left open, as decided after stage C0:
+The three questions this plan left open, decided by the user after stage
+C0:
 
-1. **The NOP model** is caprice32's own timing, so it gives cap32's time
-   by construction; it has not been checked against a real CPC.
-2. **Dropping the BAT on the CPC** (X1): agreed; the freed 2 KB go to the
-   program area (the stack moves up to `0xA000`, see X1).
-3. **MONO** gets no stage of its own: X5 stays in stage C5.
+1. **The NOP model** is caprice32's own timing tables: they are the
+   reference (there is no real CPC to check against).  The main agent
+   still compares the NOP figures with cap32's wall-clock timing
+   (`make cpc-perf-matrix`) once stage C1 is merged.  Every stage reports
+   both T-states and NOPs.
+2. **Dropping the BAT on the CPC** (X1) is approved: the unused BAT leaves
+   the CPC memory map and the freed 2 KB go to the program area (the stack
+   moves up to `0xA000`, see X1).  It is done in stage C4 (with T10, which
+   it pays for), not before.
+3. **MONO** stays with the other configurations, with no stage of its own:
+   X5 stays in stage C5.
 
 ## RESULTS LOG
 
 | Date | Stage | Config | B mixed, T | B mixed, NOPs | B MASK2, T | Image |
 |------|-------|--------|-----------:|--------------:|-----------:|------:|
 | 2026-12-13 | C0 baseline (`467b30b`) | all 18 | see [Baseline](#baseline) | | | |
-| 2026-12-14 | C1: T1-T5 (`opt-cpc-c1`) | `2` pixel | 180,377 | 51,482 | 192,398 | 6,673 B |
-| 2026-12-14 | C1: T1-T5 (`opt-cpc-c1`) | `2` byte | 163,826 | 46,762 | 175,834 | 6,588 B |
-| 2026-12-14 | C1: T1-T5 (`opt-cpc-c1`) | `1` pixel | 251,996 | 71,909 | 275,829 | 7,170 B |
-| 2026-12-14 | C1: T1-T5 (`opt-cpc-c1`) | `0` pixel | 392,428 | 112,210 | 432,479 | 7,602 B |
+| 2026-12-14 | C1: T1-T5 (`opt-cpc-c1`) | `2` pixel | 180,377 | 52,323 | 192,398 | 6,673 B |
+| 2026-12-14 | C1: T1-T5 (`opt-cpc-c1`) | `2` byte | 163,826 | 47,447 | 175,834 | 6,588 B |
+| 2026-12-14 | C1: T1-T5 (`opt-cpc-c1`) | `1` pixel | 251,996 | 72,870 | 275,829 | 7,170 B |
+| 2026-12-14 | C1: T1-T5 (`opt-cpc-c1`) | `0` pixel | 392,428 | 113,489 | 432,479 | 7,602 B |
 | 2026-12-14 | C1: T1-T5 (`opt-cpc-c1`) | all 18 | see [Stage C1](#stage-c1-dirty-table-walk-and-background-cells-t1-t5) | | | |
+| 2026-12-14 | C3 deferred operations (`ee2eac3`) | 2 pixel | 208,765 | 60,747 | 220,786 | 6,654 |
+| 2026-12-14 | C3 deferred operations (`ee2eac3`) | all 18 | see [Stage C3](#stage-c3-deferred-operations-t12-x6-t13-t13b) | | | |
 
 ### Stage C0
 
@@ -760,7 +780,7 @@ baseline in every configuration: the intermediate commits do not meet the
 memory rule, the stage does.
 
 Gain of the stage per iteration, mixed workload: from 7.0% (`1_mono` pixel)
-to 23.9% (`2_fast` byte); in NOPs, from 7.0% to 24.1%.  The deepest stack use
+to 23.9% (`2_fast` byte); in NOPs (caprice32 model, `f80b816`), from 7.1% to 24.3%.  The deepest stack use
 seen by the oracle is 30 bytes, as at baseline (the redraw saves IX in
 memory and keeps HL, B and C in patched operands across the covered-cell
 call, so it is no deeper than the old `push ix` / `call`).
@@ -768,26 +788,26 @@ call, so it is no deeper than the old `push ix` / `call`).
 Per configuration after the stage (image: code + data + bss; the tables do
 not change):
 
-| Config | B mixed, T | vs baseline | B mixed, NOPs | B all-MASK2, T | Full redraw, T | Image (vs baseline) |
+| Config | B mixed, T | vs baseline | B mixed, NOPs (caprice32 model) | B all-MASK2, T | Full redraw, T | Image (vs baseline) |
 |--------|-----------:|------------:|--------------:|---------------:|---------------:|------:|
-| `2` pixel | 180,377 | -19.4% | 51,482 | 192,398 | 1,032,375 | 6,673 B (-12) |
-| `1` pixel | 251,996 | -10.7% | 71,909 | 275,829 | 928,600 | 7,170 B (-12) |
-| `1_mono` pixel | 403,031 | -7.0% | 115,665 | 446,359 | 993,600 | 6,988 B (-39) |
-| `0` pixel | 392,428 | -7.5% | 112,210 | 432,479 | 832,525 | 7,602 B (-61) |
-| `2_fast` pixel | 151,074 | -22.4% | 43,155 | 159,072 | 1,032,375 | 5,986 B (-12) |
-| `0_fast` pixel | 316,871 | -9.1% | 91,456 | 348,358 | 832,525 | 6,930 B (-61) |
-| `1_fast` pixel | 206,606 | -12.8% | 59,361 | 222,433 | 928,600 | 6,380 B (-12) |
-| `1_imask` pixel | 248,348 | -10.9% | 70,816 | 264,911 | 928,600 | 7,222 B (-12) |
-| `0_imask` pixel | 382,524 | -7.7% | 109,348 | 415,484 | 832,525 | 7,347 B (-61) |
-| `2` byte | 163,826 | -21.0% | 46,762 | 175,834 | 1,032,375 | 6,588 B (-12) |
-| `1` byte | 248,569 | -17.5% | 70,967 | 270,479 | 1,032,375 | 7,019 B (-12) |
-| `1_mono` byte | 399,091 | -11.6% | 114,597 | 440,828 | 1,415,375 | 6,879 B (-11) |
-| `0` byte | 419,730 | -14.3% | 119,869 | 457,733 | 1,032,375 | 7,385 B (-12) |
-| `2_fast` byte | 138,339 | -23.9% | 39,504 | 146,337 | 1,032,375 | 5,906 B (-12) |
-| `0_fast` byte | 352,528 | -16.5% | 100,947 | 384,015 | 1,032,375 | 6,738 B (-12) |
-| `1_fast` byte | 209,290 | -20.1% | 59,856 | 225,118 | 1,032,375 | 6,254 B (-12) |
-| `1_imask` byte | 245,084 | -17.7% | 69,955 | 260,041 | 1,032,375 | 7,076 B (-12) |
-| `0_imask` byte | 410,037 | -14.6% | 117,112 | 441,152 | 1,032,375 | 7,135 B (-12) |
+| `2` pixel | 180,377 | -19.4% | 52,323 | 192,398 | 1,032,375 | 6,673 B (-12) |
+| `1` pixel | 251,996 | -10.7% | 72,870 | 275,829 | 928,600 | 7,170 B (-12) |
+| `1_mono` pixel | 403,031 | -7.0% | 116,606 | 446,359 | 993,600 | 6,988 B (-39) |
+| `0` pixel | 392,428 | -7.5% | 113,489 | 432,479 | 832,525 | 7,602 B (-61) |
+| `2_fast` pixel | 151,074 | -22.4% | 43,879 | 159,072 | 1,032,375 | 5,986 B (-12) |
+| `0_fast` pixel | 316,871 | -9.1% | 92,591 | 348,358 | 832,525 | 6,930 B (-61) |
+| `1_fast` pixel | 206,606 | -12.8% | 60,225 | 222,433 | 928,600 | 6,380 B (-12) |
+| `1_imask` pixel | 248,348 | -10.9% | 71,777 | 264,911 | 928,600 | 7,222 B (-12) |
+| `0_imask` pixel | 382,524 | -7.7% | 110,626 | 415,484 | 832,525 | 7,347 B (-61) |
+| `2` byte | 163,826 | -21.0% | 47,447 | 175,834 | 1,032,375 | 6,588 B (-12) |
+| `1` byte | 248,569 | -17.5% | 71,984 | 270,479 | 1,032,375 | 7,019 B (-12) |
+| `1_mono` byte | 399,091 | -11.6% | 115,718 | 440,828 | 1,415,375 | 6,879 B (-11) |
+| `0` byte | 419,730 | -14.3% | 121,558 | 457,733 | 1,032,375 | 7,385 B (-12) |
+| `2_fast` byte | 138,339 | -23.9% | 40,116 | 146,337 | 1,032,375 | 5,906 B (-12) |
+| `0_fast` byte | 352,528 | -16.5% | 102,487 | 384,015 | 1,032,375 | 6,738 B (-12) |
+| `1_fast` byte | 209,290 | -20.1% | 60,783 | 225,118 | 1,032,375 | 6,254 B (-12) |
+| `1_imask` byte | 245,084 | -17.7% | 70,945 | 260,041 | 1,032,375 | 7,076 B (-12) |
+| `0_imask` byte | 410,037 | -14.6% | 118,766 | 441,152 | 1,032,375 | 7,135 B (-12) |
 
 Per technique, every configuration (columns are cumulative, in commit
 order; "+bytes" is the final state):
@@ -815,28 +835,51 @@ order; "+bytes" is the final state):
 | `1_imask` byte | 297,653 | 254,685 | 252,380 | 247,344 | 248,917 | 244,243 | 245,084 |
 | `0_imask` byte | 479,927 | 422,461 | 420,157 | 415,196 | 416,769 | 408,899 | 410,037 |
 
-**B mixed, NOPs**
+**B mixed, NOPs (caprice32 model)**
 
-| Config | baseline | T2 | +T1 | +T3 | +T4 | +T5 | +bytes |
-|--------|---------:|---------:|---------:|---------:|---------:|---------:|---------:|
-| `2` pixel | 64,022 | 53,738 | 53,083 | 51,633 | 52,090 | 51,272 | 51,482 |
-| `1` pixel | 80,552 | 73,528 | 72,991 | 72,289 | 72,781 | 71,984 | 71,909 |
-| `1_mono` pixel | 124,307 | 117,284 | 116,746 | 116,044 | 116,537 | 115,740 | 115,665 |
-| `0` pixel | 121,176 | 113,542 | 113,075 | 112,671 | 113,200 | 112,425 | 112,210 |
-| `2_fast` pixel | 55,696 | 45,412 | 44,756 | 43,306 | 43,763 | 42,945 | 43,155 |
-| `0_fast` pixel | 100,421 | 92,787 | 92,321 | 91,917 | 92,445 | 91,671 | 91,456 |
-| `1_fast` pixel | 68,003 | 60,979 | 60,442 | 59,740 | 60,232 | 59,435 | 59,361 |
-| `1_imask` pixel | 79,458 | 72,435 | 71,898 | 71,196 | 71,688 | 70,891 | 70,816 |
-| `0_imask` pixel | 118,313 | 110,679 | 110,213 | 109,809 | 110,337 | 109,563 | 109,348 |
-| `2` byte | 59,303 | 49,019 | 48,363 | 46,914 | 47,370 | 46,553 | 46,762 |
-| `1` byte | 86,030 | 73,627 | 72,971 | 71,535 | 71,991 | 70,715 | 70,967 |
-| `1_mono` byte | 129,660 | 117,257 | 116,601 | 115,164 | 115,621 | 114,345 | 114,597 |
-| `0` byte | 139,772 | 123,312 | 122,656 | 121,243 | 121,699 | 119,541 | 119,869 |
-| `2_fast` byte | 52,045 | 41,761 | 41,105 | 39,656 | 40,112 | 39,295 | 39,504 |
-| `0_fast` byte | 120,851 | 104,391 | 103,735 | 102,321 | 102,777 | 100,619 | 100,947 |
-| `1_fast` byte | 74,918 | 62,516 | 61,860 | 60,423 | 60,879 | 59,604 | 59,856 |
-| `1_imask` byte | 85,018 | 72,615 | 71,959 | 70,523 | 70,979 | 69,703 | 69,955 |
-| `0_imask` byte | 137,015 | 120,555 | 119,899 | 118,485 | 118,942 | 116,783 | 117,112 |
+| Config | baseline | T2 | +T1 | +T3 | +T4 | +T5 | +bytes | vs baseline |
+|--------|---------:|---------:|---------:|---------:|---------:|---------:|---------:|---------:|
+| `2` pixel | 65,193 | 54,574 | 53,905 | 52,455 | 52,912 | 52,096 | 52,323 | -19.7% |
+| `1` pixel | 81,840 | 74,484 | 73,934 | 73,232 | 73,724 | 72,929 | 72,870 | -11.0% |
+| `1_mono` pixel | 125,575 | 118,219 | 117,669 | 116,967 | 117,460 | 116,665 | 116,606 | -7.1% |
+| `0` pixel | 122,943 | 114,816 | 114,336 | 113,932 | 114,461 | 113,688 | 113,489 | -7.7% |
+| `2_fast` pixel | 56,749 | 46,130 | 45,461 | 44,011 | 44,468 | 43,652 | 43,879 | -22.7% |
+| `0_fast` pixel | 102,046 | 93,918 | 93,439 | 93,034 | 93,563 | 92,790 | 92,591 | -9.3% |
+| `1_fast` pixel | 69,194 | 61,838 | 61,288 | 60,586 | 61,078 | 60,283 | 60,225 | -13.0% |
+| `1_imask` pixel | 80,746 | 73,391 | 72,840 | 72,139 | 72,631 | 71,836 | 71,777 | -11.1% |
+| `0_imask` pixel | 120,081 | 111,953 | 111,474 | 111,070 | 111,598 | 110,826 | 110,626 | -7.9% |
+| `2` byte | 60,317 | 49,698 | 49,029 | 47,579 | 48,036 | 47,220 | 47,447 | -21.3% |
+| `1` byte | 87,539 | 74,634 | 73,965 | 72,528 | 72,984 | 71,710 | 71,984 | -17.8% |
+| `1_mono` byte | 131,274 | 118,368 | 117,699 | 116,263 | 116,719 | 115,445 | 115,718 | -11.8% |
+| `0` byte | 142,272 | 124,984 | 124,315 | 122,901 | 123,358 | 121,202 | 121,558 | -14.6% |
+| `2_fast` byte | 52,986 | 42,367 | 41,698 | 40,248 | 40,705 | 39,889 | 40,116 | -24.3% |
+| `0_fast` byte | 123,200 | 105,912 | 105,243 | 103,830 | 104,286 | 102,130 | 102,487 | -16.8% |
+| `1_fast` byte | 76,338 | 63,433 | 62,764 | 61,327 | 61,784 | 60,510 | 60,783 | -20.4% |
+| `1_imask` byte | 86,500 | 73,594 | 72,926 | 71,489 | 71,945 | 70,672 | 70,945 | -18.0% |
+| `0_imask` byte | 139,480 | 122,192 | 121,523 | 120,109 | 120,565 | 118,409 | 118,766 | -14.9% |
+
+**B all-MASK2, NOPs (caprice32 model)**
+
+| Config | baseline | T2 | +T1 | +T3 | +T4 | +T5 | +bytes | vs baseline |
+|--------|---------:|---------:|---------:|---------:|---------:|---------:|---------:|---------:|
+| `2` pixel | 68,519 | 57,900 | 57,231 | 55,782 | 56,238 | 55,423 | 55,649 | -18.8% |
+| `1` pixel | 88,289 | 80,933 | 80,383 | 79,681 | 80,173 | 79,378 | 79,320 | -10.2% |
+| `1_mono` pixel | 137,561 | 130,205 | 129,655 | 128,953 | 129,445 | 128,650 | 128,592 | -6.5% |
+| `0` pixel | 133,828 | 125,700 | 125,221 | 124,817 | 125,345 | 124,573 | 124,374 | -7.1% |
+| `2_fast` pixel | 58,943 | 48,324 | 47,655 | 46,206 | 46,662 | 45,846 | 46,073 | -21.8% |
+| `0_fast` pixel | 110,678 | 102,550 | 102,071 | 101,667 | 102,195 | 101,423 | 101,223 | -8.5% |
+| `1_fast` pixel | 73,534 | 66,178 | 65,628 | 64,926 | 65,418 | 64,623 | 64,565 | -12.2% |
+| `1_imask` pixel | 85,085 | 77,730 | 77,179 | 76,477 | 76,970 | 76,175 | 76,116 | -10.5% |
+| `0_imask` pixel | 128,740 | 120,612 | 120,133 | 119,729 | 120,257 | 119,484 | 119,285 | -7.3% |
+| `2` byte | 63,643 | 53,024 | 52,355 | 50,906 | 51,362 | 50,547 | 50,774 | -20.2% |
+| `1` byte | 93,617 | 80,712 | 80,043 | 78,606 | 79,062 | 77,788 | 78,062 | -16.6% |
+| `1_mono` byte | 142,994 | 130,089 | 129,420 | 127,983 | 128,439 | 127,166 | 127,439 | -10.9% |
+| `0` byte | 152,783 | 135,495 | 134,826 | 133,412 | 133,868 | 131,712 | 132,069 | -13.6% |
+| `2_fast` byte | 55,180 | 44,561 | 43,892 | 42,443 | 42,899 | 42,084 | 42,310 | -23.3% |
+| `0_fast` byte | 131,833 | 114,544 | 113,876 | 112,462 | 112,918 | 110,762 | 111,119 | -15.7% |
+| `1_fast` byte | 80,678 | 67,773 | 67,104 | 65,667 | 66,124 | 64,850 | 65,123 | -19.3% |
+| `1_imask` byte | 90,573 | 77,668 | 76,999 | 75,562 | 76,019 | 74,745 | 75,018 | -17.2% |
+| `0_imask` byte | 147,833 | 130,545 | 129,876 | 128,462 | 128,918 | 126,762 | 127,119 | -14.0% |
 
 **B all-MASK2, T**
 
@@ -907,28 +950,241 @@ order; "+bytes" is the final state):
 | `1_imask` byte | 1,449,552 | 1,381,995 | 1,385,303 | 1,382,535 | 931,810 | 809,891 | 1,032,375 |
 | `0_imask` byte | 1,449,552 | 1,381,995 | 1,385,303 | 1,382,535 | 931,810 | 809,891 | 1,032,375 |
 
-Mutants: the 11 planted bugs of the old walk were replaced by 22 for the
-new code, in the same categories and more: the row OR, the row count, the
-clean-cell column step, the row scan count and its saved counter, the DTT
-cleared as read, the row's first cell, the Mode-0 padded row, the
-background cell's BTT entry, screen address, line passes, byte columns and
-both MONO halves, the frame-without-sprites test, the FTT split and its
-patched tail, the covered cell's index and column, and the IX / AF' /
+Mutants: the 11 planted bugs of the old walk, and the 3 of the C0 review
+that targeted it, were replaced by 25 for the new code, in the same
+categories and more: the row OR, the row count, the clean-cell column step,
+the row scan count and its saved counter, the DTT cleared as read, the
+row's first cell, the Mode-0 padded row, the background cell's BTT entry,
+cell index high byte, screen address, line passes, byte columns and both
+MONO halves, the frame-without-sprites test, the FTT split, its rest and
+its patched tail, the covered cell's index and column, and the IX / AF' /
 below-SP hazards (the below-SP one is caught only with interrupts on).
+
+The NOP figures of this section are from the caprice32 timing model of the
+profile report (`f80b816`), baseline included (re-measured on `5df2cc3`,
+the same figures as the [Baseline](#baseline) table).
 
 Notes for users of the library:
 
-- `jsp_redraw` now uses IY in the background cells of the pixel model (the
-  covered path already used it); IX is preserved, as before.
+- `jsp_redraw` now uses IY in the background cells of the pixel model in
+  Modes 1 and 0 without MONO (the covered path already used it); IX is
+  preserved, as before.
 - The dirty table is cleared byte by byte as the redraw reads it: a cell an
-  interrupt routine marks dirty during a redraw is drawn in the next frame
-  instead of being lost.
+  interrupt routine marks dirty during a redraw is now kept for the next
+  frame, except in the few instructions between reading its DTT byte and
+  clearing it.  Marking cells from an interrupt routine remains unsupported
+  (the marking is a read-modify-write); no anchor tests it.
 - The redraw code is in section `smc_user` (self-modified operands).
 
-Acceptance on the final commit, with the C0 anchors (2026-12-14):
-`make cpc-oracle` (OLD = `467b30b`, `--n 60`, registry sizes 16, 1, 20):
-`ORACLE: PASS (71280 scenarios, 0 mismatches)`, deepest stack 30 bytes;
-`make cpc-stress`: 18 of 18 `PASS`; `make cpc-stress-layouts`: 18 of 18
-`PASS` (20 layouts each); `make cpc-tests`: `PASS` (artifact and clip AE 0);
-the 22 walk mutants: all caught; every ZX binary of `make build` and the 16
-ZX tests byte-identical to `5df2cc3`'s; `include/jsp.h` unchanged.
+Acceptance on the final commit, merged with the anchors of `3ae2418`
+(2026-12-14): `make cpc-oracle` (OLD = `467b30b`): `ORACLE: PASS (81000
+scenarios, 0 mismatches)`, deepest stack 30 bytes (as at baseline);
+`make cpc-oracle-mutants`: `MUTANTS: PASS (117/117 caught, 0 survived,
+0 errors)`, the 25 of the walk included; `make cpc-stress`: 18 of 18
+`PASS` against the trails of `578ae2b`, unchanged; `make
+cpc-stress-layouts` (map-driven): 16 of 18 `PASS`, 3,092 layouts, none
+failed (`1_imask` byte and `0_imask` byte not run: the run was stopped
+when the reduced acceptance scheme replaced it); `make cpc-tests`: `PASS`
+(artifact and clip AE 0); every ZX binary of `make build` and the 16 ZX
+tests byte-identical to `5df2cc3`'s; `include/jsp.h` unchanged.
+
+Acceptance on `32ff333` (merged with the tooling of `86e79f9`, 2026-12-14,
+reduced scheme): `make cpc-oracle`: `ORACLE: PASS (81000 scenarios, 0
+mismatches)`; `make cpc-oracle-mutants`: `MUTANTS: PASS (130/130 caught)`;
+`make cpc-stress`: 18 of 18 `PASS`; `make cpc-stress-layouts`: the layouts
+of the data the stage adds (`rd_smc_*`, `rd_bg_tail`, `rd_saved_ix`) and of
+`_jsp_tile_table`, 15-16 per configuration, `PASS` in the 17 configurations
+other than `2` pixel, and the full set on `2` pixel, `PASS` (197 layouts).
+The review's 16 mutants: the oracle catches 14; the two survivors put back
+the baseline's clearing of the DTT at the end of the redraw, which no
+anchor can tell apart because no anchor's interrupt routine marks the DTT.
+
+### Stage C3: deferred operations (T12, X6, T13, T13b)
+
+All in `lib/cpc/jsp_sprite_defer.asm` (branch `opt-cpc-c3`), plus a layout
+check in `lib/jsp_data.c`.  One commit per technique, each measured with
+`make cpc-bench-all` on its own commit (T-states per benchmark iteration).
+`jsp_rowcolindex.asm` is unchanged: the dirty marking no longer calls it, its
+other callers (`lib/jsp_dtt.asm`, `lib/jsp_ftt.asm`, `lib/cpc/jsp_screen.asm`)
+see the same routine.
+
+| Technique | What changed |
+|-----------|--------------|
+| T12 | `mark_rect_core` marks a rectangle by row masks: first-byte mask, last-byte mask (from a 9-entry `0xFF << i` table) and `0xFF` between, built once and ORed into each row (1, 2 or more bytes per row; the row step is `+ROWBYTES`), instead of a shifted bit per cell; inputs in registers. |
+| X6 | The DTT row of the first cell is `r0 * ROWBYTES` by shift-and-add (10, 5 or 3) instead of `jsp_rowcolindex_dtt`'s repeated addition (pixel model only; the byte model already had the shift-and-add). |
+| T13 | Draw/move/park work in A, BC, DE, HL: no memory variables (the 15 bytes of `defer_*`/`mr_*` are gone), no IX or IY; the position is reduced to its first byte column (`low byte of xpos >> PPB_SHIFT`) once; the C `jsp_register_sprite` is called only when the `registered` flag is clear, and last (it neither reads nor changes what the marking uses), so no registers have to be saved around it. |
+| T13b | A move that keeps the cell footprint (same `ypos >> 3`, same y alignment class, same first and last cell column) marks it once instead of twice.  In the pixel model (M1, M0) "same first cell column" is tested on xpos bits `3..PPB+7`, and the last cell column is the same when the first byte column is, or when the width is a whole number of cells. |
+
+The set of cells marked is unchanged in every configuration (the extra
+shift-spill column, the old position unclipped, the pixel model's over-mark
+by one cell, the 8-bit wrap of `c0 + W` and `r0 + rows`, `xpos` past column
+255 wrapping): the oracle compares the DTT after every deferred operation and
+the stress trails pin the redrawn cells.
+
+**Before and after, every configuration** (baseline `467b30b` -> stage C3,
+T-states and NOPs per phase-B iteration, NOPs with the caprice32 timing
+model of `f80b816`'s `tools/cpc-profile-report.py`, recomputed from the
+hotspot files of the same runs, the baseline from a run of `5df2cc3`; "deferred ops" is the
+`jsp_sprite_defer` + `jsp_rowcolindex` modules of the mixed profile, 10
+footprints per iteration; image = benchmark program, tables unchanged):
+
+| Config | B mixed, T | B mixed, NOPs | B MASK2, T | B MASK2, NOPs | Deferred ops, T | Image | Image + tables |
+|--------|-----------:|--------------:|-----------:|--------------:|----------------:|------:|------:|
+| `2` pixel | 223,930 -> 208,765 | 65,193 -> 60,747 | 235,951 -> 220,786 | 68,519 -> 64,074 | 21,732 -> 6,937 | 6,685 -> 6,654 B | 16,769 -> 16,738 B |
+| `1` pixel | 282,266 -> 267,320 | 81,840 -> 77,454 | 306,099 -> 291,154 | 88,289 -> 83,904 | 21,718 -> 7,143 | 7,182 -> 7,153 B | 11,968 -> 11,939 B |
+| `1_mono` pixel | 433,301 -> 418,351 | 125,575 -> 121,189 | 476,629 -> 461,679 | 137,561 -> 133,174 | 21,758 -> 7,178 | 7,027 -> 6,999 B | 11,813 -> 11,785 B |
+| `0` pixel | 424,305 -> 409,188 | 122,943 -> 118,510 | 464,356 -> 449,238 | 133,828 -> 129,395 | 21,780 -> 7,032 | 7,663 -> 7,619 B | 9,825 -> 9,781 B |
+| `2_fast` pixel | 194,627 -> 179,463 | 56,749 -> 52,303 | 202,624 -> 187,461 | 58,943 -> 54,497 | 21,732 -> 6,938 | 5,998 -> 5,967 B | 12,498 -> 12,467 B |
+| `0_fast` pixel | 348,748 -> 333,631 | 102,046 -> 97,613 | 380,235 -> 365,118 | 110,678 -> 106,245 | 21,780 -> 7,032 | 6,991 -> 6,947 B | 8,641 -> 8,597 B |
+| `1_fast` pixel | 236,876 -> 221,930 | 69,194 -> 64,808 | 252,703 -> 237,758 | 73,534 -> 69,148 | 21,718 -> 7,143 | 6,392 -> 6,363 B | 9,642 -> 9,613 B |
+| `1_imask` pixel | 278,618 -> 263,672 | 80,746 -> 76,361 | 295,181 -> 280,235 | 85,085 -> 80,700 | 21,718 -> 7,142 | 7,234 -> 7,205 B | 12,276 -> 12,247 B |
+| `0_imask` pixel | 414,401 -> 399,284 | 120,081 -> 115,648 | 447,361 -> 432,244 | 128,740 -> 124,307 | 21,780 -> 7,032 | 7,408 -> 7,364 B | 9,826 -> 9,782 B |
+| `2` byte | 207,379 -> 195,768 | 60,317 -> 56,916 | 219,387 -> 207,776 | 63,643 -> 60,243 | 18,179 -> 6,938 | 6,600 -> 6,571 B | 16,684 -> 16,655 B |
+| `1` byte | 301,139 -> 287,518 | 87,539 -> 83,579 | 323,048 -> 309,428 | 93,617 -> 89,657 | 20,913 -> 7,663 | 7,031 -> 6,990 B | 15,067 -> 15,026 B |
+| `1_mono` byte | 451,661 -> 438,037 | 131,274 -> 127,313 | 493,397 -> 479,773 | 142,994 -> 139,033 | 20,953 -> 7,700 | 6,890 -> 6,849 B | 14,926 -> 14,885 B |
+| `0` byte | 489,621 -> 471,138 | 142,272 -> 136,965 | 527,623 -> 509,140 | 152,783 -> 147,476 | 26,491 -> 8,378 | 7,397 -> 7,289 B | 14,409 -> 14,301 B |
+| `2_fast` byte | 181,892 -> 170,280 | 52,986 -> 49,585 | 189,889 -> 178,277 | 55,180 -> 51,779 | 18,179 -> 6,937 | 5,918 -> 5,889 B | 12,418 -> 12,389 B |
+| `0_fast` byte | 422,418 -> 403,936 | 123,200 -> 117,894 | 453,905 -> 435,423 | 131,833 -> 126,526 | 26,491 -> 8,378 | 6,750 -> 6,642 B | 13,250 -> 13,142 B |
+| `1_fast` byte | 261,859 -> 248,239 | 76,338 -> 72,378 | 277,687 -> 264,066 | 80,678 -> 76,718 | 20,913 -> 7,663 | 6,266 -> 6,225 B | 12,766 -> 12,725 B |
+| `1_imask` byte | 297,653 -> 284,034 | 86,500 -> 82,540 | 312,610 -> 298,991 | 90,573 -> 86,613 | 20,913 -> 7,663 | 7,088 -> 7,047 B | 15,380 -> 15,339 B |
+| `0_imask` byte | 479,927 -> 461,444 | 139,480 -> 134,173 | 511,042 -> 492,560 | 147,833 -> 142,526 | 26,491 -> 8,378 | 7,147 -> 7,039 B | 14,415 -> 14,307 B |
+
+The module went from 18,200-26,500 T to 6,900-8,400 T per iteration (the
+plan's estimate was 7,000-10,000 T): a sprite move from 3,600-5,300 T to
+1,400-1,700 T.  The image is 28-108 bytes smaller in every configuration
+(the 15 bytes of variables are gone; the code is smaller despite the 9-byte
+mask table).
+
+**Per technique**, mixed workload, T per iteration (gain against the
+previous commit) / image; each column is `make cpc-bench-all` on that commit:
+
+| Config | baseline | T12 | X6 | T13 | T13b | T13b in M0 byte out |
+|--------|---------:|----:|---:|----:|-----:|-----:|
+| `2` pixel | 223,930 / 6,685 B | 216,750 (-7180) / 6,720 B | 213,307 (-3443) / 6,726 B | 209,616 (-3691) / 6,591 B | 208,765 (-852) / 6,654 B | 208,765 (+0) / 6,654 B |
+| `1` pixel | 282,266 / 7,182 B | 275,091 (-7175) / 7,217 B | 271,608 (-3483) / 7,222 B | 267,998 (-3610) / 7,081 B | 267,320 (-678) / 7,153 B | 267,320 (+0) / 7,153 B |
+| `1_mono` pixel | 433,301 / 7,027 B | 426,127 (-7174) / 7,062 B | 422,644 (-3483) / 7,067 B | 419,031 (-3612) / 6,926 B | 418,351 (-680) / 6,999 B | 418,351 (+0) / 6,999 B |
+| `0` pixel | 424,305 / 7,663 B | 417,054 (-7251) / 7,696 B | 413,531 (-3523) / 7,700 B | 409,920 (-3611) / 7,551 B | 409,188 (-733) / 7,619 B | 409,188 (+0) / 7,619 B |
+| `2_fast` pixel | 194,627 / 5,998 B | 187,448 (-7179) / 6,033 B | 184,005 (-3443) / 6,039 B | 180,315 (-3690) / 5,904 B | 179,463 (-852) / 5,967 B | 179,463 (+0) / 5,967 B |
+| `0_fast` pixel | 348,748 / 6,991 B | 341,498 (-7250) / 7,024 B | 337,974 (-3523) / 7,028 B | 334,364 (-3610) / 6,879 B | 333,631 (-734) / 6,947 B | 333,631 (+0) / 6,947 B |
+| `1_fast` pixel | 236,876 / 6,392 B | 229,701 (-7175) / 6,427 B | 226,218 (-3483) / 6,432 B | 222,608 (-3610) / 6,291 B | 221,930 (-678) / 6,363 B | 221,930 (+0) / 6,363 B |
+| `1_imask` pixel | 278,618 / 7,234 B | 271,444 (-7174) / 7,269 B | 267,961 (-3483) / 7,274 B | 264,351 (-3610) / 7,133 B | 263,672 (-678) / 7,205 B | 263,672 (+0) / 7,205 B |
+| `0_imask` pixel | 414,401 / 7,408 B | 407,150 (-7250) / 7,441 B | 403,627 (-3523) / 7,445 B | 400,017 (-3610) / 7,296 B | 399,284 (-734) / 7,364 B | 399,284 (+0) / 7,364 B |
+| `2` byte | 207,379 / 6,600 B | 199,790 (-7589) / 6,631 B | 199,790 (+0) / 6,631 B | 196,620 (-3170) / 6,508 B | 195,768 (-852) / 6,571 B | 195,768 (+0) / 6,571 B |
+| `1` byte | 301,139 / 7,031 B | 290,977 (-10162) / 7,062 B | 290,977 (+0) / 7,062 B | 287,807 (-3170) / 6,931 B | 287,518 (-289) / 6,990 B | 287,518 (+0) / 6,990 B |
+| `1_mono` byte | 451,661 / 6,890 B | 441,499 (-10162) / 6,921 B | 441,499 (+0) / 6,921 B | 438,329 (-3170) / 6,790 B | 438,037 (-292) / 6,849 B | 438,037 (+0) / 6,849 B |
+| `0` byte | 489,621 / 7,397 B | 474,308 (-15313) / 7,428 B | 474,308 (+0) / 7,428 B | 471,138 (-3170) / 7,289 B | 471,479 (+341) / 7,344 B | 471,138 (-341) / 7,289 B |
+| `2_fast` byte | 181,892 / 5,918 B | 174,302 (-7590) / 5,949 B | 174,302 (+0) / 5,949 B | 171,131 (-3171) / 5,826 B | 170,280 (-852) / 5,889 B | 170,280 (+0) / 5,889 B |
+| `0_fast` byte | 422,418 / 6,750 B | 407,106 (-15312) / 6,781 B | 407,106 (+0) / 6,781 B | 403,936 (-3170) / 6,642 B | 404,277 (+341) / 6,697 B | 403,936 (-341) / 6,642 B |
+| `1_fast` byte | 261,859 / 6,266 B | 251,698 (-10161) / 6,297 B | 251,698 (+0) / 6,297 B | 248,528 (-3170) / 6,166 B | 248,239 (-289) / 6,225 B | 248,239 (+0) / 6,225 B |
+| `1_imask` byte | 297,653 / 7,088 B | 287,492 (-10161) / 7,119 B | 287,492 (+0) / 7,119 B | 284,322 (-3170) / 6,988 B | 284,034 (-288) / 7,047 B | 284,034 (+0) / 7,047 B |
+| `0_imask` byte | 479,927 / 7,147 B | 464,614 (-15313) / 7,178 B | 464,614 (+0) / 7,178 B | 461,444 (-3170) / 7,039 B | 461,784 (+340) / 7,094 B | 461,444 (-340) / 7,039 B |
+
+
+All-MASK2 workload, T per iteration per technique:
+
+| Config | baseline | T12 | X6 | T13 | T13b | final |
+|--------|---------:|----:|---:|----:|-----:|------:|
+| `2` pixel | 235,951 | 228,772 | 225,328 | 221,638 | 220,786 | 220,786 |
+| `1` pixel | 306,099 | 298,925 | 295,442 | 291,832 | 291,154 | 291,154 |
+| `1_mono` pixel | 476,629 | 469,455 | 465,972 | 462,360 | 461,679 | 461,679 |
+| `0` pixel | 464,356 | 457,105 | 453,582 | 449,971 | 449,238 | 449,238 |
+| `2_fast` pixel | 202,624 | 195,446 | 192,002 | 188,312 | 187,461 | 187,461 |
+| `0_fast` pixel | 380,235 | 372,984 | 369,461 | 365,851 | 365,118 | 365,118 |
+| `1_fast` pixel | 252,703 | 245,529 | 242,046 | 238,436 | 237,758 | 237,758 |
+| `1_imask` pixel | 295,181 | 288,006 | 284,523 | 280,913 | 280,235 | 280,235 |
+| `0_imask` pixel | 447,361 | 440,111 | 436,588 | 432,978 | 432,244 | 432,244 |
+| `2` byte | 219,387 | 211,798 | 211,798 | 208,628 | 207,776 | 207,776 |
+| `1` byte | 323,048 | 312,887 | 312,887 | 309,717 | 309,428 | 309,428 |
+| `1_mono` byte | 493,397 | 483,235 | 483,235 | 480,065 | 479,773 | 479,773 |
+| `0` byte | 527,623 | 512,310 | 512,310 | 509,140 | 509,481 | 509,140 |
+| `2_fast` byte | 189,889 | 182,300 | 182,300 | 179,129 | 178,277 | 178,277 |
+| `0_fast` byte | 453,905 | 438,593 | 438,593 | 435,423 | 435,764 | 435,423 |
+| `1_fast` byte | 277,687 | 267,525 | 267,525 | 264,355 | 264,066 | 264,066 |
+| `1_imask` byte | 312,610 | 302,449 | 302,449 | 299,279 | 298,991 | 298,991 |
+| `0_imask` byte | 511,042 | 495,730 | 495,730 | 492,560 | 492,900 | 492,560 |
+
+NOPs per iteration, mixed / all-MASK2, per technique (caprice32 model of
+`f80b816`, from the same runs' hotspot files):
+
+| Config | baseline | T12 | X6 | T13 | T13b | final |
+|--------|------:|----:|---:|----:|-----:|-----:|
+| `2` pixel | 65,193 / 68,519 | 63,080 / 66,406 | 62,055 / 65,381 | 60,985 / 64,311 | 60,747 / 64,074 | 60,747 / 64,074 |
+| `1` pixel | 81,840 / 88,289 | 79,728 / 86,178 | 78,693 / 85,143 | 77,643 / 84,093 | 77,454 / 83,904 | 77,454 / 83,904 |
+| `1_mono` pixel | 125,575 / 137,561 | 123,464 / 135,450 | 122,429 / 134,415 | 121,379 / 133,365 | 121,189 / 133,174 | 121,189 / 133,174 |
+| `0` pixel | 122,943 / 133,828 | 120,809 / 131,693 | 119,764 / 130,648 | 118,714 / 129,598 | 118,510 / 129,395 | 118,510 / 129,395 |
+| `2_fast` pixel | 56,749 / 58,943 | 54,636 / 56,830 | 53,611 / 55,805 | 52,541 / 54,735 | 52,303 / 54,497 | 52,303 / 54,497 |
+| `0_fast` pixel | 102,046 / 110,678 | 99,911 / 108,543 | 98,866 / 107,498 | 97,816 / 106,448 | 97,613 / 106,245 | 97,613 / 106,245 |
+| `1_fast` pixel | 69,194 / 73,534 | 67,082 / 71,422 | 66,048 / 70,388 | 64,998 / 69,338 | 64,808 / 69,148 | 64,808 / 69,148 |
+| `1_imask` pixel | 80,746 / 85,085 | 78,635 / 82,974 | 77,600 / 81,939 | 76,550 / 80,889 | 76,361 / 80,700 | 76,361 / 80,700 |
+| `0_imask` pixel | 120,081 / 128,740 | 117,946 / 126,605 | 116,901 / 125,560 | 115,851 / 124,510 | 115,648 / 124,307 | 115,648 / 124,307 |
+| `2` byte | 60,317 / 63,643 | 58,064 / 61,390 | 58,064 / 61,390 | 57,154 / 60,480 | 56,916 / 60,243 | 56,916 / 60,243 |
+| `1` byte | 87,539 / 93,617 | 84,571 / 90,649 | 84,571 / 90,649 | 83,661 / 89,739 | 83,579 / 89,657 | 83,579 / 89,657 |
+| `1_mono` byte | 131,274 / 142,994 | 128,306 / 140,026 | 128,306 / 140,026 | 127,396 / 139,116 | 127,313 / 139,033 | 127,313 / 139,033 |
+| `0` byte | 142,272 / 152,783 | 137,875 / 148,386 | 137,875 / 148,386 | 136,965 / 147,476 | 137,057 / 147,567 | 136,965 / 147,476 |
+| `2_fast` byte | 52,986 / 55,180 | 50,733 / 52,927 | 50,733 / 52,927 | 49,823 / 52,017 | 49,585 / 51,779 | 49,585 / 51,779 |
+| `0_fast` byte | 123,200 / 131,833 | 118,804 / 127,436 | 118,804 / 127,436 | 117,894 / 126,526 | 117,985 / 126,617 | 117,894 / 126,526 |
+| `1_fast` byte | 76,338 / 80,678 | 73,370 / 77,711 | 73,370 / 77,711 | 72,460 / 76,801 | 72,378 / 76,718 | 72,378 / 76,718 |
+| `1_imask` byte | 86,500 / 90,573 | 83,532 / 87,606 | 83,532 / 87,606 | 82,622 / 86,696 | 82,540 / 86,613 | 82,540 / 86,613 |
+| `0_imask` byte | 139,480 / 147,833 | 135,083 / 143,436 | 135,083 / 143,436 | 134,173 / 142,526 | 134,264 / 142,617 | 134,173 / 142,526 |
+
+The last column takes T13b out again in the byte model's Mode 0 (`0`, `0_fast`,
+`0_imask` byte): there a cell is 2 pixels wide, a benchmark sprite (2-3
+pixels per frame) never keeps its footprint, and the test cost 340 T per
+iteration and 55 bytes.  Elsewhere T13b gains 290 T (byte model Mode 1, where
+a cell is 4 pixels) to 850 T (Mode 2) for 59-73 bytes.
+
+Tried and left out:
+
+| Variant | Configs | Result | Why not |
+|---------|---------|--------|---------|
+| T13b in the byte model's Mode 0 | `0`, `0_fast`, `0_imask` byte | +340 T, +55 B | a move of 2 pixels or more always changes the footprint |
+| T13b tested on the first byte column only (xpos bits `PPB..PPB+7`), not on the cell columns | `1`, `0`, `1_mono` pixel | 267,723 / 410,262 / 418,754 T against 267,320 / 409,188 / 418,351 T, 13-14 bytes less | in the pixel model a byte column is 4 or 2 pixels: the cell test keeps 400-1,100 T more |
+
+Notes for users of the library (as on the ZX):
+
+- Stack (by code reading: the oracle's harness pushes the arguments and the
+  return address itself, so it cannot see depths under 8 bytes): draw/move/park
+  write at most 6 bytes below the stack pointer the caller had before it
+  pushed the arguments (`push hl` + `call mark_fp` from the return address),
+  as did the baseline in every configuration (`push ix` + `call
+  mark_footprint` + `push de` for a clip, or `call jsp_rowcolindex_dtt` in the
+  pixel model).  The C `jsp_register_sprite` (first draw/move of a sprite, or
+  any while the registry is full) is called 6 bytes down, plus its own use;
+  the baseline called it 4 bytes down.
+- The module has no variables, but it is not safe to call from an interrupt
+  routine: marking is read-modify-write on the dirty table, as before.
+- The DTT must lie inside one 256-byte page (true of the CPC layout,
+  `0xA100`; `lib/jsp_data.c` now stops the build otherwise).
+
+Oracle and mutants for this stage: the deferred-operation plan gained the
+kinds `samefp` (4n: sprites from cell boundaries, y aligned 70% of the time;
+mostly moves of an active sprite, half of the small ones inside the same
+cell column, y kept or moved up 1-7 from an aligned y, or x moved by a
+multiple of 256 pixels with one of the two positions on the screen, so that
+the footprint stays or just changes), `aligned`, `huge` and `wide` (n each).
+The 19 baseline mutants of `jsp_sprite_defer.asm`, `dtt-index-b` and the
+C0 review's 5 deferred-op mutants (`jsp_rowcolindex_dtt` is no longer reached
+by the oracle) were replaced by 46 for the new code: clamps, empty tests,
+mask table and masks (first, last, last-entry offset), row steps of the 1-,
+2- and many-byte loops, the row index of both models, the c0 byte and its
+`and`, aligned r1, c1 width, MONO doubling, cell shift, xpos shift, the clip
+(r1, c0, c1), the clip pointer, move/draw/uninitialized flags, every T13b
+condition, the register call, return values, xpos stores, park (flag, a
+dropped clip init), IX, AF' and data below SP under interrupts.
+
+Acceptance (final state `ee2eac3`, anchors of `opt-cpc` `86e79f9` merged):
+
+- `make cpc-oracle`: `ORACLE: PASS (103680 scenarios, 0 mismatches)`, 16-54
+  map-driven harness layouts per configuration, deepest stack 30 bytes (as at
+  the baseline).
+- `make cpc-oracle-mutants`: `PASS (140/140 caught)` (the fix verifier's three
+  deferred-op mutants rewritten for the new code: an entry register deciding
+  move/draw, AF' carrying it, clip c1 one too low).
+- `make cpc-stress`: 18/18 `PASS`; `make cpc-stress-layouts`: 18/18 `PASS`
+  (47-100 layouts each, on `3ae2418`'s generator) plus the `_jsp_tile_table`
+  layouts of `86e79f9`'s generator from this library's own maps (2 per
+  configuration), 18/18 `PASS`; trails unchanged.
+- `make cpc-tests` (cap32): `PASS`.
+- `include/jsp.h` unchanged; the 21 ZX binaries (`main.tap`, the 16
+  regression taps, the 4 demos) byte-identical to `5df2cc3`'s.
+- Image smaller than the baseline in every configuration, tables unchanged.
