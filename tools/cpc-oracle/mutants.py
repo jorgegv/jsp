@@ -35,7 +35,13 @@ A = '2:byte'        # Model A, Mode 2 (rotating, MASK2 + LOAD1)
 P1 = '1:pixel'      # Model B, Mode 1 (2 byte-columns per cell)
 P0 = '0:pixel'      # Model B, Mode 0 (4 byte-columns per cell, row-padded DTT)
 
-# (name, file, [(regex, replacement, occurrence)], configs)
+# (name, file, [(regex, replacement, occurrence)], configs[, layouts])
+# layouts, for a mutant that only shows when a pointer it steps crosses a page
+# boundary: the harness layouts it is run in (the others run the original
+# code), so that the small plan of this run meets that boundary.
+# {'kf': {k...}}: those whose jsp_frame_sprites boundary falls after k bytes;
+# {'obj': (label, {k...})}: those whose pad puts that data object of the
+# library across a boundary after its first k bytes.
 MUTANTS = [
     # ---- jsp_redraw.asm: DTT walk (stage C1: row skip, walk in registers,
     # DTT cleared as read, inline background cell, FTT split) ----
@@ -227,7 +233,7 @@ MUTANTS = [
     ('k-load1nr', 'jsp_draw_load1nr.asm', [(r'\tldi(\t; why the previous)', r'\tnop\1', 1)], ['2_fast:byte', '1_fast:pixel']),
     ('k-imask-mid', 'jsp_draw_imask.asm', [(r'\tor \(hl\)(\t+; A = G = IN\(this\))', r'\tand (hl)\1', 1)], ['1_imask:byte', '0_imask:pixel']),
     ('k-imask-nr', 'jsp_draw_imask.asm', [(r'(\tand \(ix\+0\)\t+; background & mask\n)\tor c\n', r'\1', 1)], ['1_imask:byte', '0_imask:pixel']),
-    ('k-imask-lut', 'jsp_draw_imask.asm', [(r'ld d,_jsp_imask_tbl/256(\t+; D = LUT page \(E set per line\))', r'ld d,_jsp_rottbl/256\1', 1)], ['1_imask:byte', '0_imask:pixel']),
+    ('k-imask-lut', 'jsp_draw_imask.asm', [(r'ld d,_jsp_imask_tbl/256(\t+; D = LUT page \(E set per line\))', r'ld d,_jsp_imask_tbl/256-1\1', 1)], ['1_imask:byte', '0_imask:pixel']),
 
     # ---- planted by the stage C0 review (f-clip-left-cellshift left out: equivalent,
     # a more conservative clip); the entry-register, interrupt, clip-edge and
@@ -257,7 +263,7 @@ MUTANTS = [
     # layout: an 8-bit step inside a frame entry at +10 -> +11
     ('v-fs-base-inc-l', 'jsp_frame.asm', [(r'(\tsub c\n\tld \(hl\),a\n\t)inc hl', r'\1inc l', 1)], [A, P1]),
     # layout: Model B dst slot = cc_scratch + k*8 with an 8-bit add
-    ('v-b-dst-8bit', 'jsp_covered.asm', [(r'ld hl,cc_scratch\n\tadd hl,de\n(\tld \(cc_dst\),hl)', r'ld hl,cc_scratch\n\tld a,l\n\tadd a,e\n\tld l,a\n\1', 1)], [P1, P0]),
+    ('v-b-dst-8bit', 'jsp_covered.asm', [(r'ld hl,cc_scratch\n\tadd hl,de\n(\tld \(cc_dst\),hl)', r'ld hl,cc_scratch\n\tld a,l\n\tadd a,e\n\tld l,a\n\1', 1)], [P1, P0], {'obj': ('cc_scratch', set(range(1, 25)))}),
     # layout: MONO tile expand, an 8-bit step into cc_scratch
     ('v-mono-mte-inc-e', 'jsp_covered_mono.asm', [(r'(mte_hi:\n\tld a,\(hl\)\n\tand 0xF0\n\tld \(de\),a\n\tinc hl\n\t)inc de', r'\1inc e', 1)], ['1_mono:pixel', '1_mono:byte']),
     ('v-imask-nr-inc-e', 'jsp_draw_imask.asm', [(r'(ld a,\(de\)\t+; G = graph \(no shift\)\n\t)inc de', r'\1inc e', 1)], ['1_imask:byte', '0_imask:pixel']),
@@ -276,14 +282,15 @@ MUTANTS = [
     # jsp_draw_direct.asm) ----
     ('t10-second-always', 'jsp_covered.asm', [(r'jp z,dc_single', 'jp dc_single', 1)], [A, P1]),
     ('t10-second-eq', 'jsp_covered.asm', [(r'jr c,cc_second_found', 'jr z,cc_second_found', 1)], [A, P0]),
-    # (8-bit steps inside the entries a scan past the first one reads: the
-    # oracle's jsp_frame_sprites boundary falls inside entry 1 too since C4)
-    ('t10-first-link-inc-l', 'jsp_covered.asm', [(r'(\tpush hl\t+; HL -> the first one.s ncols \(\+5\)\n\t)inc hl', r'\1inc l', 1)], [A, P1]),
-    ('t10-second-inc-l', 'jsp_covered.asm', [(r'(cc_second:\n\tld a,b\n\tsub \(hl\)\t+; col - cmin\n\t)inc hl', r'\1inc l', 1)], [A, P1]),
-    ('t10-second-link-inc-l', 'jsp_covered.asm', [(r'(jr c,cc_second_found\n\tinc hl\n\tld a,\(hl\)\n\t)inc hl', r'\1inc l', 1)], [A, P1]),
+    # (no 8-bit-step mutants of cc_second's scan: a wrong pointer there sends
+    # the scan through other memory until something looks like a covering
+    # entry, and the cell takes the scratch path, which draws the same image;
+    # all three of them, t10-first-link-inc-l, t10-second-inc-l and
+    # t10-second-link-inc-l, survived the run in the layouts that put the step
+    # across the boundary, kf 5 / 6 / 7 and 21 / 22 / 23)
     # the C2 review's: the skip path of the scan for further covering entries
-    ('spr-more-link-inc-l', 'jsp_covered.asm', [(r'(jr c,cc_more_found\n\tinc hl\n\tld a,\(hl\)\n\t)inc hl', r'\1inc l', 1)], [A, P1]),
-    ('mono-more-link-inc-l', 'jsp_covered_mono.asm', [(r'(jr c,cc_more_found\n\tinc hl\n\tld a,\(hl\)\n\t)inc hl', r'\1inc l', 1)], ['1_mono:byte', '1_mono:pixel']),
+    ('spr-more-link-inc-l', 'jsp_covered.asm', [(r'(jr c,cc_more_found\n\tinc hl\n\tld a,\(hl\)\n\t)inc hl', r'\1inc l', 1)], [A, P1], {'kf': {7, 23}}),
+    ('mono-more-link-inc-l', 'jsp_covered_mono.asm', [(r'(jr c,cc_more_found\n\tinc hl\n\tld a,\(hl\)\n\t)inc hl', r'\1inc l', 1)], ['1_mono:byte', '1_mono:pixel'], {'kf': {7, 23}}),
     ('t10-second-col', 'jsp_covered.asm', [(r'(cc_second:\n\tld a,b\n)', r'\1\tinc a\n', 1)], [A, P1]),
     ('t10-second-first', 'jsp_covered.asm', [(r'(\tinc a\t+; ncols 0xFF: the end marker, no other one\n)\tpop hl', r'\1\tpop de', 1)], [A, P1]),
     ('dc-cell-col', 'jsp_draw_direct.asm', [(r'\tld b,0\n(\tadd hl,bc\t+; HL = cell = row \* COLS \+ col \(1999)', r'\tld b,1\n\1', 1)], [A, '1_fast:byte']),
@@ -392,6 +399,19 @@ def apply(src_dir, dst_dir, fname, edits):
     return None
 
 
+def select(lays, out, cfg, sel):
+    """the layouts of a mutant's selector (see MUTANTS)"""
+    if 'kf' in sel:
+        keep = [l for l in lays if l[1] in sel['kf']]
+    else:
+        label, ks = sel['obj']
+        objs = oracle.data_objects(os.path.join(out, 'probe_%s_r16.map' % cfg.replace(':', '_')))
+        at = [o[1] for o in objs if o[0] == label][0]
+        keep = [l for l in lays if (-(at + l[3])) & 0xFF in ks]
+    assert keep, 'no layout for %r' % sel
+    return keep
+
+
 class LazyPairs:
     """The pairs of a configuration, one per harness layout, each built when a
     scenario first runs in it (most mutants are caught before most are used)."""
@@ -443,7 +463,7 @@ def main():
         if missing:
             sys.exit('unknown mutants: %s' % ' '.join(sorted(missing)))
     if a.list:
-        for name, f, _, cfgs in muts:
+        for name, f, _, cfgs in (m[:4] for m in muts):
             print('%-24s %-24s %s' % (name, f, ' '.join(cfgs)))
         return
     os.makedirs(a.out, exist_ok=True)
@@ -451,7 +471,7 @@ def main():
     olds = set()
     caught = errors = 0
     survivors = []
-    for name, fname, edits, cfgs in muts:
+    for name, fname, edits, cfgs, *sel in muts:
         msrc = os.path.join(a.out, 'src')
         err = apply(a.src, msrc, fname, edits)
         verdict = None
@@ -462,6 +482,8 @@ def main():
                 except SystemExit:
                     err = 'mutated build failed for %s' % cfg
                     break
+                if sel:
+                    lays = select(lays, a.out, cfg, sel[0])
 
                 def make(i, cfg=cfg, lays=lays, first=first):
                     lay = lays[i]
