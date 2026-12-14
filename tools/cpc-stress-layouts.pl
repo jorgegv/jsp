@@ -2,7 +2,7 @@
 #
 # cpc-stress-layouts.pl - the link layouts of `make cpc-stress-layouts`.
 #
-# The CPC port of tools/cpc-stress-layouts.pl (same algorithm, same output; only
+# The CPC port of tools/zx-stress-layouts.pl (same algorithm, same output; only
 # the table of swept entries below is the CPC library's).  The CPC stress
 # scenario (tests/cpc/test_cpc_stress.c) lays out by hand, across page
 # boundaries, the data it hands to the library.  Where the library's own data
