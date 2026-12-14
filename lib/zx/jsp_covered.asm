@@ -15,8 +15,8 @@
 ;;     screen by the handlers of lib/zx/jsp_draw_direct.asm
 ;;   - if it is MASK2, its background is an 8-byte scratch seeded with the
 ;;     BTT tile, where the sprites below it were composited first, in
-;;     z-order (the order of the list), by four compact looped kernels
-;;     (cc_k_*); a LOAD1 sprite on top hides everything below it
+;;     z-order (the order of the list), by the kernels cc_k_*; a LOAD1
+;;     sprite on top hides everything below it
 ;;
 ;; A record of the row list is 4 bytes:
 ;;   +0 cmin | L0 base   first visible column of the sprite, on the screen
@@ -157,23 +157,22 @@ cc_second:
 ;; list) is found.  If the top sprite is LOAD1 it overwrites the whole cell:
 ;; it is the only one drawn.  If it is MASK2, an 8-byte scratch is seeded
 ;; with the BTT tile and the sprites below it are composited into it, in
-;; z-order, by four looped kernels (cc_k_*).  The top sprite is then drawn
-;; straight to the screen by the kernels of the cells with one sprite
+;; z-order, by the kernels cc_k_*.  The top sprite is then drawn straight to
+;; the screen by the kernels of the cells with one sprite
 ;; (lib/zx/jsp_draw_direct.asm: dk_*), with the scratch as their background
 ;; tile.  Each screen byte is still written once.
 ;;
-;; A rotated sprite's left or right border is drawn by the middle-column
-;; kernel, looped or direct, with a dummy column (cc_dummy_m2, cc_dummy_l1)
-;; in place of the missing neighbour:
-;;
-;;   left border  (j == 0):    left = dummy: CARRY( page, 0xFF ) is exactly
-;;                             the border mask ~IN( page, 0xFF ), CARRY( page, 0 ) = 0
-;;   right border (j == cols): this = dummy, left = the last column:
-;;                             IN( page, 0xFF ) = ~CARRY( page, 0xFF ), IN( page, 0 ) = 0
-;;
-;; (IN( p, v ) = v >> s and CARRY( p, v ) = ( v << ( 8 - s ) ) & 0xFF, the
-;; ZX rotation tables of lib/jsp_init.c, s = 1..7.)  So the bytes are the
-;; ones the border kernels of the cells with one sprite give.
+;; A rotated MASK2 sprite below the top one has unrolled kernels, a middle
+;; one (cc_k_m2m) and a border one (cc_k_m2b), as the cells with one sprite.
+;; A rotated LOAD1 sprite's left or right border is drawn by the looped
+;; middle-column kernel (cc_k_l1r) with a dummy column of 0s (cc_dummy_l1)
+;; in place of the missing neighbour: CARRY( page, 0 ) = IN( page, 0 ) = 0,
+;; so the pixels the column does not reach are 0, as the LOAD1 border
+;; kernels of the cells with one sprite give.  (IN( p, v ) = v >> s and
+;; CARRY( p, v ) = ( v << ( 8 - s ) ) & 0xFF, the ZX rotation tables of
+;; lib/jsp_init.c, s = 1..7.)  In the C reference below a MASK2 dummy is a
+;; column of (mask 0xFF, graph 0) pairs: CARRY( page, 0xFF ) is exactly the
+;; border mask ~IN( page, 0xFF ), and IN( page, 0xFF ) = ~CARRY( page, 0xFF ).
 ;;
 ;; The loop's B and C wait on the stack, and above them where the scan of the
 ;; row list goes on (the deepest use of the stack: 10 bytes below
@@ -403,10 +402,11 @@ cc_p:					; HL = p = rowgraph + j * rowstride
 	ld a,b
 	add a,a				; carry = MASK2, sign = rotated
 	jp p,cc_nr
+	jr c,cc_m2r
+
+	;; ---- LOAD1, rotated: the middle-column kernel, with a dummy column
+	;; (cc_dummy_l1) in place of the missing neighbour of a border ----
 	ld bc,cc_dummy_l1
-	jr nc,cc_rot
-	ld bc,cc_dummy_m2
-cc_rot:					; BC = the dummy column of the sprite's kind
 	ex de,hl			; DE = this = p, HL = rowstride
 	ld a,e
 	sub l
@@ -433,10 +433,7 @@ cc_rot_this:
 	ld a,iyl
 	ld iy,cc_scratch
 	ld h,a				; H = rotation page
-	ld a,c
-	cp cc_dummy_m2 & 0xFF		; (the two dummies differ in their low byte)
 	ld b,8
-	jr z,cc_k_m2r
 
 ;; kernel LOAD1 rotated, looped: 110 T per byte
 ;; In: DE = this column, IX = left column, H = rotation page, IY = cc_scratch,
@@ -456,18 +453,43 @@ cc_k_l1r:
 	djnz cc_k_l1r
 	jp cc_next
 
-;; kernel MASK2 rotated, looped: 193 T per byte.  The same registers, both
-;; columns (mask, graph) pairs
-cc_k_m2r:
+	;; ---- MASK2, rotated: a border kernel and a middle one, unrolled, as
+	;; the cells with one sprite have (lib/zx/jsp_draw_direct.asm), into the
+	;; scratch ----
+cc_m2r:
+	ld a,ixl
+	or a
+	jp z,cc_m2r_lb			; j == 0: the graphic is p = rowgraph
+	ex de,hl			; DE = this = p, HL = rowstride
+	ld a,e
+	sub l
+	ld l,a
+	ld a,d
+	sbc a,h
+	ld h,a				; HL = left = p - rowstride
+	ld a,ixh
+	or a
+	jp z,cc_m2r_rb			; j == cols
+	push hl
+	pop ix				; IX = left
+	ld a,iyl
+	ld iy,cc_scratch
+	ld h,a				; H = rotation page
+
+;; kernel MASK2 middle, into the scratch: 150 T per byte
+;; In: DE = graphic of this column, IX = graphic of the column on its left,
+;; both (mask, graph) pairs, H = rotation page, IY = cc_scratch
+cc_k_m2m:
+	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7
 	ld a,(de)
 	inc de
 	ld l,a
 	ld a,(hl)			; mask, rotated right
 	inc h
-	ld l,(ix+0)
+	ld l,(ix+2*n)
 	or (hl)				; mask pushed in by the left column
-	and (iy+0)
-	ld l,(ix+1)
+	and (iy+n)
+	ld l,(ix+2*n+1)
 	or (hl)				; graph pushed in by the left column
 	dec h
 	ex de,hl			; (the rotation page waits in D)
@@ -475,11 +497,41 @@ cc_k_m2r:
 	inc hl
 	ex de,hl
 	or (hl)				; graph, rotated right
-	ld (iy+0),a
-	inc iy
-	inc ix
-	inc ix
-	djnz cc_k_m2r
+	ld (iy+n),a
+	ENDR
+	jp cc_next
+
+cc_m2r_rb:				; right border: what the last column (left)
+	ld a,iyl			; pushes out, next rotation page
+	inc a
+	jr cc_m2r_b
+cc_m2r_lb:
+	ld a,iyl
+cc_m2r_b:				; HL = graphic, A = rotation page
+	ld d,a
+	ld e,0xFF
+	ld a,(de)
+	cpl
+	ld c,a				; C = the pixels of the cell that the rotated
+	ld iy,cc_scratch		; column does not reach: they keep the background
+
+;; kernel MASK2 border, into the scratch: 90 T per byte
+;; In: HL = graphic, (mask, graph) pairs, D = rotation page, C = border mask,
+;; IY = cc_scratch
+cc_k_m2b:
+	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7
+	ld e,(hl)
+	inc hl
+	ld a,(de)			; mask, rotated
+	or c
+	and (iy+n)
+	ld e,(hl)
+	inc hl
+	ex de,hl
+	or (hl)				; graph, rotated
+	ex de,hl
+	ld (iy+n),a
+	ENDR
 	jp cc_next
 
 ;; ---- x-aligned: the graphic is p.  Carry = MASK2 ----
@@ -520,10 +572,7 @@ cc_k_m2n_loop:
 	djnz cc_k_m2n_loop
 	jp cc_next
 
-;; the dummy columns: a MASK2 column of (mask 0xFF, graph 0) pairs and a
-;; LOAD1 column of 0s
-cc_dummy_m2:
-	defb 0xFF,0,0xFF,0,0xFF,0,0xFF,0,0xFF,0,0xFF,0,0xFF,0,0xFF,0
+;; the dummy column of LOAD1: 0s
 cc_dummy_l1:
 	defb 0,0,0,0,0,0,0,0
 
