@@ -13,8 +13,8 @@
 ;;   - the attribute is folded over every covering sprite and written
 ;;   - the top sprite (the last covering record) is drawn straight to the
 ;;     screen by the handlers of lib/zx/jsp_draw_direct.asm
-;;   - if it is MASK2, its background is an 8-byte scratch seeded with the
-;;     BTT tile, where the sprites below it were composited first, in
+;;   - if it is MASK2, its background is an 8-byte scratch where the
+;;     sprites below it were composited first over the BTT tile, in
 ;;     z-order (the order of the list), by the kernels cc_k_*; a LOAD1
 ;;     sprite on top hides everything below it
 ;;
@@ -155,9 +155,10 @@ cc_second:
 ;; First pass over the covering records (cc_pre_*): the attribute is folded
 ;; over all of them in z-order and written, and the top one (the last in the
 ;; list) is found.  If the top sprite is LOAD1 it overwrites the whole cell:
-;; it is the only one drawn.  If it is MASK2, an 8-byte scratch is seeded
-;; with the BTT tile and the sprites below it are composited into it, in
-;; z-order, by the kernels cc_k_*.  The top sprite is then drawn straight to
+;; it is the only one drawn.  If it is MASK2, the sprites below it are
+;; composited into an 8-byte scratch, in z-order, by the kernels cc_k_*: the
+;; bottom one reads the BTT tile as its background (cc_bg), the others the
+;; scratch, so the scratch is not seeded.  The top sprite is then drawn straight to
 ;; the screen by the kernels of the cells with one sprite
 ;; (lib/zx/jsp_draw_direct.asm: dk_*), with the scratch as their background
 ;; tile.  Each screen byte is still written once.
@@ -186,16 +187,17 @@ cc_second:
 ;;       }
 ;;       *attribute_address( row, col ) = attr;
 ;;       if ( top->f->kind & 0x80 ) {            // MASK2 on top
-;;           memcpy( cc_scratch, jsp_btt[ cell ], 8 );
-;;           for ( the first n - 1 covering records r )
+;;           bg = jsp_btt[ cell ];               // cc_bg
+;;           for ( the first n - 1 covering records r ) {
 ;;               composite_record( r->f, L0 - r[ 0 ], cc_scratch );   // into the scratch
-;;           bg = cc_scratch;
+;;               bg = cc_scratch;
+;;           }
 ;;       }                                       // LOAD1 on top: nothing below shows
 ;;       composite_record( top->f, L0 - top[ 0 ], screen );           // the cell itself
 ;;   }
 ;;
-;;   // dst: cc_scratch (looped kernels) or the screen (direct kernels, which
-;;   // read the background from bg = cc_scratch)
+;;   // dst: cc_scratch (cc_k_* kernels, background bg) or the screen (direct
+;;   // kernels, which read the background from bg = cc_scratch)
 ;;   void composite_record( f, uint8_t col_cmin, dst ) {     // cc_record
 ;;       j = col_cmin + f->dj;                            // sprite column of the cell
 ;;       p = f->rowgraph + j * f->rowstride;              // 16-bit
@@ -283,9 +285,7 @@ cc_pre_end:
 	inc l				; no carry: the BTT is 256-aligned
 	ld h,(hl)
 	ld l,a				; HL = tile
-	ld de,cc_scratch
-	ld bc,8
-	ldir
+	ld (cc_bg),hl			; the background of the bottom record
 	ld a,ixh
 	dec a
 	ld (cc_n),a			; records left below the top one
@@ -297,6 +297,8 @@ cc_pre_end:
 	;; ---- the next record of the list that holds the cell's column ----
 	;; (never the end marker: the top record ends the cell)
 cc_next:
+	ld hl,cc_scratch
+	ld (cc_bg),hl			; the background of the records above
 	ld hl,cc_n
 	dec (hl)
 	pop hl				; where the scan goes on
@@ -473,12 +475,14 @@ cc_m2r:
 	push hl
 	pop ix				; IX = left
 	ld a,iyl
-	ld iy,cc_scratch
+	ld iy,(cc_bg)
+	ld bc,cc_scratch
 	ld h,a				; H = rotation page
 
-;; kernel MASK2 middle, into the scratch: 150 T per byte
+;; kernel MASK2 middle, into the scratch: 144 T per byte
 ;; In: DE = graphic of this column, IX = graphic of the column on its left,
-;; both (mask, graph) pairs, H = rotation page, IY = cc_scratch
+;; both (mask, graph) pairs, H = rotation page, IY = background,
+;; BC = cc_scratch
 cc_k_m2m:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7
 	ld a,(de)
@@ -497,7 +501,8 @@ cc_k_m2m:
 	inc hl
 	ex de,hl
 	or (hl)				; graph, rotated right
-	ld (iy+n),a
+	ld (bc),a
+	inc bc
 	ENDR
 	jp cc_next
 
@@ -513,11 +518,12 @@ cc_m2r_b:				; HL = graphic, A = rotation page
 	ld a,(de)
 	cpl
 	ld c,a				; C = the pixels of the cell that the rotated
-	ld iy,cc_scratch		; column does not reach: they keep the background
+	ld iy,(cc_bg)			; column does not reach: they keep the background
+	ld ix,cc_scratch
 
 ;; kernel MASK2 border, into the scratch: 90 T per byte
 ;; In: HL = graphic, (mask, graph) pairs, D = rotation page, C = border mask,
-;; IY = cc_scratch
+;; IY = background, IX = cc_scratch
 cc_k_m2b:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7
 	ld e,(hl)
@@ -530,7 +536,7 @@ cc_k_m2b:
 	ex de,hl
 	or (hl)				; graph, rotated
 	ex de,hl
-	ld (iy+n),a
+	ld (ix+n),a
 	ENDR
 	jp cc_next
 
@@ -557,17 +563,19 @@ cc_nr_top:
 	ld b,a				; BC = pixel address of line 0
 	jp dk_mask2_n			; (lib/zx/jsp_draw_direct.asm)
 
-;; kernel MASK2 no rotation, unrolled: 46 T per byte
+;; kernel MASK2 no rotation, unrolled: 52 T per byte
 ;; In: HL = graphic, (mask, graph) pairs, DE = cc_scratch
 cc_k_m2n:
+	ld bc,(cc_bg)			; the background
 	REPT 8
-	ld a,(de)
+	ld a,(bc)
 	and (hl)
 	inc hl
 	or (hl)
 	inc hl
 	ld (de),a
 	inc de
+	inc bc
 	ENDR
 	jp cc_next
 
@@ -578,3 +586,4 @@ cc_dummy_l1:
 	section data_compiler
 cc_scratch:		ds 8
 cc_n:			ds 1		; records left to composite below the top one
+cc_bg:			ds 2		; the background of the next record: the BTT tile, then cc_scratch
