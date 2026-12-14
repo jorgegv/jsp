@@ -4,8 +4,10 @@ JSP (Jorge's Sprite Library) is an experimental sprite and background-tile
 library for the **ZX Spectrum** and the **Amstrad CPC**, built with the
 [Z88DK toolchain](https://www.z88dk.org) (C + Z80 assembly). It is based on the
 same algorithms as the [SP1 Sprite Library](https://github.com/z88dk/z88dk/wiki/LIBRARY-SP1-Software-Sprites-(sp1.h))
-by Alvin Albrecht, but with a much smaller memory footprint (≈6 KB less). Some
-of its internal routines are derived from SP1's (thanks Alvin!).
+by Alvin Albrecht, but with much smaller fixed tables (6,080 bytes against SP1's
+11,795 on the ZX) and, on the ZX, a faster redraw (about 1.4 times SP1's speed
+on the same sprite benchmark; see [doc/SP1-COMPARISON.md](doc/SP1-COMPARISON.md)).
+Some of its internal routines are derived from SP1's (thanks Alvin!).
 
 ## How it works
 
@@ -20,19 +22,67 @@ The engine keeps a small set of fixed tables (background tile pointers, dirty
 bits, foreground bits, and — on the ZX — a background attribute table) in one
 contiguous block, with the program and free RAM below it. There are no
 per-sprite drawing buffers: a sprite is a ~13-byte descriptor that composites
-straight to the screen during the redraw. Sprites support arbitrary size,
-1-pixel horizontal positioning (via rotation tables, no preshifting), masked
-(`MASK2`) or opaque (`LOAD1`) drawing, z-ordering, and foreground tiles that
-sprites pass behind.
-
-The **high-level API is identical on both platforms** — only the screen layout,
-the colour model and the coordinate width differ, because the hardware does.
+straight to the screen during the redraw. Sprites can be of any size in whole
+8×8 cells, with 1-pixel horizontal positioning (via rotation tables, no
+preshifting), masked (`MASK2`) or opaque (`LOAD1`) drawing, z-ordering, and
+foreground tiles that sprites pass behind.
 
 Further reading:
 - [doc/ENGINE.md](doc/ENGINE.md) — core algorithm reference and memory maps
   (read this before modifying rendering).
-- [doc/SP1-COMPARISON.md](doc/SP1-COMPARISON.md) — feature/memory comparison with SP1.
+- [doc/SP1-COMPARISON.md](doc/SP1-COMPARISON.md) — feature, speed and memory comparison with SP1.
+- [doc/SPEED-OPTIMIZATION.md](doc/SPEED-OPTIMIZATION.md) — how the ZX speed is
+  measured, and the measurements.
 - [doc/legacy/RECOMPOSITE-REDESIGN.md](doc/legacy/RECOMPOSITE-REDESIGN.md) — full design rationale.
+
+## One API, two platforms
+
+The public API (`include/jsp.h`) is the same on the ZX Spectrum and on every
+Amstrad CPC screen mode: a program written against it builds for either, and
+only the screen layout, the colour model and the coordinate width differ,
+because the hardware does. What changes from one platform to the other is the
+build flags, the graphics (each in its screen's pixel format) and, on the CPC,
+the screen mode and palette, which the program sets itself.
+
+**Shared by both platforms**
+
+- The public API and its semantics: deferred draw/move/park, one `jsp_redraw()`
+  per frame, sprite pool and registry, z-order, per-cell clip rectangles,
+  background and foreground tiles, the tile table, `jsp_clear_rect()`,
+  `jsp_invalidate_rect()`.
+- The engine sources in `lib/` (C and Z80 assembly): initialisation, tables,
+  tiles, the sprite pool and registry, the C side of the deferred operations.
+- The sprite types: `MASK2` (mask + graphic) and `LOAD1` (graphic only, opaque).
+  `DEFINE_SPRITE()` takes the sprite size in pixels and works out the rest for
+  the target, so one definition builds on every platform and mode.
+- The cell grid: one background tile per 8×8-pixel cell (on the CPC, in the
+  default cell model; see [Cell model](#cell-model-internal-perf-option)).
+
+**Per platform**
+
+- The platform layer, `lib/zx/` or `lib/cpc/`: the redraw loop, the per-frame
+  sprite precompute, the compositing of sprite-covered cells and its drawing
+  kernels, and the deferred operations' cell marking, all in assembly. A build
+  compiles `lib/` plus the platform's directory.
+- The geometry of each target and mode, in `include/jsp_config.h`.
+- The sprite and tile byte formats, which follow each screen's pixel format
+  (one generator, `tools/gfxgen.pl --platform zx|cpc`, makes both).
+
+**Where they differ**
+
+|                         | ZX Spectrum                                  | Amstrad CPC                                                      |
+|-------------------------|----------------------------------------------|------------------------------------------------------------------|
+| Build                   | `zcc +zx -compiler=sdcc`, no target macro → `.tap` | `zcc +cpc -compiler=sdcc -DJSP_TARGET_CPC` + one `CPC_MODE*` guard (each also passed to the assembler with `-Ca-D…`) → `.dsk` |
+| Screen modes            | one                                          | nine configurations (see [Screen modes](#screen-modes))          |
+| Cell grid               | 32×24                                        | 80×25 / 40×25 / 20×25 in Mode 2 / 1 / 0 (default cell model)      |
+| Sprite X / Y            | 8-bit / 8-bit                                | 16-bit (Mode 2 is 640 px wide) / 8-bit                           |
+| Horizontal positioning  | 1 px                                         | 1 px; byte-aligned in the `_FAST` modes                           |
+| Sprite descriptor       | 13 bytes                                     | 14 bytes                                                         |
+| Sprite types            | `MASK2`, `LOAD1`                             | `MASK2`, `LOAD1`; in the `_IMASK` modes `IMASK` (pen 0 transparent) takes `MASK2`'s place |
+| Colour                  | attribute RAM: per-cell attributes (BAT), sprite colour that moves with the sprite | in the pixels, through the palette: colour arguments and the `jsp_*_color` API have no effect |
+| Text                    | `jsp_print_string()` with the ROM font by default | `jsp_print_string()` works, but the default glyphs are blank: register a font with `jsp_tile_register()` |
+| Data block placement    | `JSPDATA_SLOT3` (default) or `JSPDATA_SLOT2` | fixed, below the screen (see [CPC-specific differences](#cpc-specific-differences)) |
+| Emulator / tests        | JNEXT headless: screenshot regression, stress trail | cap32 headless screenshots; stress trails and oracle under `z88dk-ticks` |
 
 ## Copyright
 
@@ -51,7 +101,8 @@ JSP is released under the MIT License: see [LICENSE](LICENSE).
 - `lib/cpc/` — Amstrad CPC platform layer.
 - `tests/` — shared generated sprite assets; `tests/zx/` and `tests/cpc/` test programs.
 - `demos/zx/` — ZX showcase demo (the most sprites at a locked frame rate).
-- `tools/` — vendored asset generators (PNG → ASM).
+- `tools/` — the vendored asset generator (PNG → ASM) and the scripts behind the
+  test, benchmark and profiling targets.
 - `main.c` — ZX test harness.
 
 The Makefile is self-documenting: run `make` with no target to print the list of
@@ -81,6 +132,13 @@ Ensure you have a recent Z88DK build with `zcc` on `PATH`, and the
 Edit `main.c` to comment/uncomment the desired test, then `make build`. The
 resulting `build/main.tap` runs on any ZX Spectrum emulator.
 
+To use JSP in your own program, compile it together with `lib/*.c`,
+`lib/*.asm` and `lib/zx/*.asm` (plus your sprite assets) in one
+`zcc +zx -compiler=sdcc -Iinclude` run, with the Makefile's `CFLAGS` and
+`LDFLAGS`: that is how every test in `tests/zx/` is built (the
+`build/%.tap` rule). Your program and its stack must not overlap the JSP data
+block (see [Memory layout](#memory-layout)).
+
 ## Tests
 
 ZX test programs (in `tests/zx/`) are integration tests. `make zx-tests` is an
@@ -101,8 +159,8 @@ make zx-stress-layouts            # the same, once per link layout (library tabl
 Available ZX tests: `test_dtt`, `test_btt_contents`, `test_btt_redraw`,
 `test_sprite_draw`, `test_sprite_move`, `test_pool_and_colour`,
 `test_tiles_and_print`, `test_foreground_tiles`, `test_redraw_bench`,
-`test_clear_rect_tiles`, `test_artifact`, `test_aligned_attr`, `test_sprite_clip`,
-`test_stress`.
+`test_clear_rect_tiles`, `test_registry_limit`, `test_artifact`,
+`test_aligned_attr`, `test_sprite_clip`, `test_attr_bounds`, `test_stress`.
 
 `test_stress` is a PRNG-driven scenario that hashes the display file after every
 `jsp_redraw()`. `make zx-tests` checks its last frame like any other test;
@@ -112,8 +170,15 @@ Available ZX tests: `test_dtt`, `test_btt_contents`, `test_btt_redraw`,
 origins, so that every table of the library lies across a page boundary and the
 frame interrupts fall elsewhere (about 50 runs).
 
-A headless T-state profiler and a JSP-vs-SP1 redraw benchmark are available
-(ZX only): `make zx-profile`, `make zx-bench`, `make zx-bench-sp1`.
+Speed is measured headless in JNEXT with a redraw benchmark that runs the same
+kind of workload on JSP and on SP1: `make zx-bench` / `zx-bench-mask2` (JSP),
+`make zx-bench-sp1` / `zx-bench-sp1-mask2` (SP1), and `make zx-bench-profile` /
+`zx-bench-sp1-profile` for the exact T-states per iteration and where they go.
+`make zx-profile` gives a T-state heatmap of `build/main.tap`. On that
+benchmark an iteration (move five 16×16 sprites, redraw) takes JSP 78,730
+T-states and SP1 109,317: JSP runs at 139% of SP1's speed; see
+[doc/SP1-COMPARISON.md](doc/SP1-COMPARISON.md) and
+[doc/SPEED-OPTIMIZATION.md](doc/SPEED-OPTIMIZATION.md).
 
 ## Demos
 
@@ -129,8 +194,18 @@ make zx-demos-max                # measure the sprite counts headless, check the
 make zx-demos-max-sp1            # the same measurement with SP1 in place of JSP
 ```
 
-How the sprite counts are defined and measured, and the counts themselves, are
-in [doc/SPEED-OPTIMIZATION.md](doc/SPEED-OPTIMIZATION.md).
+Sprites each demo holds (`DEMO_N_*` in the Makefile; `make zx-demos-max` and
+`make zx-demos-max-sp1`):
+
+| Demo            | JSP | SP1 |
+|-----------------|----:|----:|
+| MASK2 at 50 fps |   3 |   2 |
+| MASK2 at 25 fps |   7 |   5 |
+| LOAD1 at 50 fps |   4 |   3 |
+| LOAD1 at 25 fps |   9 |   6 |
+
+How the sprite counts are defined and measured is in
+[doc/SPEED-OPTIMIZATION.md](doc/SPEED-OPTIMIZATION.md#showcase-demos).
 
 ## Memory layout
 
@@ -163,7 +238,7 @@ screen mode + palette, and making your own sprites/tiles from PNG.
 
 ## Screen modes
 
-Seven CPC configs are supported, selected by exactly one compile guard:
+Nine CPC configs are supported, selected by exactly one compile guard:
 
 | Compile guard    | px/byte | colours | screen W | sprite X positioning   | notes                          |
 |------------------|---------|---------|----------|------------------------|--------------------------------|
@@ -174,18 +249,30 @@ Seven CPC configs are supported, selected by exactly one compile guard:
 | `CPC_MODE2_FAST` | 8       | 2       | 640 px   | **8 px** (byte-aligned)| no shift table — smallest/fastest |
 | `CPC_MODE0_FAST` | 2       | 16      | 160 px   | **2 px** (byte-aligned)| no shift table                 |
 | `CPC_MODE1_FAST` | 4       | 4       | 320 px   | **4 px** (byte-aligned)| no shift table                 |
+| `CPC_MODE1_IMASK`| 4       | 4       | 320 px   | 1 px                   | `IMASK` sprites: pen 0 transparent, half the size of `MASK2` |
+| `CPC_MODE0_IMASK`| 2       | 16      | 160 px   | 1 px                   | `IMASK` sprites: pen 0 transparent, half the size of `MASK2` |
 
 The **FAST** variants force byte-aligned horizontal positioning, drop the
 rotation table and rotating kernels, and reclaim the most RAM at a coarser
-granularity. Vertical positioning is always 1 px.
+granularity. The **IMASK** variants replace `MASK2` sprites with graphic-only
+`IMASK` ones (`JSP_TYPE_IMASK`, `jsp_draw_sprite_imask()` /
+`jsp_move_sprite_imask()`), whose mask is derived from the pixels: pen 0 is
+transparent, so it is no longer an opaque sprite colour (see
+[doc/CPC-IMASK-DESIGN.md](doc/CPC-IMASK-DESIGN.md)). Vertical positioning is
+always 1 px.
 
 ## CPC-specific differences
 
 - **No attribute RAM.** Colour is baked into the pixel bits and read through the
   gate-array palette. On CPC the BAT is dropped, and the `jsp_*_color` /
-  `jsp_apply_sprite_color` API and the text/print API are no-ops — set colour via
-  the palette plus the pixel data (produced by the asset converter).
-- **A test harness must set the screen mode + program the palette before the
+  `jsp_apply_sprite_color` API and the colour arguments (`jsp_init`'s default
+  attribute, the `attr` of `jsp_tile_put`, `jsp_clear_rect` and the print
+  context) have no effect — set colour via the palette plus the pixel data
+  (produced by the asset converter).
+- **No ROM font.** Tile table entries 33-127 start as the blank cell (on ZX they
+  point to the ROM font), so `jsp_print_string()` draws blanks until the program
+  registers its own glyphs with `jsp_tile_register()`.
+- **A program must set the screen mode + program the palette before the
   first `jsp_redraw()`** (the firmware boots in Mode 1). This is deliberately left
   to your `main`, never the library.
 - **Everything is pixel-based.** Sprite X is a pixel coordinate (16-bit, since
@@ -222,16 +309,32 @@ make cpc-tests                             # build every CPC config + run the re
 
 `TEST` ∈ `sprite artifact clip shift bg foreground btt-redraw demo`; for
 `sprite`/`artifact`/`clip`/`shift`, `MODE` selects the variant. `SHOT=0` skips the
-screenshot (build only). `cpc-tests`, `cpc-artifact-check` and `cpc-clip-check` form an **automated
-regression suite**: they screenshot every mode headless and compare to committed
-refs in `tests/refs/cpc/` (`magick compare -metric AE`, 0 = pass). Further
-measurement targets: `cpc-perf-matrix` (wall-clock redraw timing) and
+screenshot (build only). `TEST=imask MODE=1_imask|0_imask` and `TEST=tiles` run host unit tests
+(`cpc-tests` runs them too).
+
+`cpc-tests` is the **automated regression suite**: it builds every sprite config
+and the utility tests, runs the host unit tests (shift tables, the `IMASK` mask
+table, the default tile table), and runs `cpc-artifact-check` and
+`cpc-clip-check`, which screenshot their tests headless and compare them to the
+committed refs in `tests/refs/cpc/` (`magick compare -metric AE`, 0 = pass).
+The sprite and utility tests' screenshots in `tests/refs/cpc/{byte,pixel}/` are
+references to compare by eye; no target checks them.
+
+Under `z88dk-ticks` (a headless Z80 simulator, no emulator):
+
+- `cpc-stress` / `cpc-stress-layouts` — the CPC stress scenario in every
+  configuration, per-step screen hashes vs the trails in `tests/refs/cpc/stress/`;
+- `cpc-bench-profile` / `cpc-bench-all` — the CPC benchmark's T-states per
+  iteration and where they go;
+- `cpc-oracle` / `cpc-oracle-mutants` — the redraw of `lib/cpc` against an older
+  revision's, and the check that the oracle catches planted bugs.
+
+Further measurement targets: `cpc-perf-matrix` (wall-clock redraw timing) and
 `cpc-cell-model-archive` (rebuild the committed cell-model `.dsk` archive).
 
 CPC programs are built with `zcc +cpc` and run/screenshotted headless in the
 [Caprice32 (`cap32`)](http://www.cpcwiki.eu/index.php/Caprice32) emulator via the
-`caprice-testing` skill. There is **no headless T-state profiler for the CPC yet**
-— performance is verified visually / wall-clock-timed.
+`caprice-testing` skill.
 
 ## Assets
 
