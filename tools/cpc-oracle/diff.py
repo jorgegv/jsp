@@ -29,9 +29,10 @@ both in between: sprites moved, parked, activated, retyped, new dirt, new FTT
 bits, the registry shortened), defer (one random jsp_move_sprite /
 jsp_draw_sprite / jsp_sprite_park / jsp_dtt_mark_rect, on a registered,
 unregistered, inactive or uninitialized sprite, with a full or a non-full
-registry).  --ints: NEW runs its redraw with interrupts on, z88dk-ticks raising
-one every 300 to 20,000 T-states (a period per scenario), served by the
-harness's ISR (EX AF,AF', pushes below SP); OLD is the reference, without.
+registry).  --ints: NEW runs its redraw (or its deferred operation) with
+interrupts on, z88dk-ticks raising one every 300 to 20,000 T-states (deferred
+operations: 260 to 1,200; a period per scenario), served by the harness's ISR
+(EX AF,AF', pushes below SP); OLD is the reference, without.
 
 A MISMATCH line names (config, op, kind, seed, scenario number): the scenario is
 reproducible.  The summary line gives the mismatches, the deepest stack use
@@ -154,9 +155,13 @@ class Pair:
             return why, depth, t_old / rounds, t_new / rounds
         # defer
         entry = self.setup_defer(rng, sc, (ob, nb))
+        intr = 0
+        if ints:
+            intr = rng.randint(260, 1200)
+            nb[self.new.syms['arg_ei']] = 1
         oa, to = cpco.run(ob, so[entry], so['entry_halt'], self.tmp, 'old')
-        na, tn = cpco.run(nb, self.new.syms[entry], self.new.syms['entry_halt'], self.tmp, 'new')
-        self.compare('defer', ob, oa, nb, na, why)
+        na, tn = cpco.run(nb, self.new.syms[entry], self.new.syms['entry_halt'], self.tmp, 'new', intr=intr)
+        self.compare('defer', ob, oa, nb, na, why, ints)
         if why:
             why.insert(0, entry)
         return why, max(self.stack_depth(nb, na), self.stack_depth(ob, oa)), to, tn
@@ -167,6 +172,7 @@ class Pair:
         regs = bytes(rng.getrandbits(8) for _ in range(16))
         for m in mems:
             m[a:a + 16] = regs
+            m[self.old.syms['arg_ei']] = 0
 
     def mutate(self, rng, sc, mems):
         """the same public-API-like changes to both images between two redraws:

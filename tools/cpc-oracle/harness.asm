@@ -7,7 +7,8 @@
 ;;     every other register (A, F, BC, DE, HL unless it is an argument, IY,
 ;;     BC', DE', HL') to the scenario's random values at reg_*, make the call
 ;;     with the arguments found at arg_*, and save IX, SP and AF' at the end
-;;     (end_*) before stopping at entry_halt
+;;     (end_*) before stopping at entry_halt; with arg_ei != 0 a deferred
+;;     operation runs with the interrupts on, as entry_redraw_ei does
 ;;   - stand-ins for what C provides in the real library: the variables and
 ;;     tables sized by the registry (each across a page boundary, at an address
 ;;     set by the build: -DREG_ADDR, -DFS_ADDR, -DCRA_ADDR, the oracle's layouts;
@@ -63,6 +64,7 @@
 	public arg_c0
 	public arg_r1
 	public arg_c1
+	public arg_ei
 	public reg_af
 	public reg_bc
 	public reg_de
@@ -132,6 +134,7 @@ ENDIF
 	defc end_sp    = 0x450C
 	defc end_af2   = 0x450E
 	defc isr_count = 0x4510
+	defc arg_ei    = 0x4512			; != 0: a deferred operation with the interrupts on
 	defc reg_af    = 0x4520			; the scenario's random entry registers
 	defc reg_bc    = 0x4522
 	defc reg_de    = 0x4524
@@ -208,8 +211,11 @@ ints_on:
 	ei
 	ret
 
-;; deferred operations: AF' = 0x5AA5, IX = 0x1234
+;; deferred operations: interrupts on if arg_ei != 0, AF' = 0x5AA5, IX = 0x1234
 defer_setup:
+	ld a,(arg_ei)
+	or a
+	call nz,ints_on
 	call set_af2
 	ld ix,0x1234
 	ret
