@@ -143,8 +143,8 @@ screen during `jsp_redraw`.
    scratch). A cell covered by one sprite is drawn straight to the screen
    (`lib/<platform>/jsp_draw_direct.asm`; CPC MONO: `lib/cpc/jsp_draw_mono.asm`);
    in a cell covered by several (`lib/<platform>/jsp_covered.asm`) a LOAD1 top
-   sprite is drawn alone, and a MASK2 (CPC IMASK) one is drawn to the screen
-   over a scratch (8 bytes per byte column of the cell) where the sprites
+   sprite is drawn alone (CPC pixel-cell model: if it fills the cell), and
+   any other top sprite is drawn to the screen over a scratch (8 bytes per byte column of the cell) where the sprites
    below it were composited over the BTT tile. Each screen byte is written
    exactly once — no intermediate background-only state.
 
