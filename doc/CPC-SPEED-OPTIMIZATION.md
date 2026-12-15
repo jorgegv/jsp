@@ -708,6 +708,14 @@ C0:
 3. **MONO** stays with the other configurations, with no stage of its own:
    X5 stays in stage C5.
 
+Decided by the user after the campaign (2026-12-15):
+
+4. **`jsp_frame_sprites` is not aligned to 16 bytes**: the alignment would
+   save about 115 NOPs per iteration (0.5% in Mode 2), an estimate of stage
+   C6 part 2; it was not built.
+5. **MONO keeps the 1bpp rotation tables** of stage C5 (X5), which reverse
+   the Phase 6.1 decision.
+
 ## RESULTS LOG
 
 | Date | Stage | Config | B mixed, T | B mixed, NOPs | B MASK2, T | Image |
