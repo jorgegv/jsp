@@ -28,9 +28,10 @@ CPC.
 | C1    | Dirty-table walk and background cells (T1-T5)                                 | done, reviewed, merged |
 | C2    | Covered-cell path: row lists, folded clip, frame entry, register kernels (T6-T9, T14, X3) | done, reviewed, merged |
 | C3    | Deferred operations (T12, T13, T13b, X6)                                      | done, reviewed, merged |
-| C4    | Direct-to-screen kernels (T10), BAT dropped (X1), memory recovery (T15)       | done    |
-| C5    | Multi-sprite cells, Model B blit, MONO expansion (T11, X4, X5)                | done    |
-| C6    | Sprite-major pass (T16) and small tunings (T17, X2), decided on measurements  | done (T16 not done, on measurements) |
+| C4    | Direct-to-screen kernels (T10), BAT dropped (X1), memory recovery (T15)       | done, reviewed, merged |
+| C5    | Multi-sprite cells, Model B blit, MONO expansion (T11, X4, X5)                | done, reviewed, merged |
+| C6    | Sprite-major pass (T16) and small tunings (T17, X2), decided on measurements  | done, reviewed, merged (T16 not done, on measurements) |
+| end   | Full `cpc-stress-layouts` on all 18 configurations; NOPs against cap32's wall clock | done ([End of the campaign](#end-of-the-campaign-full-layouts-and-wall-clock)) |
 
 ## HOW SPEED IS MEASURED
 
@@ -41,8 +42,8 @@ display and is exact for a Z80 without wait states.
 on the CPC library: five 16x16-pixel sprites bouncing (2 MASK2 + 3 LOAD1, or
 all five MASK2 with `MASK2=1`), the ZX start positions and steps scaled to
 the screen width of the mode.  It is linked with `tests/cpc/ticks_crt0.asm`
-(a startup that needs no firmware, code at `0x1200`, stack at `0x9800` as
-in the CPC tests) and has three phases, delimited by marker functions:
+(a startup that needs no firmware, code at `0x1200`, stack at `0xA000` as
+in the CPC tests since stage C4; `0x9800` before) and has three phases, delimited by marker functions:
 
 | Phase | Work                                         | Figure                      |
 |-------|----------------------------------------------|-----------------------------|
@@ -750,6 +751,7 @@ C0:
 | 2026-12-15 | C6 part 2: one-sprite rows, MONO, list reuse (`opt-cpc-c6b`) | `1_mono` byte | 142,014 | 39,509 | 173,094 | 8,593 B |
 | 2026-12-15 | C6 part 2: one-sprite rows, MONO, list reuse (`opt-cpc-c6b`) | `1_mono` pixel | 142,700 | 39,642 | 169,464 | 8,830 B |
 | 2026-12-15 | C6 part 2: one-sprite rows, MONO, list reuse (`opt-cpc-c6b`) | all 18 | see [Stage C6, part 2](#stage-c6-part-2-one-sprite-rows-mono-list-reuse-t17-x2-t16-decided) | | | |
+| 2026-12-15 | End of the campaign (`736af62`): full layouts, wall clock | all 18 | see [End of the campaign](#end-of-the-campaign-full-layouts-and-wall-clock) | | | |
 
 ### Stage C0
 
@@ -2693,3 +2695,54 @@ Acceptance (`lib/` of `cc5ad9d`, the tests of `54338e6`):
   copy of the tree) all five shots differ (AE 2,000-24,000).
 - ZX identity: the 21 ZX taps (`main`, the 16 regression tests, the 4
   demos) byte-identical to `de73510`'s.
+
+### End of the campaign: full layouts and wall clock
+
+Two checks left for the end of the campaign, run on the merged branch.
+
+**`make cpc-stress-layouts`, the full set, all 18 configurations**
+(`196a1e9`; the merges after it change comments and docs only, and their
+binaries are byte-identical): 18/18 `PASS`, every trail unchanged, 1738
+steps per layout.
+
+| Config | Layouts | | Config | Layouts |
+|--------|---:|-|--------|---:|
+| `2` pixel | 255 | | `2` byte | 255 |
+| `1` pixel | 256 | | `1` byte | 254 |
+| `1_mono` pixel | 254 | | `1_mono` byte | 237 |
+| `0` pixel | 256 | | `0` byte | 254 |
+| `2_fast` pixel | 241 | | `2_fast` byte | 241 |
+| `0_fast` pixel | 255 | | `0_fast` byte | 225 |
+| `1_fast` pixel | 252 | | `1_fast` byte | 225 |
+| `1_imask` pixel | 256 | | `1_imask` byte | 243 |
+| `0_imask` pixel | 256 | | `0_imask` byte | 243 |
+
+**NOPs against cap32's wall clock** (`736af62`, decision 1).  `make
+cpc-perf-matrix` runs the sprite test (`tests/cpc/test_cpc_sprite.c`: five
+16x16 MASK2 sprites over a grid) for `CYCLES` redraw cycles at unlimited
+emulator speed; the time of 1000 cycles is t(2000) − t(1000), which takes
+the boot and the set-up out.  Machine idle (no other job; one cap32 at a
+time), both cell models.  The workload is not the benchmark's (other
+start positions and steps, the IMASK test draws its own sprites), so only
+figures of the same mode can be compared: the byte model against the pixel
+model, with the benchmark's all-MASK2 NOPs (stage C6 part 2):
+
+| Mode | wall, pixel (s) | wall, byte (s) | byte / pixel, wall | byte / pixel, NOPs |
+|------|---:|---:|---:|---:|
+| `2` | 3.068 | 3.082 | 1.005 | 1.000 |
+| `1` | 5.921 | 5.525 | 0.933 | 0.952 |
+| `1_mono` | 5.121 | 5.126 | 1.001 | 1.024 |
+| `0` | 5.952 | 6.749 | 1.134 | 1.090 |
+| `2_fast` | 2.459 | 2.451 | 0.997 | 1.000 |
+| `0_fast` | 4.904 | 5.530 | 1.128 | 1.133 |
+| `1_fast` | 4.303 | 4.311 | 1.002 | 0.994 |
+| `1_imask` | 7.175 | 6.967 | 0.971 | 0.957 |
+| `0_imask` | 6.966 | 8.589 | 1.233 | 1.126 |
+
+The wall clock agrees with the NOPs on every mode's direction: equal in
+Mode 2, `1_mono` and `1_fast`; the byte model faster in Mode 1 and
+`1_imask`; the pixel model faster in every Mode 0 build, by more on the
+wall clock than in the NOPs in `0` and `0_imask`.  Across modes the
+seconds per thousand benchmark NOPs differ (0.091-0.172): the two workloads
+are not the same, so the wall clock checks the NOP model's ordering, not its
+scale.
