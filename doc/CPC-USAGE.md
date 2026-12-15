@@ -20,7 +20,8 @@ move sprites (which only update state and mark cells dirty), then call
 `jsp_redraw()` once per frame to repaint just the changed cells, flicker-free.
 Sprites are **pixel-accurately positioned** horizontally (sub-byte shifting) and
 composite with per-pixel masking. The engine's fixed tables take at most
-8,084 bytes (Mode 2; less in Modes 1 and 0, see §8).
+8,084 bytes (Mode 2; less in Modes 1 and 0), in a block at `0xA000-0xBFFF`
+that is reserved in every mode (§8).
 
 ---
 
@@ -359,7 +360,7 @@ is no attribute table on the CPC: the `attr` arguments of `jsp_init`,
 | `jsp_draw_sprite(sp,x,y)` / `jsp_move_sprite(sp,x,y)`             | deferred place/move; 0 = registry full, undefined if uninit. |
 | `jsp_draw_sprite_imask(sp,x,y)` / `jsp_move_sprite_imask(sp,x,y)` | place / move an implicit-mask sprite (`_IMASK` builds)       |
 | `jsp_sprite_park(sp)`                                             | stop drawing a sprite                                        |
-| `jsp_draw_background_tile(row,col,pix)`                           | place a background tile (`JSP_CELL_BYTES` bytes)             |
+| `jsp_draw_background_tile(row,col,pix)`                           | place a background tile (`JSP_CELL_BYTES` bytes; MONO: 8)    |
 | `jsp_delete_background_tile(row,col)`                             | restore the default tile                                     |
 | `jsp_draw_foreground_tile(row,col,pix)`                           | tile that sprites pass behind                                |
 | `jsp_sprite_pool_init` / `jsp_sprite_alloc` / `jsp_sprite_free`   | dynamic sprites                                              |
