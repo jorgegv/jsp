@@ -111,7 +111,22 @@ MUTANTS = [
     ('two-second-test', 'jsp_redraw.asm', [(r'jr c,rd_list_more(\t+; cmin1 is a column of the second one)', r'nop\1', 1)], [A, P0]),
     ('two-only', 'jsp_redraw.asm', [(r'jr nz,rd_list_more(\t+; IXL = 0xFF: two entries)', r'nop\1', 1)], [A, P1, '1_mono:byte']),
     ('two-ncols', 'jsp_redraw.asm', [(r'ld c,\(hl\)(\t+; C = ncols1)', r'ld c,1\1', 1)], [A, P1]),
-    ('one-target','jsp_redraw.asm', [(r'\tld hl,dc_single\n', '\tld hl,rd_bg_cell\n', 1)], [A, P1]),
+    # stage C6, part 2: a row reuses the list of the row above (rd_reuse)
+    # unless the change map (rd_chg) says an entry starts or ended there
+    ('reuse-no-chg', 'jsp_redraw.asm', [(r'jr z,rd_list_new(\t+; an entry starts here)', r'nop\1', 1)], [A, P1, '1_mono:byte']),
+    ('reuse-not-above', 'jsp_redraw.asm', [(r'jr nz,rd_list_new(\t+; the row above has no list)', r'nop\1', 1)], [A, P0]),
+    ('reuse-last-reset', 'jsp_redraw.asm', [(r'\tld \(rd_last\),a(\t+; no row list yet in this redraw)', r'\tnop\1', 1)], [A, P1]),
+    ('reuse-cs16', 'jsp_redraw.asm', [(r'\tadd a,a\nrd_reuse_cs:', '\tnop\nrd_reuse_cs:', 1)], [A, P1]),
+    ('reuse-imask-cs', 'jsp_redraw.asm', [(r'ld a,8(\t+; cs = 8 always)', r'ld a,16\1', 1)], ['1_imask:byte', '0_imask:pixel']),
+    ('reuse-carry', 'jsp_redraw.asm', [(r'\tinc \(hl\)(\t+; rowgraph \+ cs)', r'\tnop\1', 1)], [A, P1]),
+    ('reuse-end', 'jsp_redraw.asm', [(r'(rd_reuse:.*\n\tinc hl\n\tld a,\(hl\)\n)\tinc a', r'\1\tadd a,2', 1)], [A, P1]),
+    ('chg-start', 'jsp_redraw.asm', [(r'\tld \(hl\),c(\t+; an entry starts at rmin)', r'\tnop\1', 1)], [A, P1, '1_mono:pixel']),
+    ('chg-end', 'jsp_redraw.asm', [(r'\tld \(hl\),c(\t+; \.\.\. and ends at)', r'\tnop\1', 1)], [A, P0]),
+    ('chg-end-row', 'jsp_redraw.asm', [(r'\tadd a,\(hl\)(\t+; rmin \+ nrows)', r'\tadd a,(hl)\n\tdec a\1', 1)], [A, P1]),
+    ('chg-step', 'jsp_redraw.asm', [(r'add a,15(\t+; the next entry \(16-bit step\))', r'add a,16\1', 1)], [A, P1]),
+    ('chg-step-inc-h', 'jsp_redraw.asm', [(r'(jr nc,rd_chg_next\n)\tinc h\n', r'\1', 1)], [A, P1], {'kf': {8, 16}}),
+    ('chg-index-8bit', 'jsp_redraw.asm', [(r'\tld hl,rd_chg\n\tadd hl,de\n(\tld a,\(rd_gen\))', r'\tld hl,rd_chg\n\tld a,l\n\tadd a,e\n\tld l,a\n\1', 1)], [A, P1], {'obj': ('rd_chg', {1, 5, 13, 24})}),
+    ('one-target', 'jsp_redraw.asm', [(r'\tld hl,dc_single\n', '\tld hl,rd_bg_cell\n', 1)], [A, P1]),
     ('one-a-lost', 'jsp_covered.asm', [(r'\tld a,e(\t+; A = col - cmin\n\t;; a row list of one entry)', r'\tnop\1', 1)], [A, '1_mono:byte']),
 
     # ---- stage C2: the sprite loop and the covered cell (jsp_covered.asm,
