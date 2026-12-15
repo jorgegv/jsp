@@ -375,7 +375,8 @@ border column is the middle kernel next to a transparent dummy column.
   deferred operations (`lib/cpc/jsp_sprite_defer.asm`) do not touch it.
 - `IY` is not preserved: `jsp_redraw_begin()` holds the sprite in it, the
   kernels use it, and so does the C function `jsp_register_sprite()`, called
-  by the first draw/move of a sprite.
+  by the first draw/move of a sprite.  zsdcc may use IY in the library's
+  other C code too: treat any JSP call as changing IY.
 - The alternate `BC'`/`DE'`/`HL'` set is used inside `jsp_redraw()`, by
   `jsp_redraw_begin()`, the row-list build and, in the IMASK modes, the IMASK
   kernels: an interrupt routine that can run during `jsp_redraw()` must
@@ -386,12 +387,14 @@ border column is the middle kernel next to a transparent dummy column.
 
 The CPC test programs run with interrupts disabled, except `cpc-stress`,
 which runs most steps under its own IM 1 routine (it scrambles `AF'`) and
-checks after every redraw that `IX` and the interrupt state are unchanged.
+checks at every step that the step's library calls gave `IX` back and left
+the interrupt state as they found it.
 
 **CPC memory map (all modes packed below the `C000` screen).**  Sizes:
 ROTTBL 3584 B in Mode 2 (Mode 1 1536, Mode 0 512, FAST 0; in the IMASK modes
 the 256-byte `jsp_imask_tbl` follows it), BTT 4000 B, DTT and FTT 250 B
-each; no BAT.  These are the Mode 2 sizes; under the pixel-cell model Mode 1
+each; no BAT.  These BTT/DTT/FTT sizes are those of Mode 2, and of every
+mode in the byte-cell model (80 columns); under the pixel-cell model Mode 1
 has BTT 2000 / DTT 125 / FTT 125 and Mode 0 1000 / 75 / 75, at the same
 addresses.  Block `A000-BFFF` (`lib/jsp_data.c`):
 
