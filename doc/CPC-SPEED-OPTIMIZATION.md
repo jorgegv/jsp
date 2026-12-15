@@ -736,11 +736,13 @@ C0:
 | 2026-12-14 | C5 multi-sprite cells, unrolled blit, MONO kernels (`opt-cpc-c5`) | `1_mono` byte | 158,774 | 44,486 | 186,508 | 8,128 B |
 | 2026-12-14 | C5 multi-sprite cells, unrolled blit, MONO kernels (`opt-cpc-c5`) | `1_mono` pixel | 165,528 | 46,387 | 193,029 | 8,432 B |
 | 2026-12-14 | C5 multi-sprite cells, unrolled blit, MONO kernels (`opt-cpc-c5`) | all 18 | see [Stage C5](#stage-c5-multi-sprite-cells-unrolled-blit-mono-kernels-t11-x4-x5) | | | |
-| 2026-12-14 | C6 part 1: small tunings (`opt-cpc-c6a`) | `2` pixel | 95,099 | 26,872 | 108,327 | 6,884 B |
-| 2026-12-14 | C6 part 1: small tunings (`opt-cpc-c6a`) | `2` byte | 95,097 | 26,872 | 108,324 | 6,878 B |
-| 2026-12-14 | C6 part 1: small tunings (`opt-cpc-c6a`) | `1` pixel | 146,965 | 41,409 | 168,829 | 7,587 B |
-| 2026-12-14 | C6 part 1: small tunings (`opt-cpc-c6a`) | `0` pixel | 213,555 | 60,038 | 246,636 | 7,987 B |
-| 2026-12-14 | C6 part 1: small tunings (`opt-cpc-c6a`) | all 18 | see [Stage C6, part 1](#stage-c6-part-1-small-tunings-t17-x2) | | | |
+| 2026-12-15 | C6 part 1: small tunings, merged with C5 (`4b93ec3`) | `2` pixel | 93,571 | 26,446 | 107,380 | 7,043 B |
+| 2026-12-15 | C6 part 1: small tunings, merged with C5 (`4b93ec3`) | `2` byte | 93,571 | 26,446 | 107,381 | 7,037 B |
+| 2026-12-15 | C6 part 1: small tunings, merged with C5 (`4b93ec3`) | `1` pixel | 141,797 | 40,034 | 164,948 | 7,775 B |
+| 2026-12-15 | C6 part 1: small tunings, merged with C5 (`4b93ec3`) | `0` pixel | 199,783 | 56,302 | 235,796 | 8,247 B |
+| 2026-12-15 | C6 part 1: small tunings, merged with C5 (`4b93ec3`) | `1_mono` byte | 156,176 | 43,710 | 183,910 | 8,203 B |
+| 2026-12-15 | C6 part 1: small tunings, merged with C5 (`4b93ec3`) | `1_mono` pixel | 163,865 | 45,892 | 191,366 | 8,457 B |
+| 2026-12-15 | C6 part 1: small tunings, merged with C5 (`4b93ec3`) | all 18 | see [Stage C6, part 1](#stage-c6-part-1-small-tunings-t17-x2) | | | |
 
 ### Stage C0
 
@@ -2085,6 +2087,40 @@ of `cpc-bench-all` on its own commit:
 | `f55efea` | T17 (byte cells) | Byte model (and Mode 2 pixel), MASK2 / IMASK cells: the BTT entry's address by an 8-bit add with carry (no `push de` / `ld de` / `pop`), and an x-aligned MASK2 sprite keeps the tile for `dk_mask2_n`'s DE on the stack (was: into IY, then back from IY to DE); rotated MASK2 and IMASK take it into IY as before. |
 | `bedeb3b` | tests | `cpc-stress`'s arena one more page up, `0x6400-0x9800` (`tests/cpc/test_cpc_stress.c`, the overlap check of `tools/cpc-stress.sh`): `0` pixel's image grew by 173 bytes, and `cpc-stress-layouts`' largest pads pushed it into the arena (`FAIL - the program (to 0x6305) overlaps the arena (0x6300)`).  As in C4, a whole page keeps the page offsets and the PRNG bytes of the arena's pieces: the trails are unchanged.  Also `list-row8-imask`'s pattern fixed (it split a comment, and the mutant did not build). |
 | `fcee774` | tools | The mutant `dc-tile-carry` replaced by `dc-tile-hi` (below). |
+| `5d7d97d` | docs | This section (part 1 alone, on C4). |
+| `4b93ec3` | merge | `speed-optimization` (`b6ba8d1`, stage C5) merged in (below). |
+
+**The merge with C5** (`4b93ec3`).  Five files conflicted; what was kept:
+
+- `lib/cpc/jsp_draw_direct.asm`: C5's `dc_top` (the byte model's top
+  sprite of a multi-sprite cell, T11) entered `dc_mask` at `dc_mask_go`
+  with the scratch in IY, where C4's `dc_mask` left the tile; part 1's
+  `dc_mask` leaves it in DE (MASK2) or IY (IMASK).  `dc_mask_go` now
+  follows that: `dc_top` sets `DE = cc_scratch` in the MASK2 builds and
+  `IY = cc_scratch` in the IMASK ones, and the rest (`dc_mask2_nr`'s stack,
+  `dc_mask2_rot`'s IY) works as for a tile.  C5's `dc_single_bg` (the pixel
+  model's top sprite over the scratch) enters the part-1 range code with
+  the same registers as C5's (IX, HL = cell, DE = the background, B = col,
+  the loop's BC on the stack); its exit (`dcb_done`) is the same.  One
+  conflict git did not show: C5's unrolled `dcb_copy` (X4) uses BC, and
+  part 1's range code kept B = j0 across the copy of the columns before
+  the range; those columns exist only when the range starts at the
+  sprite's column 0, so `ld b,0` after that copy restores it.
+- `lib/cpc/jsp_redraw.asm` merged without conflict (C5: the background
+  blit, `RD_BG_COLUMN`, no `rd_bg_blit`; part 1: the scan and the list's
+  `row * 8`); nothing of C5 reads `rd_smc_scan`, which part 1 removed.
+- `tests/cpc/test_cpc_stress.c`, `tools/cpc-stress.sh`: C5's arena,
+  `0x6600-0x9A00`, above part 1's `0x6400-0x9800`; the combined programs
+  and the layouts' pads fit below it (`cpc-stress-layouts` checks it), and
+  the trails are unchanged.
+- `tools/cpc-oracle/mutants.py`: both sets; C5's `x4-dcb-copy-*` replace
+  part 1's `dcb-copy-lines` (the loop it mutated is gone), and the old
+  `dcb-*` mutants C5 still carried stay out (part 1 rewrote that code).
+  `t11-top-bg` is split (`t11-top-bg` on IY in `1_imask` byte,
+  `t11-top-bg-de` on DE in `2` byte) and `dcb-before-j0` is new (the
+  `ld b,0` above).  Every mutant applies to the merged sources.
+- This document: STATUS (C5 done, C6 in progress), the RESULTS LOG rows of
+  both stages, C5's section before this one.
 
 The register and ISR contract is unchanged: IX is saved by `jsp_redraw` as
 before (the pixel-model cells now use it as a counter or a column pointer
@@ -2093,130 +2129,140 @@ the alternate set is used as before (the IMASK middle loop keeps the screen
 and the background in BC' and HL', as its kernel always did).  The pixel-model
 cells keep a graphic pointer (or, in the x-aligned IMASK loop, a rowstride)
 on the stack across a kernel call, where the old loop kept IX: deepest stack
-use in the oracle 28 bytes, as in C4.  `include/jsp.h` is unchanged.
+use in the oracle 28 bytes, as in C4 (after the merge 32 in `1_mono`
+pixel, from C5's MONO kernels, as in C5; 28 or less elsewhere).  `include/jsp.h` is unchanged.
 
-**B mixed, T per iteration** (gain against the previous commit; last
-column against C4.  The C4 column is the C4 section's, the same library
-as `9e0f599`: `z88dk-ticks` is exact, and six of its runs repeated on
-`9e0f599` gave the same T, NOPs and image):
+**B mixed, T per iteration**, measured with `make cpc-bench-all` (36
+runs) on the merge, `4b93ec3`, and on C5's final library, `b6ba8d1`.
+The C4 column is the C4 section's figures (the library of `9e0f599`:
+`z88dk-ticks` is exact, and six of its runs repeated on `9e0f599` gave
+the same T, NOPs and image); "C6a on C4" is part 1 alone, `f55efea`,
+before the merge, in brackets its gain over C4; "C5 + C6a" has in
+brackets its gain over C5, the last column the same in percent:
 
-| Config | C4 | scan | Model B loops | row * 8 | tile | vs C4 |
-|--------|---:|---:|---:|---:|---:|---:|
-| `2` pixel | 97,748 | 95,536 (-2,212) | 95,536 (+0) | 95,283 (-252) | 95,099 (-184) | -2.7% |
-| `1` pixel | 155,041 | 153,618 (-1,423) | 147,217 (-6,400) | 146,965 (-252) | 146,965 (+0) | -5.2% |
-| `1_mono` pixel | 346,829 | 345,425 (-1,404) | 345,425 (+0) | 345,173 (-252) | 345,173 (+0) | -0.5% |
-| `0` pixel | 237,285 | 236,216 (-1,069) | 213,807 (-22,409) | 213,555 (-252) | 213,555 (+0) | -10.0% |
-| `2_fast` pixel | 83,263 | 81,047 (-2,216) | 81,047 (+0) | 80,795 (-252) | 80,388 (-407) | -3.5% |
-| `0_fast` pixel | 179,141 | 178,072 (-1,069) | 162,072 (-16,000) | 161,820 (-252) | 161,820 (+0) | -9.7% |
-| `1_fast` pixel | 122,770 | 121,366 (-1,404) | 115,708 (-5,658) | 115,456 (-252) | 115,456 (+0) | -6.0% |
-| `1_imask` pixel | 151,468 | 150,055 (-1,413) | 144,218 (-5,837) | 143,686 (-531) | 143,686 (+0) | -5.1% |
-| `0_imask` pixel | 228,092 | 227,022 (-1,070) | 203,910 (-23,112) | 203,382 (-528) | 203,382 (+0) | -10.8% |
-| `2` byte | 97,748 | 95,533 (-2,215) | 95,533 (+0) | 95,281 (-252) | 95,097 (-184) | -2.7% |
-| `1` byte | 141,023 | 138,688 (-2,335) | 138,688 (+0) | 138,436 (-252) | 137,978 (-457) | -2.2% |
-| `1_mono` byte | 345,022 | 342,679 (-2,343) | 342,679 (+0) | 342,426 (-252) | 342,426 (+0) | -0.8% |
-| `0` byte | 235,040 | 232,472 (-2,568) | 232,472 (+0) | 232,219 (-252) | 231,573 (-646) | -1.5% |
-| `2_fast` byte | 83,263 | 81,050 (-2,213) | 81,050 (+0) | 80,798 (-252) | 80,391 (-407) | -3.4% |
-| `0_fast` byte | 186,983 | 184,405 (-2,578) | 184,405 (+0) | 184,152 (-252) | 182,580 (-1,572) | -2.4% |
-| `1_fast` byte | 116,231 | 113,909 (-2,322) | 113,909 (+0) | 113,657 (-252) | 112,842 (-815) | -2.9% |
-| `1_imask` byte | 138,088 | 135,752 (-2,336) | 135,752 (+0) | 135,224 (-529) | 135,019 (-205) | -2.2% |
-| `0_imask` byte | 227,880 | 225,313 (-2,567) | 225,313 (+0) | 224,784 (-528) | 224,413 (-371) | -1.5% |
+| Config | C4 | C6a on C4 (`f55efea`) | C5 (`b6ba8d1`) | C5 + C6a (`4b93ec3`) | vs C5 |
+|--------|---:|---:|---:|---:|---:|
+| `2` pixel | 97,748 | 95,099 (-2,649) | 96,210 | 93,571 (-2,639) | -2.7% |
+| `1` pixel | 155,041 | 146,965 (-8,076) | 149,970 | 141,797 (-8,174) | -5.5% |
+| `1_mono` pixel | 346,829 | 345,173 (-1,656) | 165,528 | 163,865 (-1,662) | -1.0% |
+| `0` pixel | 237,285 | 213,555 (-23,730) | 224,577 | 199,783 (-24,794) | -11.0% |
+| `2_fast` pixel | 83,263 | 80,388 (-2,875) | 81,650 | 78,787 (-2,864) | -3.5% |
+| `0_fast` pixel | 179,141 | 161,820 (-17,322) | 169,175 | 151,180 (-17,996) | -10.6% |
+| `1_fast` pixel | 122,770 | 115,456 (-7,314) | 118,273 | 110,894 (-7,379) | -6.2% |
+| `1_imask` pixel | 151,468 | 143,686 (-7,782) | 146,477 | 138,621 (-7,856) | -5.4% |
+| `0_imask` pixel | 228,092 | 203,382 (-24,710) | 215,762 | 189,976 (-25,786) | -12.0% |
+| `2` byte | 97,748 | 95,097 (-2,651) | 96,210 | 93,571 (-2,638) | -2.7% |
+| `1` byte | 141,023 | 137,978 (-3,045) | 137,705 | 134,648 (-3,057) | -2.2% |
+| `1_mono` byte | 345,022 | 342,426 (-2,596) | 158,774 | 156,176 (-2,598) | -1.6% |
+| `0` byte | 235,040 | 231,573 (-3,467) | 226,170 | 222,725 (-3,445) | -1.5% |
+| `2_fast` byte | 83,263 | 80,391 (-2,872) | 81,650 | 78,787 (-2,863) | -3.5% |
+| `0_fast` byte | 186,983 | 182,580 (-4,403) | 181,309 | 176,913 (-4,395) | -2.4% |
+| `1_fast` byte | 116,231 | 112,842 (-3,389) | 113,828 | 110,414 (-3,413) | -3.0% |
+| `1_imask` byte | 138,088 | 135,019 (-3,069) | 134,866 | 131,810 (-3,056) | -2.3% |
+| `0_imask` byte | 227,880 | 224,413 (-3,467) | 219,617 | 216,149 (-3,468) | -1.6% |
 
 **B mixed, NOPs (caprice32 model)**
 
-| Config | C4 | scan | Model B loops | row * 8 | tile | vs C4 |
-|--------|---:|---:|---:|---:|---:|---:|
-| `2` pixel | 27,691 | 27,025 (-666) | 27,025 (+0) | 26,953 (-72) | 26,872 (-80) | -3.0% |
-| `1` pixel | 43,886 | 43,464 (-422) | 41,481 (-1,983) | 41,409 (-72) | 41,409 (+0) | -5.6% |
-| `1_mono` pixel | 99,894 | 99,472 (-422) | 99,472 (+0) | 99,400 (-72) | 99,400 (+0) | -0.5% |
-| `0` pixel | 67,086 | 66,769 (-317) | 60,110 (-6,659) | 60,038 (-72) | 60,038 (+0) | -10.5% |
-| `2_fast` pixel | 23,709 | 23,043 (-666) | 23,043 (+0) | 22,971 (-72) | 22,828 (-143) | -3.7% |
-| `0_fast` pixel | 51,266 | 50,949 (-317) | 46,172 (-4,777) | 46,100 (-72) | 46,100 (+0) | -10.1% |
-| `1_fast` pixel | 35,022 | 34,600 (-422) | 32,864 (-1,736) | 32,792 (-72) | 32,792 (+0) | -6.4% |
-| `1_imask` pixel | 42,774 | 42,352 (-422) | 40,544 (-1,808) | 40,400 (-144) | 40,400 (+0) | -5.6% |
-| `0_imask` pixel | 64,350 | 64,032 (-318) | 57,185 (-6,847) | 57,041 (-144) | 57,041 (+0) | -11.4% |
-| `2` byte | 27,691 | 27,025 (-666) | 27,025 (+0) | 26,953 (-72) | 26,872 (-80) | -3.0% |
-| `1` byte | 39,945 | 39,242 (-702) | 39,242 (+0) | 39,170 (-72) | 38,990 (-180) | -2.4% |
-| `1_mono` byte | 99,846 | 99,143 (-703) | 99,143 (+0) | 99,071 (-72) | 99,071 (+0) | -0.8% |
-| `0` byte | 66,386 | 65,618 (-768) | 65,618 (+0) | 65,546 (-72) | 65,274 (-271) | -1.7% |
-| `2_fast` byte | 23,709 | 23,043 (-666) | 23,043 (+0) | 22,971 (-72) | 22,828 (-143) | -3.7% |
-| `0_fast` byte | 53,469 | 52,701 (-768) | 52,701 (+0) | 52,628 (-72) | 52,076 (-552) | -2.6% |
-| `1_fast` byte | 33,216 | 32,513 (-703) | 32,513 (+0) | 32,441 (-72) | 32,155 (-286) | -3.2% |
-| `1_imask` byte | 39,008 | 38,305 (-703) | 38,305 (+0) | 38,161 (-144) | 38,060 (-101) | -2.4% |
-| `0_imask` byte | 64,238 | 63,469 (-769) | 63,469 (+0) | 63,324 (-144) | 63,139 (-186) | -1.7% |
+| Config | C4 | C6a on C4 (`f55efea`) | C5 (`b6ba8d1`) | C5 + C6a (`4b93ec3`) | vs C5 |
+|--------|---:|---:|---:|---:|---:|
+| `2` pixel | 27,691 | 26,872 (-819) | 27,264 | 26,446 (-818) | -3.0% |
+| `1` pixel | 43,886 | 41,409 (-2,477) | 42,543 | 40,034 (-2,509) | -5.9% |
+| `1_mono` pixel | 99,894 | 99,400 (-494) | 46,387 | 45,892 (-494) | -1.1% |
+| `0` pixel | 67,086 | 60,038 (-7,048) | 63,666 | 56,302 (-7,365) | -11.6% |
+| `2_fast` pixel | 23,709 | 22,828 (-881) | 23,274 | 22,393 (-881) | -3.8% |
+| `0_fast` pixel | 51,266 | 46,100 (-5,166) | 48,651 | 43,282 (-5,368) | -11.0% |
+| `1_fast` pixel | 35,022 | 32,792 (-2,230) | 33,872 | 31,624 (-2,248) | -6.6% |
+| `1_imask` pixel | 42,774 | 40,400 (-2,374) | 41,459 | 39,054 (-2,405) | -5.8% |
+| `0_imask` pixel | 64,350 | 57,041 (-7,309) | 61,054 | 53,425 (-7,629) | -12.5% |
+| `2` byte | 27,691 | 26,872 (-819) | 27,264 | 26,446 (-818) | -3.0% |
+| `1` byte | 39,945 | 38,990 (-955) | 39,013 | 38,058 (-955) | -2.4% |
+| `1_mono` byte | 99,846 | 99,071 (-775) | 44,486 | 43,710 (-775) | -1.7% |
+| `0` byte | 66,386 | 65,274 (-1,112) | 63,866 | 62,757 (-1,109) | -1.7% |
+| `2_fast` byte | 23,709 | 22,828 (-881) | 23,274 | 22,393 (-881) | -3.8% |
+| `0_fast` byte | 53,469 | 52,076 (-1,393) | 51,862 | 50,468 (-1,394) | -2.7% |
+| `1_fast` byte | 33,216 | 32,155 (-1,061) | 32,553 | 31,492 (-1,062) | -3.3% |
+| `1_imask` byte | 39,008 | 38,060 (-948) | 38,110 | 37,162 (-948) | -2.5% |
+| `0_imask` byte | 64,238 | 63,139 (-1,099) | 61,907 | 60,808 (-1,099) | -1.8% |
 
 **B all-MASK2, T**
 
-| Config | C4 | scan | Model B loops | row * 8 | tile | vs C4 |
-|--------|---:|---:|---:|---:|---:|---:|
-| `2` pixel | 111,262 | 109,050 (-2,212) | 109,050 (+0) | 108,798 (-252) | 108,327 (-470) | -2.6% |
-| `1` pixel | 175,558 | 174,135 (-1,423) | 169,081 (-5,054) | 168,829 (-252) | 168,829 (+0) | -3.8% |
-| `1_mono` pixel | 389,493 | 388,089 (-1,404) | 388,089 (+0) | 387,837 (-252) | 387,837 (+0) | -0.4% |
-| `0` pixel | 268,438 | 267,369 (-1,069) | 246,888 (-20,481) | 246,636 (-252) | 246,636 (+0) | -8.1% |
-| `2_fast` pixel | 89,021 | 86,806 (-2,215) | 86,806 (+0) | 86,554 (-252) | 85,533 (-1,021) | -3.9% |
-| `0_fast` pixel | 196,655 | 195,587 (-1,068) | 181,218 (-14,369) | 180,966 (-252) | 180,966 (+0) | -8.0% |
-| `1_fast` pixel | 131,000 | 129,596 (-1,404) | 124,446 (-5,150) | 124,193 (-252) | 124,193 (+0) | -5.2% |
-| `1_imask` pixel | 165,408 | 163,995 (-1,413) | 160,175 (-3,820) | 159,644 (-531) | 159,644 (+0) | -3.5% |
-| `0_imask` pixel | 252,813 | 251,744 (-1,070) | 229,966 (-21,778) | 229,437 (-528) | 229,437 (+0) | -9.2% |
-| `2` byte | 111,263 | 109,047 (-2,216) | 109,047 (+0) | 108,795 (-252) | 108,324 (-470) | -2.6% |
-| `1` byte | 165,165 | 162,830 (-2,335) | 162,830 (+0) | 162,577 (-252) | 161,615 (-962) | -2.1% |
-| `1_mono` byte | 386,094 | 383,751 (-2,343) | 383,751 (+0) | 383,498 (-252) | 383,498 (+0) | -0.7% |
-| `0` byte | 273,046 | 270,478 (-2,568) | 270,478 (+0) | 270,226 (-252) | 268,155 (-2,070) | -1.8% |
-| `2_fast` byte | 89,021 | 86,808 (-2,212) | 86,808 (+0) | 86,556 (-252) | 85,536 (-1,020) | -3.9% |
-| `0_fast` byte | 211,120 | 208,542 (-2,578) | 208,542 (+0) | 208,290 (-252) | 204,395 (-3,895) | -3.2% |
-| `1_fast` byte | 127,962 | 125,640 (-2,322) | 125,640 (+0) | 125,388 (-252) | 123,368 (-2,020) | -3.6% |
-| `1_imask` byte | 157,259 | 154,923 (-2,336) | 154,923 (+0) | 154,395 (-529) | 153,880 (-514) | -2.1% |
-| `0_imask` byte | 260,719 | 258,152 (-2,567) | 258,152 (+0) | 257,624 (-528) | 256,720 (-903) | -1.5% |
+| Config | C4 | C6a on C4 (`f55efea`) | C5 (`b6ba8d1`) | C5 + C6a (`4b93ec3`) | vs C5 |
+|--------|---:|---:|---:|---:|---:|
+| `2` pixel | 111,262 | 108,327 (-2,935) | 110,301 | 107,380 (-2,921) | -2.6% |
+| `1` pixel | 175,558 | 168,829 (-6,729) | 171,733 | 164,948 (-6,785) | -4.0% |
+| `1_mono` pixel | 389,493 | 387,837 (-1,656) | 193,029 | 191,366 (-1,662) | -0.9% |
+| `0` pixel | 268,438 | 246,636 (-21,802) | 258,527 | 235,796 (-22,731) | -8.8% |
+| `2_fast` pixel | 89,021 | 85,533 (-3,488) | 87,556 | 84,077 (-3,479) | -4.0% |
+| `0_fast` pixel | 196,655 | 180,966 (-15,689) | 187,179 | 170,924 (-16,256) | -8.7% |
+| `1_fast` pixel | 131,000 | 124,193 (-6,807) | 126,696 | 119,838 (-6,858) | -5.4% |
+| `1_imask` pixel | 165,408 | 159,644 (-5,764) | 161,689 | 155,918 (-5,770) | -3.6% |
+| `0_imask` pixel | 252,813 | 229,437 (-23,376) | 243,267 | 218,886 (-24,381) | -10.0% |
+| `2` byte | 111,263 | 108,324 (-2,939) | 110,301 | 107,381 (-2,920) | -2.6% |
+| `1` byte | 165,165 | 161,615 (-3,550) | 163,420 | 159,872 (-3,548) | -2.2% |
+| `1_mono` byte | 386,094 | 383,498 (-2,596) | 186,508 | 183,910 (-2,598) | -1.4% |
+| `0` byte | 273,046 | 268,155 (-4,891) | 269,303 | 264,476 (-4,827) | -1.8% |
+| `2_fast` byte | 89,021 | 85,536 (-3,485) | 87,556 | 84,078 (-3,478) | -4.0% |
+| `0_fast` byte | 211,120 | 204,395 (-6,725) | 207,764 | 201,022 (-6,742) | -3.2% |
+| `1_fast` byte | 127,962 | 123,368 (-4,594) | 125,994 | 121,371 (-4,623) | -3.7% |
+| `1_imask` byte | 157,259 | 153,880 (-3,379) | 155,634 | 152,268 (-3,366) | -2.2% |
+| `0_imask` byte | 260,719 | 256,720 (-3,999) | 257,401 | 253,401 (-4,000) | -1.6% |
 
 **B all-MASK2, NOPs**
 
-| Config | C4 | scan | Model B loops | row * 8 | tile | vs C4 |
-|--------|---:|---:|---:|---:|---:|---:|
-| `2` pixel | 31,490 | 30,824 (-666) | 30,824 (+0) | 30,752 (-72) | 30,548 (-204) | -3.0% |
-| `1` pixel | 49,569 | 49,146 (-422) | 47,580 (-1,566) | 47,508 (-72) | 47,508 (+0) | -4.2% |
-| `1_mono` pixel | 111,703 | 111,280 (-423) | 111,280 (+0) | 111,208 (-72) | 111,208 (+0) | -0.4% |
-| `0` pixel | 75,876 | 75,558 (-318) | 69,476 (-6,082) | 69,404 (-72) | 69,404 (+0) | -8.5% |
-| `2_fast` pixel | 25,472 | 24,806 (-666) | 24,806 (+0) | 24,734 (-72) | 24,376 (-359) | -4.3% |
-| `0_fast` pixel | 56,522 | 56,205 (-317) | 51,932 (-4,272) | 51,860 (-72) | 51,860 (+0) | -8.2% |
-| `1_fast` pixel | 37,507 | 37,085 (-422) | 35,516 (-1,569) | 35,444 (-72) | 35,444 (+0) | -5.5% |
-| `1_imask` pixel | 46,468 | 46,045 (-423) | 44,870 (-1,175) | 44,726 (-144) | 44,726 (+0) | -3.7% |
-| `0_imask` pixel | 70,948 | 70,630 (-318) | 64,186 (-6,444) | 64,042 (-144) | 64,042 (+0) | -9.7% |
-| `2` byte | 31,490 | 30,824 (-666) | 30,824 (+0) | 30,752 (-72) | 30,548 (-204) | -3.0% |
-| `1` byte | 46,735 | 46,032 (-703) | 46,032 (+0) | 45,960 (-72) | 45,564 (-396) | -2.5% |
-| `1_mono` byte | 111,389 | 110,686 (-703) | 110,686 (+0) | 110,614 (-72) | 110,614 (+0) | -0.7% |
-| `0` byte | 77,264 | 76,496 (-768) | 76,496 (+0) | 76,423 (-72) | 75,610 (-814) | -2.1% |
-| `2_fast` byte | 25,472 | 24,806 (-666) | 24,806 (+0) | 24,734 (-72) | 24,376 (-359) | -4.3% |
-| `0_fast` byte | 60,807 | 60,038 (-769) | 60,038 (+0) | 59,966 (-72) | 58,598 (-1,368) | -3.6% |
-| `1_fast` byte | 36,798 | 36,095 (-703) | 36,095 (+0) | 36,023 (-72) | 35,313 (-710) | -4.0% |
-| `1_imask` byte | 44,259 | 43,556 (-703) | 43,556 (+0) | 43,412 (-144) | 43,156 (-256) | -2.5% |
-| `0_imask` byte | 73,277 | 72,508 (-769) | 72,508 (+0) | 72,364 (-144) | 71,913 (-452) | -1.9% |
+| Config | C4 | C6a on C4 (`f55efea`) | C5 (`b6ba8d1`) | C5 + C6a (`4b93ec3`) | vs C5 |
+|--------|---:|---:|---:|---:|---:|
+| `2` pixel | 31,490 | 30,548 (-942) | 31,229 | 30,289 (-940) | -3.0% |
+| `1` pixel | 49,569 | 47,508 (-2,061) | 48,585 | 46,506 (-2,079) | -4.3% |
+| `1_mono` pixel | 111,703 | 111,208 (-495) | 53,811 | 53,316 (-494) | -0.9% |
+| `0` pixel | 75,876 | 69,404 (-6,472) | 73,270 | 66,522 (-6,748) | -9.2% |
+| `2_fast` pixel | 25,472 | 24,376 (-1,096) | 25,082 | 23,985 (-1,097) | -4.4% |
+| `0_fast` pixel | 56,522 | 51,860 (-4,662) | 54,083 | 49,253 (-4,831) | -8.9% |
+| `1_fast` pixel | 37,507 | 35,444 (-2,063) | 36,421 | 34,344 (-2,077) | -5.7% |
+| `1_imask` pixel | 46,468 | 44,726 (-1,742) | 45,522 | 43,771 (-1,751) | -3.8% |
+| `0_imask` pixel | 70,948 | 64,042 (-6,906) | 68,472 | 61,270 (-7,203) | -10.5% |
+| `2` byte | 31,490 | 30,548 (-942) | 31,229 | 30,289 (-940) | -3.0% |
+| `1` byte | 46,735 | 45,564 (-1,171) | 46,257 | 45,092 (-1,166) | -2.5% |
+| `1_mono` byte | 111,389 | 110,614 (-775) | 51,970 | 51,195 (-775) | -1.5% |
+| `0` byte | 77,264 | 75,610 (-1,654) | 76,223 | 74,586 (-1,637) | -2.1% |
+| `2_fast` byte | 25,472 | 24,376 (-1,096) | 25,082 | 23,985 (-1,097) | -4.4% |
+| `0_fast` byte | 60,807 | 58,598 (-2,209) | 59,902 | 57,686 (-2,216) | -3.7% |
+| `1_fast` byte | 36,798 | 35,313 (-1,485) | 36,269 | 34,783 (-1,486) | -4.1% |
+| `1_imask` byte | 44,259 | 43,156 (-1,103) | 43,822 | 42,719 (-1,103) | -2.5% |
+| `0_imask` byte | 73,277 | 71,913 (-1,364) | 72,372 | 71,008 (-1,365) | -1.9% |
 
 **Image** (`__tail - __head` of the benchmark, bytes):
 
-| Config | C4 | scan | Model B loops | row * 8 | tile | vs C4 |
-|--------|---:|---:|---:|---:|---:|---:|
-| `2` pixel | 6,807 | 6,882 (+75) | 6,882 (+0) | 6,882 (+0) | 6,884 (+2) | +77 B |
-| `1` pixel | 7,394 | 7,419 (+25) | 7,587 (+168) | 7,587 (+0) | 7,587 (+0) | +193 B |
-| `1_mono` pixel | 6,438 | 6,463 (+25) | 6,463 (+0) | 6,463 (+0) | 6,463 (+0) | +25 B |
-| `0` pixel | 7,814 | 7,819 (+5) | 7,987 (+168) | 7,987 (+0) | 7,987 (+0) | +173 B |
-| `2_fast` pixel | 5,827 | 5,902 (+75) | 5,902 (+0) | 5,902 (+0) | 5,901 (-1) | +74 B |
-| `0_fast` pixel | 6,971 | 6,976 (+5) | 6,987 (+11) | 6,987 (+0) | 6,987 (+0) | +16 B |
-| `1_fast` pixel | 6,433 | 6,458 (+25) | 6,469 (+11) | 6,469 (+0) | 6,469 (+0) | +36 B |
-| `1_imask` pixel | 7,221 | 7,246 (+25) | 7,433 (+187) | 7,429 (-4) | 7,429 (+0) | +208 B |
-| `0_imask` pixel | 7,334 | 7,339 (+5) | 7,526 (+187) | 7,522 (-4) | 7,522 (+0) | +188 B |
-| `2` byte | 6,801 | 6,876 (+75) | 6,876 (+0) | 6,876 (+0) | 6,878 (+2) | +77 B |
-| `1` byte | 7,220 | 7,295 (+75) | 7,295 (+0) | 7,295 (+0) | 7,297 (+2) | +77 B |
-| `1_mono` byte | 6,327 | 6,402 (+75) | 6,402 (+0) | 6,402 (+0) | 6,402 (+0) | +75 B |
-| `0` byte | 7,519 | 7,594 (+75) | 7,594 (+0) | 7,594 (+0) | 7,596 (+2) | +77 B |
-| `2_fast` byte | 5,821 | 5,896 (+75) | 5,896 (+0) | 5,896 (+0) | 5,895 (-1) | +74 B |
-| `0_fast` byte | 6,574 | 6,649 (+75) | 6,649 (+0) | 6,649 (+0) | 6,648 (-1) | +74 B |
-| `1_fast` byte | 6,157 | 6,232 (+75) | 6,232 (+0) | 6,232 (+0) | 6,231 (-1) | +74 B |
-| `1_imask` byte | 7,026 | 7,101 (+75) | 7,101 (+0) | 7,097 (-4) | 7,100 (+3) | +74 B |
-| `0_imask` byte | 7,018 | 7,093 (+75) | 7,093 (+0) | 7,089 (-4) | 7,092 (+3) | +74 B |
+| Config | C4 | C6a on C4 (`f55efea`) | C5 (`b6ba8d1`) | C5 + C6a (`4b93ec3`) | vs C5 |
+|--------|---:|---:|---:|---:|---:|
+| `2` pixel | 6,807 | 6,884 (+77) | 6,967 | 7,043 (+76) | +76 B |
+| `1` pixel | 7,394 | 7,587 (+193) | 7,580 | 7,775 (+195) | +195 B |
+| `1_mono` pixel | 6,438 | 6,463 (+25) | 8,432 | 8,457 (+25) | +25 B |
+| `0` pixel | 7,814 | 7,987 (+173) | 8,072 | 8,247 (+175) | +175 B |
+| `2_fast` pixel | 5,827 | 5,901 (+74) | 5,987 | 6,060 (+73) | +73 B |
+| `0_fast` pixel | 6,971 | 6,987 (+16) | 7,229 | 7,247 (+18) | +18 B |
+| `1_fast` pixel | 6,433 | 6,469 (+36) | 6,619 | 6,657 (+38) | +38 B |
+| `1_imask` pixel | 7,221 | 7,429 (+208) | 7,407 | 7,617 (+210) | +210 B |
+| `0_imask` pixel | 7,334 | 7,522 (+188) | 7,592 | 7,782 (+190) | +190 B |
+| `2` byte | 6,801 | 6,878 (+77) | 6,961 | 7,037 (+76) | +76 B |
+| `1` byte | 7,220 | 7,297 (+77) | 7,380 | 7,456 (+76) | +76 B |
+| `1_mono` byte | 6,327 | 6,402 (+75) | 8,128 | 8,203 (+75) | +75 B |
+| `0` byte | 7,519 | 7,596 (+77) | 7,679 | 7,755 (+76) | +76 B |
+| `2_fast` byte | 5,821 | 5,895 (+74) | 5,981 | 6,054 (+73) | +73 B |
+| `0_fast` byte | 6,574 | 6,648 (+74) | 6,734 | 6,807 (+73) | +73 B |
+| `1_fast` byte | 6,157 | 6,231 (+74) | 6,317 | 6,390 (+73) | +73 B |
+| `1_imask` byte | 7,026 | 7,100 (+74) | 7,186 | 7,260 (+74) | +74 B |
+| `0_imask` byte | 7,018 | 7,092 (+74) | 7,178 | 7,252 (+74) | +74 B |
 
 **Phase A** (the full redraw, no sprite) changes in `362bc31` only, where
-every DTT byte is dirty: 1,027,888 to 1,016,288 T in Mode 2 and the byte
-model (-1.1%), 926,488 to 920,513 in `1` pixel, 991,488 to 985,513 in
-`1_mono` pixel, 831,363 to 827,638 in `0` pixel.
+every DTT byte is dirty: on C4, 1,027,888 to 1,016,288 T in Mode 2 and the
+byte model (-1.1%), 926,488 to 920,513 in `1` pixel, 991,488 to 985,513 in
+`1_mono` pixel, 831,363 to 827,638 in `0` pixel; after the merge the same
+11,600 / 5,975 / 3,725 T off C5's (899,888 to 888,288 T in Mode 2 and the
+byte model, 1,130,888 to 1,119,288 in `1_mono` byte).
+
+Per tuning, measured on C4 before the merge (each commit against the one
+before it; the merge keeps every gain, within a few T, and in M0 pixel a
+little more, 7,365 against 7,048 NOPs in `0` pixel):
 
 **The scan** (`362bc31`) saves per DTT byte of a dirty row, so it depends on
 the row's width: 666-769 NOPs per iteration where a row has 10 DTT bytes
@@ -2243,12 +2289,13 @@ Mode 0 and FAST, whose benchmark has the most byte-model MASK2 cells), for
 -1 to +3 bytes.
 
 No commit raises the NOPs of any configuration on either workload: each is
-a gain or zero in all 18.  Over C4, mixed workload: 3.0% of the NOPs in
-Mode 2, 1.7-3.7% in the other byte-model builds, 5.6-6.4% in M1 pixel,
-10.1-11.4% in M0 pixel, 0.5-0.8% in MONO; image +16 to +208 bytes
-(+74 to +77 in the byte model).
+a gain or zero in all 18.  The merge over C5, mixed workload: 3.0% of the
+NOPs in Mode 2, 1.7-3.8% in the other byte-model builds, 5.8-6.6% in M1
+pixel, 11.0-12.5% in M0 pixel, 1.1-1.7% in MONO (the walk and the list
+only, the same NOPs as on C4, a larger share of C5's faster MONO); image
++18 to +210 bytes (+73 to +76 in the byte model).
 
-Mutants: 308 (C4: 271).  The 8 mutants of the rewritten code are gone
+Mutants: 308 on part 1 alone (C4: 271), 358 after the merge (C5's 319, part 1's, and the two of the merge above).  The 8 mutants of the rewritten code are gone
 (`scan-b-not-saved`, `dcb-g0`, `dcb-j-step`, `dcb-scr-step`,
 `dcb-bg-step`, `dcb-ix-lost`, `dcb-left-borrow`, `dcb-rb-page`) and 45 are
 new: 4 of the scan (`scan-hl-not-saved`, `scan-k-col`, `scan-k-entry`,
@@ -2278,8 +2325,9 @@ section as a data object, so the Model B loops' patched operands
 (`section smc_user`) are swept like the other objects.
 
 Candidates for part 2 (not done here; NOPs per iteration of the mixed
-workload, Mode 2 unless said, from the `9e0f599` profiles; estimates, not
-measurements):
+workload, Mode 2 unless said, from the `9e0f599` profiles, before C5;
+estimates, not measurements; C5 changed `jsp_covered.asm`, so the
+`cc_first` / `cc_second` figure wants a new profile):
 
 - **The row list reused for the next row** when no entry starts or ends
   between them, as on the ZX: the list build is about 2,490 NOPs in Mode 2;
@@ -2301,37 +2349,44 @@ measurements):
   byte columns); a counter in A instead of B, or the graphic of the
   previous column cached, are the options.  In scope, not attempted in this
   part.
-- **`dcb_copy` and `rd_bg_lines`** (the tile's columns before and after a
-  pixel-model range, the background blit): X4's (C5).
 - **The clean-row walk**: about 800 NOPs in Mode 2 for rows whose DTT bytes
   are all clean; a per-row summary was rejected in C1 and an unrolled OR
   of the row's bytes does not pay for itself.
 - **The frame pass**: about 10 NOPs per sprite of re-reads through IY.
 - **`dk_mask2_b` with the graphic in IX**: 1 NOP per line, but it changes a
-  kernel contract that C5's T11 may reuse; after C5.
+  kernel contract that C5's T11 now shares (`dc_top`, `dc_single_bg`).
 - **The deferred operations**: shifts and the alignment of the mask table,
   a few NOPs per call.
 
-Acceptance on the final library (`lib/` and `include/` of `f55efea`; the
-later commits change the tests and the tools only):
+Acceptance of part 1 alone, before the merge (`lib/` and `include/` of
+`f55efea`): `make cpc-oracle` PASS (103,680 scenarios, 0 mismatches,
+deepest stack 28 bytes), `make cpc-oracle-mutants` PASS (308/308, on
+`fcee774`), `make cpc-stress` 18/18 PASS, `make cpc-stress-layouts` (`2`
+pixel the full set, the others the objects part 1 moved or added) 18/18
+PASS, `make cpc-tests` PASS, the 21 ZX taps identical to `9e0f599`'s; the
+independent review: PASS, no findings.
 
-- `make cpc-oracle` (OLD = `467b30b`, `--n 60`, registry sizes 16, 1, 20),
-  on `f55efea`: `ORACLE: PASS (103680 scenarios, 0 mismatches)`, 251-256
-  map-driven layouts per configuration.  Deepest stack use 28 bytes (C4:
-  28).  The redraw takes 0.40-0.64 of the baseline's T in the oracle's
-  scenarios.
-- `make cpc-oracle-mutants` on `fcee774`: `PASS (308/308 caught, 0
-  survived, 0 errors)`.
-- `make cpc-stress`: 18/18 `PASS`, trails unchanged, on `f55efea` and again
-  on `bedeb3b` (the new arena; the same hashes).
-- `make cpc-stress-layouts`: `2` pixel the full set (248 layouts) on
-  `f55efea`; every other configuration with the objects this part moved or
-  added (the `dcb_*` data and patched operands, `rd_byte_k`, `rd_scan`,
-  `rd_byte`, `dc_single`): 37-93 layouts each, 18/18 `PASS`, trails
-  unchanged.  The pixel configurations ran on `bedeb3b` (`0` pixel failed
-  the arena check on `f55efea`, see `bedeb3b`), the byte ones on
-  `f55efea`, `2` byte on `bedeb3b`.
+Acceptance of the merge (`4b93ec3`, `lib/` as committed):
+
+- `make cpc-oracle` (OLD = `467b30b`, `--n 60`, registry sizes 16, 1, 20):
+  `ORACLE: PASS (103680 scenarios, 0 mismatches, 3058 s)`, 252-256
+  map-driven layouts per configuration.  Deepest stack use 32 bytes
+  (`1_mono` pixel, as in C5; every other configuration 28 or less).  The
+  redraw takes 0.33-0.50 of the baseline's T in the oracle's scenarios
+  (C5: 0.34-0.51).
+- `make cpc-oracle-mutants`: `PASS (358/358 caught, 0 survived, 0
+  errors)`; the merge's own (`t11-top-bg`, `t11-top-bg-de`,
+  `dcb-before-j0`) are caught in `1_imask` byte, `2` byte and `1` pixel.
+- `make cpc-stress`: 18/18 `PASS`, trails unchanged (the hashes of C5 and
+  of part 1).
+- `make cpc-stress-layouts`: 18/18 `PASS`, trails unchanged: `2` pixel the
+  full set (234 layouts); every other configuration the layouts that put
+  across a page boundary an object of the code part 1 or the merge changed
+  (`dcb_*`, `dc_single`, `dc_single_bg`, `rd_byte_k`, `rd_scan`, `rd_byte`,
+  `cc_scratch`, `cc_top_draw`): 215-248 layouts in the M1 / M0 pixel
+  builds (nearly the full set: the range code is most of their sweep),
+  60-72 in the others.  No program reached the arena.
 - ZX identity: the 21 ZX taps (`main`, the 16 regression tests, the 4
-  demos) of `f55efea` byte-identical to `9e0f599`'s.
-- `make cpc-tests` (cap32), on `f55efea`: `PASS` (shift unit tests,
-  artifact and clip AE 0).
+  demos) byte-identical to `b6ba8d1`'s.
+- `make cpc-tests` (cap32): `PASS` (shift unit tests, artifact and clip
+  AE 0).
