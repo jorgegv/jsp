@@ -1,8 +1,18 @@
 # CPC Implicit-Mask (`_IMASK`) Sprite Mode — Design Evaluation
 
 Status: **implemented** (2026-06-08, branch `cpc_implicit_mask`). See
-`doc/CPC-IMASK-IMPLEMENTATION-PLAN.md` for the build order and
-`lib/cpc/jsp_draw_imask.asm` for the kernels.
+`doc/legacy/CPC-IMASK-IMPLEMENTATION-PLAN.md` for the build order.
+
+Since then the CPC speed campaign (`doc/CPC-SPEED-OPTIMIZATION.md`, stages
+C4-C6) changed the kernels.  A cell one sprite covers is drawn straight to the
+screen by the IMASK direct kernels of `lib/cpc/jsp_draw_direct.asm` (no
+rotation, border, middle).  `lib/cpc/jsp_draw_imask.asm` keeps two scratch
+kernels, middle and no-rotate, for the sprites below the top one in a cell with
+several; a border column is a middle column next to a zero dummy column (the
+LB / RB kernels of §5 were deleted in stage C4).  The LUT `jsp_imask_tbl` is
+256-aligned right after the rotation tables, inside the data block (`0xB800` in
+Mode 1, `0xB400` in Mode 0; `lib/jsp_data.c`).  The reasoning below still
+holds; the kernel shapes and the measurements of §4 are those of 2026-06-08.
 
 ## Summary
 
@@ -29,7 +39,7 @@ screen = (background & mask) | graph        ; mask bit 1 = keep bg (transparent)
 - Data: **16 B per 8×8 cell** (`lib/cpc/jsp_draw_mask2nr.asm`,
   `doc/CPC-ASSETS-FORMAT.md`).
 - The mask is shifted/carried through `jsp_rottbl` in parallel with the graph in
-  the rotating kernel (`lib/cpc/jsp_draw_mask2.asm:74-90` does ~4 table lookups
+  the rotating kernel (`lib/cpc/jsp_draw_mask2.asm` does ~4 table lookups
   per byte: mask-this, mask-left-carry, graph-left-carry, graph-this).
 - Four MASK2 kernel variants exist (normal / left-border / right-border /
   no-rotate), partly because the *mask's* vacated/edge bits must be seeded to
@@ -94,7 +104,7 @@ storage is the headline benefit.
 
 Counting memory cycles per byte (the Z80 bottleneck):
 
-- **No-rotate path** (`lib/cpc/jsp_draw_mask2nr.asm:38-44`):
+- **No-rotate path** (`lib/cpc/jsp_draw_mask2nr.asm`):
   today = 2 sprite reads (mask, graph) + bg read + write.
   `_IMASK` = 1 graph read + 1 LUT read + bg read + write.
   → **same access count, half the data footprint.** T-states ≈ wash.
@@ -183,9 +193,9 @@ frame-level needle further you would optimise the *dispatch*, not the kernel.
 3. **Mode 2 ⇒ pure `OR`.** For 1bpp, `imask[g] = ~g`, so
    `(bg & ~g) | g = bg | g`. That leaves only pen 1 drawable, which is exactly
    the existing `_MONO` semantics → no separate M2 `_IMASK` (see §6).
-4. **Asset pipeline shrinks.** `tools/cpcgfx.pl` already chooses a transparent
-   colour; pin it to pen 0 and emit graph-only (`db $graph`), dropping the
-   `db $mask,$graph` pairing.
+4. **Asset pipeline shrinks.** The asset generator (`tools/gfxgen.pl --platform
+   cpc`) already chooses a transparent colour; `-g sprite_imask` pins it to pen 0
+   and emits graph-only (`db $graph`), dropping the `db $mask,$graph` pairing.
 
 ## 6. Scope: M1 and M0 only
 
@@ -212,6 +222,11 @@ simpler shift/border path. Skip M2 (covered by `_MONO`).
 
 ## 9. Draft implementation plan
 
+The plan as drafted (2026-06-08); what was built differs in names: the
+generator option is `-g sprite_imask`, both kernels went into
+`lib/cpc/jsp_draw_imask.asm`, and the host tests run with
+`make cpc-run-test TEST=shift|imask`.
+
 Each step is independently testable; small commits per the repo conventions.
 
 1. **Asset format + tool** — `cpcgfx.pl --imask`: reserve pen 0 = transparent,
@@ -237,10 +252,11 @@ Each step is independently testable; small commits per the repo conventions.
 ## References
 
 - `lib/cpc/jsp_draw_mask2nr.asm` — MASK2 no-rotate kernel (baseline composite)
-- `lib/cpc/jsp_draw_mask2.asm:72-95` — MASK2 rotating kernel inner loop
+- `lib/cpc/jsp_draw_mask2.asm` — MASK2 rotating (scratch) kernel
 - `include/jsp_rottbl_formula.h` — per-mode plane layouts (LUT source of truth)
 - `lib/cpc/jsp_cpc_geom.inc` — per-mode geometry constants
 - `lib/cpc/jsp_covered.asm` — covered-cell compositor / kernel dispatch
+- `lib/cpc/jsp_draw_imask.asm`, `lib/cpc/jsp_draw_direct.asm` — the IMASK kernels
 - `tools/gfxgen.pl --platform cpc` — asset emitter (`--multicolor`, mask encoding)
 - `doc/CPC-ASSETS-FORMAT.md` — current sprite data formats
 
