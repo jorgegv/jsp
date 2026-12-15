@@ -398,26 +398,29 @@ always 0) and `jsp_init_rottbl` builds an empty table (`JSP_SHIFT_PHASES = 0`).
 The rotation tables' area of the data block (`0xB200-0xBFFF`) is then unused;
 the table addresses are the same in every mode (`lib/jsp_data.c`).
 
-**The rotating kernels are compiled OUT of a FAST binary.**  In every build the
-redraw sends a byte-aligned sprite (frame entry `kind` bit 6 clear) to the
-no-rotate kernels and a shifted one to the rotating kernels.  In a FAST build
-no sprite is shifted, so the rotating code is removed at assembly time:
+**The rotating kernels are compiled OUT of a FAST binary.**  In every build but
+MONO (which has its own kernels, `lib/cpc/jsp_draw_mono.asm`) the redraw sends
+a byte-aligned sprite (frame entry `kind` bit 6 clear) to the no-rotate kernels
+and a shifted one to the rotating kernels.  In a FAST build no sprite is
+shifted, so the rotating code is removed at assembly time:
 
-- The rotating scratch kernels (`lib/cpc/jsp_draw_mask2.asm`,
-  `lib/cpc/jsp_draw_load1.asm`) are wrapped in
-  `IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST || …` … `ELSE` …
-  `ENDIF`, so in a FAST build they assemble to nothing.  The no-rotate ones
-  (`jsp_draw_mask2nr`, `jsp_draw_load1nr`) are always present.
+- The rotating scratch kernels assemble to nothing under an `IF` of the mode
+  flags: `lib/cpc/jsp_draw_mask2.asm` under the three FAST flags, the two
+  `_IMASK` ones (which use `jsp_draw_imask.asm`) and MONO;
+  `lib/cpc/jsp_draw_load1.asm` under the three FAST flags and MONO.  The
+  no-rotate ones (`jsp_draw_mask2nr`, `jsp_draw_load1nr`) are in every build
+  but MONO.
 - The direct kernels (`lib/cpc/jsp_draw_direct.asm`) and the covered-cell code
-  (`lib/cpc/jsp_covered.asm`) keep only their no-rotate paths under the same
-  guard.
-- The guard is the **OR of the existing `CPC_MODE*` flags** — no new
-  "is-FAST" symbol is introduced (z80asm treats an undefined symbol as 0 in an
-  `IF` expression, so the OR is true iff one FAST mode is defined).
+  (`lib/cpc/jsp_covered.asm`) keep only their no-rotate paths under
+  `IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST` (one guard of
+  `jsp_covered.asm` adds MONO).
+- These guards OR the existing `CPC_MODE*` flags — no new "is-FAST" symbol is
+  introduced (z80asm treats an undefined symbol as 0 in an `IF` expression, so
+  the OR is true iff one of the named modes is defined).
 
 Net effect of a FAST build vs the corresponding shifting mode: **no rotation
 table** (3584/1536/512 B for M2/M1/M0 not used) **and no rotating kernel
-code**: about 1 KB less program (983-1,118 bytes in the benchmark image of
+code**: about 1 KB less program (948-1,118 bytes in the benchmark image of
 `doc/CPC-SPEED-OPTIMIZATION.md`, stage C6 part 2).
 
 No shift unit test is needed (no shift); the no-rotate render is confirmed by
