@@ -127,16 +127,16 @@
 	public rd_smc_head
 	public rd_smc_one
 	public cc_second_go
-	public cc_scratch		; compositing buffer; the jsp_draw_* kernels
-					; address it absolutely (see those files)
+	public cc_scratch		; compositing buffer; the scratch kernels get
+					; it (or a slot of it) in BC
 
 ;; The kernels, at their register entry points (no arguments on the stack):
 ;;   mid       A = rotation page, HL = graph, DE = graph of the column on the
 ;;             left, BC = dst
 ;;   nr        HL = graph, BC = dst
-;; dst is the byte column's scratch slot (pixel cell) or cc_scratch (byte
-;; cell, where the rotating kernels write cc_scratch directly).  The kernels
-;; destroy A, BC, DE, HL (and IY in some): nothing is kept in them.
+;; dst is cc_scratch (byte cell) or the byte column's slot of it (pixel
+;; cell).  The kernels destroy A, BC, DE, HL (and IY in some): nothing is
+;; kept in them.
 ;;
 ;; A border column is drawn by the middle kernel next to a dummy column
 ;; (cc_dummy_m2: (mask 0xFF, graph 0) pairs; cc_dummy_0: graph 0): the left

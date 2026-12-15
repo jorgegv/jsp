@@ -18,8 +18,8 @@
 
 	public _JSP_DRAW_MASK2
 
-	extern cc_scratch		; Model A / M2: fixed buffer, absolute (13T).
-					; Model B M1/M0: per-column slot in BC -> IY (19T).
+	extern cc_scratch		; (not addressed here: in both cell models the
+					; dst, cc_scratch or a slot of it, comes in BC)
 
 ;; Register entry (the only one; the redraw calls it for a rotated sprite):
 ;;  A = rotation page, HL = graph, DE = graph of the column on the left

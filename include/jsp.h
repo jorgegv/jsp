@@ -320,7 +320,8 @@ void jsp_dtt_mark_clean( uint8_t row, uint8_t col ) __smallc __z88dk_callee;
 uint8_t jsp_dtt_is_dirty( uint8_t row, uint8_t col ) __smallc __z88dk_callee;
 
 // mark every cell of the inclusive rectangle [r0..r1] x [c0..c1] dirty
-// (clamped to the screen's cell grid: 24x32 on the ZX)
+// (clamped to the screen's cell grid: 24x32 on the ZX, 25 rows of 80 / 40 /
+// 20 columns on the CPC)
 void jsp_dtt_mark_rect( uint8_t r0, uint8_t c0, uint8_t r1, uint8_t c1 )
     __smallc __z88dk_callee;
 

@@ -18,7 +18,7 @@
 // We verify that, exhaustively over all byte pairs and over the actual emitted
 // asset bytes.  Pure host C (cc), no emulator — runs as a build-time gate.
 //
-// Build/run:  make cpc-shift-test-mode2
+// Build/run:  make cpc-run-test TEST=shift MODE=2
 // (usage:  shift_test_mode2 [path/to/test_sprite_mask2.asm])
 
 #include <stdio.h>

@@ -74,7 +74,7 @@
 ;; used.  Stack: the loop's BC, plus 2 bytes in a middle cell of column 2 or
 ;; more.
 
-	IFNDEF JSP_TARGET_CPC		; ZX-only platform layer (seam, doc/CPC-TARGET-PLAN.md §5); CPC provides its own
+	IFNDEF JSP_TARGET_CPC		; ZX-only platform layer (seam, doc/legacy/CPC-TARGET-PLAN.md §5); CPC provides its own
 
 	;; lib/zx/jsp_redraw.asm: the BTT high byte of the row, an operand of
 	;; the background cell (patched per dirty row)

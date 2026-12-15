@@ -1,7 +1,7 @@
-;; jsp_rowcolindex / jsp_rowcolindex_dtt — CPC (Model-A, 80-col grid) cell index.
-;; CPC-only platform layer (doc/CPC-TARGET-PLAN.md §1.3 / §2 / §9).
-;; The grid is 80 columns wide, so the cell index is row*80 + col, and the
-;; DTT/FTT byte index is (row*80 + col) / 8 = row*10 + col/8.
+;; jsp_rowcolindex / jsp_rowcolindex_dtt — CPC cell index (COLS = 80/40/20 columns).
+;; CPC-only platform layer (doc/legacy/CPC-TARGET-PLAN.md §1.3 / §2 / §9).
+;; The cell index is row*COLS + col, and the DTT/FTT byte index is
+;; row*ROWBYTES + col/8 (byte-cell model: row*10 + col/8).
 
 	IFDEF JSP_TARGET_CPC		; belt-and-suspenders (Makefile selects lib/cpc)
 

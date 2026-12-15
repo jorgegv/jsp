@@ -266,14 +266,14 @@ slot 3 (`C000-FFFF`) free of JSP data:
 
 ## AMSTRAD CPC TARGET
 
-JSP also targets the Amstrad CPC.  The **high-level engine is unchanged** — the
-same deferred-recompositing model, the same four tables, the same sprite
-registry, per-frame precompute and covered-cell compositor flow.  Only a thin
-**platform layer** is swapped (`lib/cpc/` instead of `lib/zx/`), selected by the
-`JSP_TARGET_CPC` umbrella guard plus exactly one `CPC_MODE*` mode guard.  The
-full design lives in `doc/legacy/CPC-TARGET-PLAN.md`; the per-mode asset byte formats in
-`doc/CPC-ASSETS-FORMAT.md`.  Three things genuinely differ from the ZX, because
-the hardware does:
+JSP also targets the Amstrad CPC.  The engine is the same — the deferred
+recompositing model, the BTT/DTT/FTT tables, the sprite registry, the
+per-frame precompute and the row-by-row DTT walk — and the per-platform code
+is in `lib/cpc/`, built by the `cpc-*` targets with `-DJSP_TARGET_CPC` plus
+exactly one `CPC_MODE*` define (`include/jsp_config.h` stops the build
+otherwise).  The per-mode asset byte formats are in `doc/CPC-ASSETS-FORMAT.md`;
+the original design record is `doc/legacy/CPC-TARGET-PLAN.md` (historical).
+This section says where the CPC differs from the ZX.
 
 **1. Screen layout.**  The CPC framebuffer is 80 bytes/line × 200 lines = 16 KB
 at `C000-FFFF` in **all** modes; the mode only changes how many pixels a byte
@@ -281,43 +281,122 @@ holds (8/4/2 for Mode 2/1/0).  A scan-line `y` address is
 `0xC000 + (y & 7) * 0x800 + (y >> 3) * 80`, so within an 8-line cell the pixel
 lines step by **`+0x800`** (not the ZX `+0x100`).  The cell grid depends on the
 cell model (`doc/CPC-TILE-SIZE-DESIGN.md`): **by default JSP uses the pixel-cell
-model** (8×8-px cells → 80×25 / 40×25 / 20×25 in Mode 2/1/0); the legacy
-byte-cell model (`JSP_CELL_MODEL=byte`) is 80×25 in every mode (a cell is 8 lines
-× 1 byte, 8/4/2 px wide).  In Mode 2 the two coincide.  There is no thirds
-layout: `rd_rowtab` is 25
-entries of `0xC000 + row*80`, and the redraw walks an explicit `(row, col0)`
-running counter (80 ÷ 8 = 10 groups/row is not a power of two).
+model** (8×8-px cells → 80×25 / 40×25 / 20×25 in Mode 2/1/0, a cell 1/2/4 byte
+columns wide); the byte-cell model (`JSP_CELL_MODEL=byte`) is 80×25 in every
+mode (a cell is 8 lines × 1 byte, 8/4/2 px wide).  In Mode 2 the two coincide.
+There is no thirds layout: cell `n`'s line 0 is at `0xC000 + (n << CELLSHIFT)`,
+`CELLSHIFT` being log2 of the byte columns per cell (`lib/cpc/jsp_cpc_geom.inc`).
 
-**2. Colour — no attribute RAM (the honest asterisk).**  The CPC has no
+**2. Colour — no attribute RAM.**  The CPC has no
 attribute byte per cell: colour is encoded in the **pixel bits themselves**
 (palette index per pixel, planar-in-byte), interpreted through the gate-array
-palette.  So on CPC the **BAT is dropped**, `jsp_apply_sprite_color()` is a no-op,
-and the redraw paths skip the attribute store — colour is baked into the
+palette.  So the CPC has **no BAT**, `jsp_apply_sprite_color()` is a no-op,
+and the redraw writes no attribute — colour is baked into the
 sprite/tile pixel data by the asset converter (`tools/gfxgen.pl --platform cpc`).  Mode 0 (16)
 and Mode 1 (4) carry a real per-pixel palette index; Mode 2 (1 bpp) is
 monochrome-per-screen (ink/paper from palette registers), exactly like
-ZX-without-attributes.  A CPC test harness must therefore **set the screen mode
-and program the palette before the first `jsp_redraw()`** (the firmware boots in
-Mode 1) — kept in the test `main`, never in the library.
+ZX-without-attributes.  A CPC program must therefore **set the screen mode
+and program the palette before the first `jsp_redraw()`** — the test programs
+do it in their `main`, never in the library.
 
 **3. Coordinates + per-mode shift.**  X is widened to 16-bit on CPC
 (`jsp_xcoord_t`; Mode 2 is 640 px wide), Y stays 8-bit.  The horizontal split is
-`byte_col = x >> log2(ppb)`, `shift = x & (ppb-1)` with `ppb` = 8/4/2.  The
+`byte_col = x >> log2(ppb)` (its low byte), `shift = x & (ppb-1)` with `ppb` = 8/4/2.  The
 sub-byte shift lives entirely in `jsp_rottbl` (mode-selected encoding: Mode 2
-1bpp-linear / Mode 1 nibble-plane / Mode 0 odd-even interleave), so the composite
-kernels are **shared and table-driven** across modes.  The **FAST** modes
-(`CPC_MODE2/1/0_FAST`) force `shift = 0` (byte-aligned positioning, 8/4/2-px
-granularity), build no shift table, and **compile the six rotating composite
-kernels out** — the covered-cell compositor calls the no-rotate kernel directly
-(guarded by the OR of the `CPC_MODE*_FAST` flags), so a FAST binary carries
-neither the rotation table nor the rotating kernel code (~1 KB), at a coarser
-horizontal granularity.
+1bpp-linear / Mode 1 nibble-plane / Mode 0 odd-even interleave,
+`include/jsp_rottbl_formula.h`), so the kernels are **shared and table-driven**
+across modes (MONO aside, below).
 
-**CPC memory map (largest case — Mode 2; all modes packed below the `C000`
-screen).**  Sizes: ROTTBL ≤ 3584 B (Mode 2; Mode 1 1536, Mode 0 512, FAST 0),
-BTT 4000, DTT 250, FTT 250; no BAT (the CPC has no attribute RAM).  These
-are the Mode-2 sizes; under the default pixel-cell model Mode 1 has half the
-cells and Mode 0 a quarter, so BTT/DTT/FTT shrink accordingly.  Block `A000-BFFF`:
+**4. Modes.**  `CPC_MODE2` / `CPC_MODE1` / `CPC_MODE0` position sprites to
+the pixel.  The **FAST** modes (`CPC_MODE2_FAST`, `CPC_MODE1_FAST`,
+`CPC_MODE0_FAST`) force `shift = 0` (byte-aligned positioning, 8/4/2-px
+granularity): they have no rotation tables and assemble only the x-aligned
+kernels.  `CPC_MODE1_MONO` draws 1bpp sprites and tiles (the Mode-2 format)
+on a Mode-1 screen as pens 0 and 1, with its own kernels
+(`lib/cpc/jsp_draw_mono.asm`) that expand the 1bpp bytes as they draw.  In
+the **IMASK** modes (`CPC_MODE1_IMASK`, `CPC_MODE0_IMASK`) the transparent
+sprite type is IMASK instead of MASK2 (`jsp_*_imask`, `JSP_TYPE_IMASK`):
+graphic bytes only, pen 0 transparent, the mask of each byte read from the
+256-byte table `jsp_imask_tbl` (`doc/CPC-IMASK-DESIGN.md`).
+
+**5. Footprint.**  A sprite's `cols` counts byte columns of its asset
+(`JSP_SPRITE_COLS`), and its footprint follows the ZX rule in byte columns:
+`cols` byte columns from `x >> log2(ppb)`, plus one when `shift` is not 0
+(the deferred operations always mark it, the redraw composites it only when
+the sprite is shifted), plus one row when `ypos` is not a multiple of 8.  In
+`CPC_MODE1_MONO` a 1bpp byte spans two Mode-1 byte columns, so the width is
+doubled.  In the pixel-cell model the byte columns are then converted to
+cells (`>> CELLSHIFT`) before the clip (`lib/cpc/jsp_sprite_defer.asm`).
+
+**6. The redraw.**  The same two steps as on the ZX
+(`lib/cpc/jsp_frame.asm`, `lib/cpc/jsp_redraw.asm`), and every screen byte is
+still written once.  The differences:
+
+- A frame entry is a `struct jsp_sprite_frame` in `jsp_frame_sprites[]`
+  (16 bytes, `include/jsp.h`): no colour; the visible columns are cells, and
+  the sprite's byte columns (`dj`/`c0`, `w`) are kept for the kernels.
+- The DTT has 25 rows of 10, 5 or 3 bytes, for 80, 40 or 20 columns (a
+  Mode 0 pixel-cell row is padded to 24 bits); a clean row costs one OR of
+  its bytes.  The dirty row's first cell index (`rd_row_cell`) gives each
+  cell's BTT entry and screen address.
+- The row's sprite list links the frame entries themselves, through their
+  `next` field, up to the end marker `rd_list_end`.  A dirty row right below
+  a listed one reuses its list when no entry starts on it or ended on the
+  row above: the change map `rd_chg` marks those rows with the redraw's
+  generation number `rd_gen` (built once per redraw, never cleared), and
+  each reused entry's `rowgraph` steps one cell graphic down.
+- A background cell is the BTT tile copied to the screen (MONO: its 1bpp
+  bytes expanded), with no attribute.
+- When the row's list has one entry, or two that share no column, the first
+  entry that holds a cell's column is its only sprite (`rd_smc_one` jumps
+  straight to `dc_single`); otherwise the list is searched for a second one.
+- **One sprite**: drawn straight to the screen by the kernels of
+  `lib/cpc/jsp_draw_direct.asm` (MONO: `lib/cpc/jsp_draw_mono.asm`), a
+  MASK2 / IMASK sprite reading its background from the BTT tile; in the
+  pixel-cell model the byte columns of the cell the sprite does not reach
+  are copied from the tile.
+- **Two or more** (`lib/cpc/jsp_covered.asm`): the sprites below the top one
+  are composited in z-order over the BTT tile into a scratch of
+  `8 * COLBYTES` bytes (`cc_scratch`) by the scratch kernels
+  `lib/cpc/jsp_draw_{mask2,load1,imask}*.asm` (MONO: `mc_col`); the top one
+  is drawn to the screen by the direct kernels with the scratch as its
+  background.  A LOAD1 sprite that fills the cell (always in the byte-cell
+  model; in the pixel-cell model when it reaches every byte column of the
+  cell) hides everything below it: on top it is drawn alone, and below the
+  top compositing starts at it instead of at the tile.
+
+The scratch kernels have a middle (rotated) and an x-aligned variant; a
+border column is the middle kernel next to a transparent dummy column.
+
+**Registers and interrupts (CPC).**
+
+- `IX` is preserved: `jsp_redraw()` saves and restores it (the row-list build
+  counts its entries in `IXL`; the cell code and the kernels use IX).  The
+  deferred operations (`lib/cpc/jsp_sprite_defer.asm`) do not touch it.
+- `IY` is not preserved: `jsp_redraw_begin()` holds the sprite in it, the
+  kernels use it, and so does the C function `jsp_register_sprite()`, called
+  by the first draw/move of a sprite.  zsdcc may use IY in the library's
+  other C code too: treat any JSP call as changing IY.
+- The alternate `BC'`/`DE'`/`HL'` set is used inside `jsp_redraw()`, by
+  `jsp_redraw_begin()`, the row-list build and, in the IMASK modes, the IMASK
+  kernels: an interrupt routine that can run during `jsp_redraw()` must
+  preserve it, and `jsp_redraw()` does not restore it for its caller.  `AF'`
+  is not used.
+- As on the ZX, do not call JSP functions from an interrupt routine that can
+  interrupt other JSP calls.
+
+The CPC test programs run with interrupts disabled, except `cpc-stress`,
+which runs most steps under its own IM 1 routine (it scrambles `AF'`) and
+checks at every step that the step's library calls gave `IX` back and left
+the interrupt state as they found it.
+
+**CPC memory map (all modes packed below the `C000` screen).**  Sizes:
+ROTTBL 3584 B in Mode 2 (Mode 1 1536, Mode 0 512, FAST 0; in the IMASK modes
+the 256-byte `jsp_imask_tbl` follows it), BTT 4000 B, DTT and FTT 250 B
+each; no BAT.  These BTT/DTT/FTT sizes are those of Mode 2, and of every
+mode in the byte-cell model (80 columns); under the pixel-cell model Mode 1
+has BTT 2000 / DTT 125 / FTT 125 and Mode 0 1000 / 75 / 75, at the same
+addresses.  Block `A000-BFFF` (`lib/jsp_data.c`):
 
 | Range     | Contents                                                |
 |-----------|---------------------------------------------------------|
@@ -327,14 +406,22 @@ cells and Mode 0 a quarter, so BTT/DTT/FTT shrink accordingly.  Block `A000-BFFF
 | A000-A0F9 | Foreground Tiles Table, FTT (250 bytes)                 |
 | below     | program code/data + stack (forced `REGISTER_SP=0xA000`) |
 
-The firmware-default stack sits high (~`B000-BFFF`) and would overlap the
-rottbl, so the CPC build forces `REGISTER_SP=0xA000` (stack grows down below the
-block).  Both ROMs are kept off (code at `0x1200`, in the lower-ROM region).
+The firmware's default stack would overlap the rotation tables, so the CPC
+build forces `REGISTER_SP=0xA000` (the stack grows down below the block).
+The test programs that run in cap32 keep both ROMs off (the code starts at `0x1200`, in the
+lower-ROM region).  The CPC redraw relies on two layout facts, checked at
+compile time in `lib/jsp_data.c`: the DTT lies in one 256-byte page, and the
+FTT has the DTT's low byte.
 
-**Build / verify.**  The Makefile drives the matrix: `make cpc-run-test
-TEST=sprite MODE=<2|1|1_mono|0|2_fast|0_fast|1_fast>` builds and screenshots one
-config in cap32; `make cpc-tests` builds every config and runs the regressions.
-There is **no headless T-state profiler** for the CPC
-(the JNEXT magic-port/heatmap path is ZX-only): CPC performance is eyeballed /
-wall-clock-timed via the `caprice-testing` skill (`tools/cap32-shot.sh`, cap32
-headless in a private Xvfb) until a CPC profiling path exists.
+**Build / verify.**  `make cpc-run-test TEST=sprite
+MODE=<2|1|1_mono|0|2_fast|1_fast|0_fast|1_imask|0_imask>` builds one
+configuration and screenshots it in cap32 (`JSP_CELL_MODEL=byte` for the
+byte-cell model); `make cpc-tests` builds every sprite configuration and runs
+the host unit tests and the screenshot regressions.  The redraw is measured
+and checked headless under `z88dk-ticks`: `cpc-bench-profile` (T-state
+profile of the benchmark) and `cpc-bench-all` (every configuration),
+`cpc-stress` / `cpc-stress-layouts` (a PRNG scenario that hashes the screen
+after every redraw, against committed trails, also at other link layouts),
+and `cpc-oracle` / `cpc-oracle-mutants` (the redraw and the deferred
+operations against an older revision of `lib/cpc`).  `cpc-perf-matrix` is
+wall-clock timing in cap32.

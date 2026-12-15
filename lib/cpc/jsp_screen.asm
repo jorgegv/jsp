@@ -1,6 +1,7 @@
-;; CPC screen drawing (doc/CPC-TARGET-PLAN.md §7).
-;; CPC Mode-2 cell = 8 bytes (8 lines × 1 byte). A cell's line-0 screen address
-;; is 0xC000 + row*80 + col (= 0xC000 + cell, since cell = row*80+col); the 8
+;; CPC screen drawing (doc/legacy/CPC-TARGET-PLAN.md §7).
+;; A cell is 8 lines × COLBYTES bytes (1 in Mode 2 and the byte-cell model, 2/4
+;; in Mode 1/0 pixel-cell).  Its line-0 screen address is
+;; 0xC000 + (cell << CELLSHIFT), cell = row*COLS + col; the 8
 ;; pixel lines of the cell step by +0x800 (CPC scanline interleave). No attribute
 ;; RAM on CPC, so there is no attr write.
 

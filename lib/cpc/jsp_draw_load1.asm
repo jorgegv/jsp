@@ -18,9 +18,8 @@
 
 	public _JSP_DRAW_LOAD1
 
-	extern cc_scratch		; Model A / M2: dst is the fixed 8-byte buffer,
-					; written absolutely (13T).  Model B M1/M0: dst is
-					; a per-byte-column slot passed in BC -> IY (19T).
+	extern cc_scratch		; (not addressed here: in both cell models the
+					; dst, cc_scratch or a slot of it, comes in BC)
 
 ;; Register entry (the only one; the redraw calls it for a rotated sprite):
 ;;  A = rotation page, HL = graph, DE = graph of the column on the left,
