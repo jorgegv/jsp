@@ -23,5 +23,4 @@ The following files are derived from SP1 (Sprite Pack v3.0, (c) 2002-2008 Alvin
 Albrecht, part of z88dk) and remain under the z88dk Clarified Artistic License
 (https://github.com/z88dk/z88dk/blob/master/LICENSE):
 
-- lib/zx/jsp_draw_{load1,load1lb,load1nr,load1rb,mask2,mask2lb,mask2nr,mask2rb}.asm
-- lib/cpc/jsp_draw_{load1,load1lb,load1nr,load1rb,mask2,mask2lb,mask2nr,mask2rb}.asm
+- lib/cpc/jsp_draw_{load1,load1nr,mask2,mask2nr}.asm
