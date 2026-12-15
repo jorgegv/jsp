@@ -29,7 +29,7 @@
 //   in    = (val & 0xAA) >> 1     ; pixel 0 -> pixel 1 within this byte
 //   carry = (val & 0x55) << 1     ; pixel 1 -> next byte's pixel 0
 // Verified bit-exact against an independent pixel-array shift by
-// make cpc-shift-test-mode0.
+// make cpc-run-test TEST=shift MODE=0.
 #define JSP_ROTTBL_IN(val,i)    ( ( (val) & 0xAA ) >> 1 )
 #define JSP_ROTTBL_CARRY(val,i) ( ( (val) & 0x55 ) << 1 )
 
@@ -49,7 +49,7 @@
 //
 // Closed forms: i=1 in=(v&0xEE)>>1 carry=(v&0x11)<<3; i=2 in=(v&0xCC)>>2
 // carry=(v&0x33)<<2; i=3 in=(v&0x88)>>3 carry=(v&0x77)<<1.  Verified bit-exact
-// against an independent pixel-array shift by make cpc-shift-test-mode1.
+// against an independent pixel-array shift by make cpc-run-test TEST=shift MODE=1.
 #define JSP_ROTTBL_IN(val,i)    ( ( (val) & ( ( ( 0x0F << (i) ) & 0x0F ) * 0x11 ) ) >> (i) )
 #define JSP_ROTTBL_CARRY(val,i) ( ( (val) & ( ( ( 0x0F >> ( 4 - (i) ) ) & 0x0F ) * 0x11 ) ) << ( 4 - (i) ) )
 

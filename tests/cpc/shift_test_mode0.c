@@ -13,7 +13,7 @@
 // We verify, with an INDEPENDENT pixel-array reference, that this equals a true
 // 1-px shift of the (left|this) 2-pixel window, exhaustively over all byte pairs.
 //
-// Build/run:  make cpc-shift-test-mode0
+// Build/run:  make cpc-run-test TEST=shift MODE=0
 // (usage:  shift_test_mode0 [path/to/mode0_mask2_asset.asm])
 
 #include <stdio.h>

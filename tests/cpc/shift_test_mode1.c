@@ -24,7 +24,7 @@
 //   [3] (optional) the table behaves over the ACTUAL emitted asset byte values.
 // Pure host C (cc), no emulator — runs as a build-time gate.
 //
-// Build/run:  make cpc-shift-test-mode1
+// Build/run:  make cpc-run-test TEST=shift MODE=1
 // (usage:  shift_test_mode1 [path/to/mode1_asset.asm])
 
 #include <stdio.h>

@@ -19,7 +19,7 @@ package JSPGfx::CPC;
 # The source art is 2-colour (pen 0 = background, pen 1 = foreground), so each
 # source pixel maps to Mode-1 pen 0/1: plane-0 bit = the pixel, plane-1 bit = 0.
 # (Full 4-pen art is a future extension; the shift kernels already handle every
-# byte value — proved exhaustively by make cpc-shift-test-mode1.)
+# byte value — proved exhaustively by make cpc-run-test TEST=shift MODE=1.)
 #
 # Pixel encoding (CPC Mode 1): pixel p (0 = leftmost) of a byte has its plane-0
 # bit at position (7-p) (high nibble) and plane-1 bit at (3-p) (low nibble).  For
