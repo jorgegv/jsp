@@ -62,7 +62,7 @@
 ;; Registers: IX and IY are used (jsp_redraw saves and restores IX; IY is
 ;; not preserved); the alternate set is not.  Stack: the loop's B and C, the
 ;; rotation page and the left column in DC_R0; the pixel model also saves IX
-;; around each column.
+;; and DE around the cell's first byte column.
 
 	IFDEF JSP_TARGET_CPC
 	IFDEF CPC_MODE1_MONO
@@ -515,8 +515,24 @@ dc_top:
 ;; columns c0 .. c0 + w.  The ones of the cell it covers are one range,
 ;; from lo = max( B0, c0 ) (sprite column j0 = lo - c0, slot lo - B0),
 ;; n = min( B0 + 1 - lo, w - j0 ) + 1 of them; the cell's other byte column
-;; shows the background.
+;; shows the background.  As the cell is covered, c0 <= B0 + 1: j0 = B0 - c0
+;; is 0xFF (8 bits) exactly when the sprite starts in byte column B0 + 1.
+;;
+;; Stage C6: the two byte columns are drawn by straight-line code, one copy
+;; for the tile (dc_single: slot k shows nibble k of the same bytes) and one
+;; for the scratch (dc_single_bg: slot k at cc_scratch + 8 * k, its high
+;; nibble), with the screen, the background and pb in registers (no memory
+;; variables).  A kernel leaves B at line 7 (B + 0x38) and keeps IY.
 ;; ====================================================================
+
+;; ---- the next byte column of the cell: line 0 of byte column B0 + 1 ----
+	MACRO DCB_NEXT
+	ld a,b
+	sub 0x38
+	ld b,a				; back to line 0
+	inc c				; byte column B0 + 1 (a cell never straddles a
+					; 256-byte page of the screen)
+	ENDM
 
 ;; In: HL -> the entry's ncols (+5), B = col, C = the dirty bits not yet
 ;; looked at
@@ -529,57 +545,55 @@ dc_single:
 	ld e,b
 	ld d,0
 	add hl,de			; HL = cell = row * COLS + col
+	ld a,b
+	add a,a				; A = B0
+	sub (ix+7)
+	ld e,a				; E = j0 = B0 - c0, or 0xFF
 	push hl
 	add hl,hl
-	ld de,_jsp_btt
-	add hl,de			; HL = &jsp_btt[ cell ]
-	ld e,(hl)
+	ld a,l
+	add a,_jsp_btt % 256
+	ld l,a
+	ld a,h
+	adc a,_jsp_btt / 256
+	ld h,a				; HL = &jsp_btt[ cell ]
+	ld a,(hl)
 	inc hl
-	ld d,(hl)			; DE = the tile (8 bytes: both byte columns)
+	ld h,(hl)
+	ld l,a
+	push hl
+	pop iy				; IY = the tile (8 bytes: both byte columns)
 	pop hl
-	xor a				; the tile: slot k shows nibble k of the same bytes
-	jr dcb_go
-
-;; dc_single_bg: the top sprite of a cell with two or more (T11), over the
-;; Mode-1 scratch of lib/cpc/jsp_covered.asm (slot k at cc_scratch + 8 * k,
-;; its high nibble).  In: IX -> the entry's +4, HL = cell, B = col; the
-;; loop's B and C on the stack
-dc_single_bg:
-	ld de,cc_scratch
-	ld a,8				; the scratch: slot k at cc_scratch + 8 * k, pb = 0
-dcb_go:
-	ld (dcb_bgstep),a
-	ld (dcb_bg),de
 	add hl,hl			; cell << 1 = row * 80 + B0
 	ld a,h
 	or 0xC0
-	ld h,a
-	ld (dcb_scr),hl			; the screen line 0 of byte column B0
-
-	;; the covered range
-	ld a,b
-	add a,a				; A = B0
-	sub (ix+7)			; B0 - c0
-	jr nc,dcb_lo_b0
-	;; c0 = B0 + 1: the sprite covers byte column B0 + 1 only, with j = 0
-	ld d,0
-	call dcb_bgcol			; byte column B0: the background
-	ld de,0x0100			; slot 1, j = 0
-	call dcb_kcol
-	jr dcb_done
-dcb_lo_b0:				; A = j0 = B0 - c0
-	ld e,a
-	ld d,0				; slot 0
-	call dcb_kcol
-	ld d,1				; slot 1
+	ld b,a
+	ld c,l				; BC = the screen line 0 of byte column B0
+	inc e
+	jr z,dcs_c0			; the sprite starts in byte column B0 + 1
+	dec e
+	ld d,0				; slot 0: pb = 0
+	push ix
+	push de
+	call dc_col			; sprite column j0 into byte column B0
+	pop de
+	pop ix
+	DCB_NEXT
 	ld a,e
 	cp (ix+8)
-	jr z,dcb_last_bg		; j0 == w: the sprite ends in byte column B0
+	jr z,dcs_last_bg		; j0 == w: the sprite ends in byte column B0
 	inc e				; j0 + 1
-	call dcb_kcol
+	ld d,1				; slot 1: pb = 1
+	call dc_col
 	jr dcb_done
-dcb_last_bg:
-	call dcb_bgcol			; byte column B0 + 1: the background
+dcs_last_bg:
+	call dcb_bg_lo			; byte column B0 + 1: the tile's low nibble
+	jr dcb_done
+dcs_c0:
+	call dcb_bg_hi			; byte column B0: the tile's high nibble
+	DCB_NEXT
+	ld de,0x0100			; slot 1: pb = 1, j = 0
+	call dc_col
 dcb_done:
 	pop bc				; the loop's B and C
 	inc b				; next cell
@@ -588,50 +602,52 @@ dcb_done:
 	jp nz,rd_spr_bits		; dirty cells left in this byte
 	jp rd_byte_done
 
-;; ---- dcb_setcol: slot D's screen line 0 into BC, its background into
-;; IY, its pb into D.  Uses A, HL ----
-dcb_setcol:
-	ld hl,(dcb_scr)
-	ld a,l
-	add a,d
-	ld c,a
-	ld b,h				; BC = line 0 of the slot (a cell never
-					; straddles a 256-byte page of the screen)
-	ld hl,(dcb_bg)
-	ld a,(dcb_bgstep)
-	or a
-	jr z,dcb_setcol_bg		; the tile: pb = slot, the same bytes
-	bit 0,d
-	jr z,dcb_setcol_s0
-	push de
-	ld de,8
-	add hl,de			; slot 1 of the scratch
-	pop de
-dcb_setcol_s0:
-	ld d,0				; the scratch: pb = 0
-dcb_setcol_bg:
-	push hl
-	pop iy
-	ret
-
-;; ---- dcb_kcol: the sprite's byte column j = E into slot D (0, 1) ----
-;; Preserves IX, DE
-dcb_kcol:
-	push de
+;; dc_single_bg: the top sprite of a cell with two or more (T11), over the
+;; Mode-1 scratch of lib/cpc/jsp_covered.asm (slot k at cc_scratch + 8 * k,
+;; its high nibble: pb = 0).  In: IX -> the entry's +4, HL = cell, B = col;
+;; the loop's B and C on the stack
+dc_single_bg:
+	ld a,b
+	add a,a				; A = B0
+	sub (ix+7)
+	ld e,a				; E = j0 = B0 - c0, or 0xFF
+	add hl,hl			; cell << 1 = row * 80 + B0
+	ld a,h
+	or 0xC0
+	ld b,a
+	ld c,l				; BC = the screen line 0 of byte column B0
+	ld iy,cc_scratch		; IY = slot 0
+	ld d,0				; pb = 0 in both slots
+	inc e
+	jr z,dcsb_c0			; the sprite starts in byte column B0 + 1
+	dec e
 	push ix
-	call dcb_setcol
-	call dc_col			; (the kernel returns here)
-	pop ix
-	pop de
-	ret
-
-;; ---- dcb_bgcol: the background of slot D (0, 1) to the screen ----
-;; Preserves IX, DE
-dcb_bgcol:
 	push de
-	call dcb_setcol
-	bit 0,d
-	jr nz,dcb_bgcol_lo
+	call dc_col			; sprite column j0 into byte column B0
+	pop de
+	pop ix
+	DCB_NEXT
+	ld iy,cc_scratch+8		; IY = slot 1
+	ld a,e
+	cp (ix+8)
+	jr z,dcsb_last_bg		; j0 == w: the sprite ends in byte column B0
+	inc e				; j0 + 1
+	call dc_col
+	jr dcb_done
+dcsb_last_bg:
+	call dcb_bg_hi			; byte column B0 + 1: slot 1
+	jr dcb_done
+dcsb_c0:
+	call dcb_bg_hi			; byte column B0: slot 0
+	DCB_NEXT
+	ld iy,cc_scratch+8		; IY = slot 1
+	ld e,0				; j = 0
+	call dc_col
+	jr dcb_done
+
+;; ---- dcb_bg_hi / dcb_bg_lo: a byte column that shows the background: the
+;; high / low nibble of IY's 8 bytes to the screen at BC.  Keeps IX, IY ----
+dcb_bg_hi:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7
 	ld a,(iy+n)
 	and 0xF0			; the high nibble
@@ -640,9 +656,8 @@ dcb_bgcol:
 	DK_STEP
 	ENDIF
 	ENDR
-	pop de
 	ret
-dcb_bgcol_lo:
+dcb_bg_lo:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7
 	ld a,(iy+n)
 	NIB_UP				; the low nibble
@@ -651,13 +666,7 @@ dcb_bgcol_lo:
 	DK_STEP
 	ENDIF
 	ENDR
-	pop de
 	ret
-
-	section bss_compiler
-dcb_scr:	ds 2			; the screen line 0 of byte column B0
-dcb_bg:		ds 2			; the background: the tile or the scratch
-dcb_bgstep:	ds 1			; 0: the tile, 8: the scratch
 	ENDIF				; JSP_GEOM_COLBYTES
 
 
