@@ -1,7 +1,7 @@
 ;; jsp_cpc_geom.inc — shared per-mode CPC geometry constants (assembly).
 ;;
 ;; The horizontal coordinate split is byte_col = x / ppb, xrot = x % ppb, with
-;; ppb = 8/4/2 for Mode 2/1/0 (doc/CPC-TARGET-PLAN.md §3).  Both the per-frame
+;; ppb = 8/4/2 for Mode 2/1/0 (doc/legacy/CPC-TARGET-PLAN.md §3).  Both the per-frame
 ;; precompute (jsp_frame.asm) and the deferred dirty-marker (jsp_sprite_defer.asm)
 ;; must use the SAME split, or the cells a sprite is rendered into and the cells
 ;; marked dirty for it diverge — so the constants live here and are included by
@@ -59,8 +59,8 @@
 	ENDIF
 
 ;; --- Cell-model grid geometry (must mirror include/jsp_config.h) -----------
-;; Model A (byte-cell, default):  COLS = 80, COLBYTES = 1 in every mode.
-;; Model B (pixel-cell, -DJSP_CELL_MODEL_PIXEL): 8x8-pixel cells ->
+;; Model A (byte-cell, -DJSP_CELL_MODEL_BYTE):  COLS = 80, COLBYTES = 1 in every mode.
+;; Model B (pixel-cell, the default): 8x8-pixel cells ->
 ;;   COLBYTES = 8 / ppb = 8 >> JSP_PPB_SHIFT   (1/2/4 for M2/M1/M0)
 ;;   COLS     = 80 / COLBYTES                  (80/40/20 for M2/M1/M0)
 ;; A cell's screen byte-offset = COLBYTES * cell_index (because COLS*COLBYTES=80
