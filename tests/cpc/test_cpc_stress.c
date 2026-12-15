@@ -367,11 +367,12 @@ static void txt_out( void ) {
 // main() fills it with PRNG bytes first.
 /////////////////////////////////////////////////////////////////////////
 
-#define ARENA_START 0x6600      // the program ends below (tools/cpc-stress.sh checks it, layouts included); a
-                                // whole page up from 0x6200 in C4, three more in C5 (MONO's kernels), so the
+#define ARENA_START 0x6700      // the program ends below (tools/cpc-stress.sh checks it, layouts included); a
+                                // whole page up from 0x6200 in C4, three more in C5 (MONO's kernels), one
+                                // more in C6 (1_mono pixel + its largest layout pad reached 0x6601), so the
                                 // take()n pieces keep their page offsets and the PRNG bytes: the same
                                 // scenario, the same trails
-#define ARENA_END   0x9A00      // the stack is above: it starts at 0xA000 (REGISTER_SP)
+#define ARENA_END   0x9B00      // the stack is above: it starts at 0xA000 (REGISTER_SP)
 #define MAX_GAPS    32
 static uint8_t  *arena_p;
 static uint8_t  *gap_p[ MAX_GAPS ];
