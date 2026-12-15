@@ -19,8 +19,8 @@ A deferred-recompositing sprite + tile engine: you place background tiles and
 move sprites (which only update state and mark cells dirty), then call
 `jsp_redraw()` once per frame to repaint just the changed cells, flicker-free.
 Sprites are **pixel-accurately positioned** horizontally (sub-byte shifting) and
-composite with per-pixel masking. Memory footprint is small (≈6 KB less than
-SP1's equivalent).
+composite with per-pixel masking. The engine's fixed tables take at most
+8,084 bytes (Mode 2; less in Modes 1 and 0, see §8).
 
 ---
 
@@ -55,8 +55,9 @@ colour count, horizontal resolution and sub-pixel positioning granularity:
 | `CPC_MODE0_IMASK` | 2       | 16 (pen 0 = transp.) | 160 px   | 1 px (1 shift phase)    | implicit-mask sprites: half-size, pen 0 transparent |
 
 The **FAST** variants force byte-aligned positioning (no sub-byte shift); they
-drop the rotation table and the rotating kernels, saving RAM/time at coarser
-horizontal granularity. Vertical positioning is always 1 px in every mode.
+drop the rotation table and the rotating kernels: a smaller program and a faster
+redraw (on the benchmark of [CPC-SPEED-OPTIMIZATION.md](CPC-SPEED-OPTIMIZATION.md))
+at coarser horizontal granularity. Vertical positioning is always 1 px in every mode.
 
 The **IMASK** variants (Mode 0/1 only) make **pen 0 transparent** and store
 sprites graph-only (no explicit mask), so masked sprites are **half the size**
@@ -321,7 +322,7 @@ and `…_mode1.c` are worked examples (assets `assets/ball_m0.png` / `ball_m1.pn
 
 ```
 0xC000-0xFFFF   screen (16 KB)
-0xB200-0xBFFF   rotation tables   (Mode-2 size; smaller / empty in M1/M0/FAST)
+0xB200-0xBFFF   rotation tables   (3584 B in Mode 2)
 0xA200-0xB19F   BTT (background tile pointers, 4000 B)
 0xA100-0xA1F9   DTT (dirty bits, 250 B)
 0xA000-0xA0F9   FTT (foreground bits, 250 B)
@@ -329,9 +330,19 @@ below 0xA000    your program + data; stack grows down from 0xA000
 ~0x1200         code origin (both ROMs off)
 ```
 
-These are the **Mode 2** sizes (the largest). Mode 1 has half as many cells and
-Mode 0 a quarter, so the BTT/DTT/FTT are correspondingly smaller and more RAM is
-free below the block. Your program and free RAM live below `0xA000`; keep the
+These are the **Mode 2** sizes (the largest). The tables start at the same
+addresses in every mode (`lib/jsp_data.c`); a smaller table only uses less of
+its area:
+
+- rotation tables: 1536 B in Mode 1 and MONO, 512 B in Mode 0, none in FAST;
+  the `_IMASK` builds put their 256-byte mask table right after them (`0xB800`
+  in Mode 1, `0xB400` in Mode 0);
+- BTT / DTT / FTT, pixel-cell model: 2000 / 125 / 125 B in Mode 1 and 1000 /
+  75 / 75 B in Mode 0 (half and a quarter of the cells; a Mode-0 cell row takes
+  3 DTT bytes). In the byte-cell model every mode has the Mode 2 sizes.
+
+So the RAM free for your program, below `0xA000`, is the same in every mode;
+the unused parts of the block are not handed to the program. Keep the
 stack modest (the forced `REGISTER_SP=0xA000` grows down from there).  There
 is no attribute table on the CPC: the `attr` arguments of `jsp_init`,
 `jsp_tile_put` and `jsp_clear_rect` are accepted and ignored.
@@ -348,7 +359,7 @@ is no attribute table on the CPC: the `attr` arguments of `jsp_init`,
 | `jsp_draw_sprite(sp,x,y)` / `jsp_move_sprite(sp,x,y)`             | deferred place/move; 0 = registry full, undefined if uninit. |
 | `jsp_draw_sprite_imask(sp,x,y)` / `jsp_move_sprite_imask(sp,x,y)` | place / move an implicit-mask sprite (`_IMASK` builds)       |
 | `jsp_sprite_park(sp)`                                             | stop drawing a sprite                                        |
-| `jsp_draw_background_tile(row,col,pix)`                           | place an 8-byte background tile                              |
+| `jsp_draw_background_tile(row,col,pix)`                           | place a background tile (`JSP_CELL_BYTES` bytes)             |
 | `jsp_delete_background_tile(row,col)`                             | restore the default tile                                     |
 | `jsp_draw_foreground_tile(row,col,pix)`                           | tile that sprites pass behind                                |
 | `jsp_sprite_pool_init` / `jsp_sprite_alloc` / `jsp_sprite_free`   | dynamic sprites                                              |
