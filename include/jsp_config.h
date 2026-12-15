@@ -132,6 +132,31 @@
 #define JSP_CELL_INDEX( row, col ) ( (uint16_t)( row ) * JSP_GRID_COLS + ( col ) )
 
 // -------------------------------------------------------------------------
+// CPC data block (lib/jsp_data.c), packed for the built mode and cell model
+// just below the 0xC000 screen, from the top down:
+//   rotation tables, then the _IMASK mask table: 256-aligned, end at 0xBFFF
+//   DTT: ends where the rotation tables start, so it lies in one page
+//   FTT: one page below the DTT (same low byte, as lib/cpc/jsp_redraw.asm needs)
+//   BTT: ends where the FTT starts
+// JSP_CPC_DATA_START is the lowest address of the block: the stack goes just
+// below it (-pragma-define:REGISTER_SP=<its value>; doc/CPC-USAGE.md §8).
+// Plain integer expressions (no casts): the Makefile evaluates
+// JSP_CPC_DATA_START with the host preprocessor and shell arithmetic.
+// -------------------------------------------------------------------------
+#ifdef JSP_TARGET_CPC
+  #if defined( CPC_MODE0_IMASK ) || defined( CPC_MODE1_IMASK )
+    #define JSP_CPC_IMASK_BYTES 256
+  #else
+    #define JSP_CPC_IMASK_BYTES 0
+  #endif
+  #define JSP_CPC_ROTTBL_ADDR ( 0xC000 - JSP_SHIFT_PHASES * 2 * 256 - JSP_CPC_IMASK_BYTES )
+  #define JSP_CPC_DTT_ADDR    ( JSP_CPC_ROTTBL_ADDR - JSP_DTT_BYTES )
+  #define JSP_CPC_FTT_ADDR    ( JSP_CPC_DTT_ADDR - 0x100 )
+  #define JSP_CPC_BTT_ADDR    ( JSP_CPC_FTT_ADDR - JSP_GRID_CELLS * 2 )
+  #define JSP_CPC_DATA_START  JSP_CPC_BTT_ADDR
+#endif
+
+// -------------------------------------------------------------------------
 // Sprite dimensions: pixels -> descriptor cell counts.
 //
 // A sprite descriptor stores its size as rows (8-px-tall cell rows) and cols

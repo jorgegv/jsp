@@ -164,10 +164,13 @@ EB40-EB9F  FTT (96 bytes)
 E840-EB3F  BAT (768 bytes)
 5D00-E83F  Program code/data + free
 ```
-On the CPC the block is `A000-BFFF`, below the `C000` screen: FTT `A000`, DTT
-`A100`, BTT `A200`, rotation tables from `B200` (`jsp_imask_tbl` after them in
-the IMASK modes); no BAT. The CPC build forces `REGISTER_SP=0xA000` (stack
-below the block). See the CPC section of `doc/ENGINE.md`.
+On the CPC the block ends at `BFFF`, below the `C000` screen, packed per mode
+and cell model (`JSP_CPC_*_ADDR` in `include/jsp_config.h`), from the top down:
+rotation tables (`jsp_imask_tbl` after them in the IMASK modes), DTT, FTT one
+page below the DTT, BTT; no BAT. Mode 2: rotation tables `B200`, DTT `B106`,
+FTT `B006`, BTT `A066`. The Makefile forces `REGISTER_SP` to the block start
+(`JSP_CPC_DATA_START`, evaluated per build) and keeps interrupts disabled from
+the startup on (`CRT_ENABLE_EIDI=1`: the stack is in the firmware's RAM). See the CPC section of `doc/ENGINE.md`.
 
 **Key implementation files**:
 - `lib/zx/jsp_redraw.asm` — Single-pass flicker-free redraw: the row-by-row DTT walk, the per-row sprite lists, the inline background-cell blit (assembly)

@@ -10,8 +10,8 @@ rotation, border, middle).  `lib/cpc/jsp_draw_imask.asm` keeps two scratch
 kernels, middle and no-rotate, for the sprites below the top one in a cell with
 several; a border column is a middle column next to a zero dummy column (the
 LB / RB kernels of §5 were deleted in stage C4).  The LUT `jsp_imask_tbl` is
-256-aligned right after the rotation tables, inside the data block (`0xB800` in
-Mode 1, `0xB400` in Mode 0; `lib/jsp_data.c`).  The reasoning below still
+256-aligned right after the rotation tables, inside the data block (`0xBF00` in
+both modes; `include/jsp_config.h`, `lib/jsp_data.c`).  The reasoning below still
 holds; the kernel shapes and the measurements of §4 are those of 2026-06-08.
 
 ## Summary

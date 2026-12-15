@@ -28,7 +28,7 @@
 	PUBLIC	ticks_exit
 
 	defc	TAR__no_ansifont = 1
-	defc	TAR__register_sp = 0xA000	; below the JSP data block, as CPC_CFLAGS
+	defc	TAR__register_sp = 0xA000	; fallback, below the JSP data block in every mode (CPC_CFLAGS sets the block start)
 	defc	TAR__clib_exit_stack_size = 0
 	defc	TAR__crt_enable_eidi = 0	; the program decides about interrupts
 	defc	CRT_KEY_DEL = 12

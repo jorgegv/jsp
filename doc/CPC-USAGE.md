@@ -20,8 +20,8 @@ move sprites (which only update state and mark cells dirty), then call
 `jsp_redraw()` once per frame to repaint just the changed cells, flicker-free.
 Sprites are **pixel-accurately positioned** horizontally (sub-byte shifting) and
 composite with per-pixel masking. The engine's fixed tables take at most
-8,084 bytes (Mode 2; less in Modes 1 and 0), in a block at `0xA000-0xBFFF`
-that is reserved in every mode (§8).
+8,084 bytes (Mode 2; less in Modes 1 and 0), in a block just below the
+`0xC000` screen that is packed for the built mode (§8).
 
 ---
 
@@ -76,11 +76,13 @@ JSP is a source library — you compile its sources together with yours in one
 ```sh
 JSP=/path/to/jsp            # the JSP checkout
 MODE=CPC_MODE2              # one of the §3 guards
+SP=0xA066                   # the block start of that mode (§8)
 
 zcc +cpc -compiler=sdcc \
     -DJSP_TARGET_CPC -Ca-DJSP_TARGET_CPC \
     -D$MODE       -Ca-D$MODE \
-    -pragma-define:REGISTER_SP=0xA000 \
+    -pragma-define:REGISTER_SP=$SP \
+    -pragma-define:CRT_ENABLE_EIDI=1 \
     -SO2 --max-allocs-per-node200000 \
     -I$JSP/include -Ca-I$JSP \
     -create-app -subtype=dsk \
@@ -99,12 +101,25 @@ Key points:
   a JSP-root-relative path, so the assembler's include root must be the JSP
   checkout. (The bundled `Makefile` omits `-Ca-I` only because it runs *from* the
   JSP root; building from your own directory needs it.)
-- **`-pragma-define:REGISTER_SP=0xA000`** — JSP's data block lives at
-  `0xA000–0xBFFF` (just below the `0xC000` screen); the firmware-default stack
-  sits high and would corrupt it, so the stack is forced below the block. **Do
-  not omit this.**  (Before the BAT was dropped the block started at `0x9800`;
-  a program still built with `REGISTER_SP=0x9800` keeps working, without the
-  2 KB above it.)
+- **`-pragma-define:REGISTER_SP=<block start>`** — JSP's data block ends just
+  below the `0xC000` screen and starts at an address that depends on the mode
+  and cell model (the table in §8); the firmware-default stack sits high and
+  would corrupt it, so the stack is forced below the block. **Do not omit
+  this.**  Any lower value also works, without the RAM above it: `0xA000` is
+  below the block in every build (it was the block start before the block was
+  packed per mode, and `0x9800` before the BAT was dropped).
+- **`-pragma-define:CRT_ENABLE_EIDI=1`** — keeps interrupts disabled from the
+  startup on (z88dk's CPC startup enables them before `main` by default). The
+  block, and in most builds the stack, are in the RAM the firmware uses for
+  its own state, so the firmware's interrupt handler must never run once the
+  program has started: it would read that state corrupted and crash (a Mode 0
+  build without this pragma does not reach `main`). Install your own
+  interrupt handler before enabling interrupts, as you already must once
+  `jsp_init` has written the block. If your program uses the firmware before
+  `jsp_init` (for example to load files through AMSDOS), build instead with
+  `REGISTER_SP=0xA000` and without `CRT_ENABLE_EIDI=1`: the stack then stays
+  out of the firmware's RAM, at the cost of the RAM between `0xA000` and the
+  block start.
 - **`-subtype=dsk`** emits a cap32-loadable `.dsk`. The AMSDOS catalog name is the
   `-o` name, uppercased, ≤8 chars, with an *empty* extension, so it launches with
   a **trailing dot**: `RUN"MYGAME.` (note the `.`). `-subtype=none` gives a tape.
@@ -319,34 +334,59 @@ and `…_mode1.c` are worked examples (assets `assets/ball_m0.png` / `ball_m1.pn
 
 ---
 
-## 8. Memory map (largest case — Mode 2)
+## 8. Memory map
+
+Largest case, Mode 2:
 
 ```
 0xC000-0xFFFF   screen (16 KB)
 0xB200-0xBFFF   rotation tables   (3584 B in Mode 2)
-0xA200-0xB19F   BTT (background tile pointers, 4000 B)
-0xA100-0xA1F9   DTT (dirty bits, 250 B)
-0xA000-0xA0F9   FTT (foreground bits, 250 B)
-below 0xA000    your program + data; stack grows down from 0xA000
+0xB106-0xB1FF   DTT (dirty bits, 250 B)
+0xB006-0xB0FF   FTT (foreground bits, 250 B)
+0xA066-0xB005   BTT (background tile pointers, 4000 B)
+below 0xA066    your program + data; stack grows down from 0xA066
 ~0x1200         code origin (both ROMs off)
 ```
 
-These are the **Mode 2** sizes (the largest). The tables start at the same
-addresses in every mode (`lib/jsp_data.c`); a smaller table only uses less of
-its area:
+The block is packed for the built mode and cell model (`include/jsp_config.h`,
+`JSP_CPC_*_ADDR`), from the top down: the rotation tables (and, in the
+`_IMASK` builds, the 256-byte mask table after them, at `0xBF00`), the DTT,
+the FTT one page below the DTT, then the BTT. The sizes per mode:
 
-- rotation tables: 1536 B in Mode 1 and MONO, 512 B in Mode 0, none in FAST;
-  the `_IMASK` builds put their 256-byte mask table right after them (`0xB800`
-  in Mode 1, `0xB400` in Mode 0);
-- BTT / DTT / FTT, pixel-cell model: 2000 / 125 / 125 B in Mode 1 and 1000 /
-  75 / 75 B in Mode 0 (half and a quarter of the cells; a Mode-0 cell row takes
+- rotation tables: 3584 B in Mode 2, 1536 B in Mode 1 and MONO, 512 B in
+  Mode 0, none in FAST;
+- BTT / DTT / FTT, pixel-cell model: 4000 / 250 / 250 B in Mode 2, 2000 / 125
+  / 125 B in Mode 1 and 1000 / 75 / 75 B in Mode 0 (a Mode-0 cell row takes
   3 DTT bytes). In the byte-cell model every mode has the Mode 2 sizes.
 
-So the RAM free for your program, below `0xA000`, is the same in every mode;
-the unused parts of the block are not handed to the program. Keep the
-stack modest (the forced `REGISTER_SP=0xA000` grows down from there).  There
-is no attribute table on the CPC: the `attr` arguments of `jsp_init`,
-`jsp_tile_put` and `jsp_clear_rect` are accepted and ignored.
+The block start, which is the `REGISTER_SP` value to build with:
+
+| Build    | Pixel-cell model | Byte-cell model |
+|----------|------------------|-----------------|
+| Mode 2   | `0xA066`         | `0xA066`        |
+| Mode 1   | `0xB0B3`         | `0xA866`        |
+| MONO     | `0xB0B3`         | `0xA866`        |
+| Mode 0   | `0xB8CD`         | `0xAC66`        |
+| 2 FAST   | `0xAE66`         | `0xAE66`        |
+| 1 FAST   | `0xB6B3`         | `0xAE66`        |
+| 0 FAST   | `0xBACD`         | `0xAE66`        |
+| 1 IMASK  | `0xAFB3`         | `0xA766`        |
+| 0 IMASK  | `0xB7CD`         | `0xAB66`        |
+
+Everything below the block start is yours. The repository `Makefile` computes
+the value for each build from `JSP_CPC_DATA_START`; your own build can do the
+same with the host preprocessor:
+
+```sh
+printf '#include "jsp_config.h"\nJSP_CPC_DATA_START\n' \
+    | cc -E -P -x c -I$JSP/include -DJSP_TARGET_CPC -D$MODE - | tail -n1
+```
+
+(add `-DJSP_CELL_MODEL_BYTE` for the byte-cell model; the output is an
+expression, `$(( ... ))` in the shell evaluates it). Keep the stack modest:
+it grows down from the block start. There is no attribute table on the CPC:
+the `attr` arguments of `jsp_init`, `jsp_tile_put` and `jsp_clear_rect` are
+accepted and ignored.
 
 ---
 

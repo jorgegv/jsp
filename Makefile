@@ -565,12 +565,24 @@ zx-demos-max-sp1: $(DEMOS:%=$(BUILD_DIR)/democal_sp1_%.tap)
 ## CPC compile configuration
 ## ============================================================================
 
-# REGISTER_SP=0xA000 places the stack just below the JSP data block (FTT base):
-# the firmware default SP sits high and would overlap the rottbl, corrupting it.
+# REGISTER_SP places the stack just below the JSP data block: the firmware
+# default SP sits high and would overlap the rottbl, corrupting it.  The block
+# is packed for the mode and cell model, so its start (JSP_CPC_DATA_START,
+# include/jsp_config.h) is evaluated per build with the host preprocessor.
+# The stack is then inside the firmware's RAM, so the firmware's interrupt
+# handler must never run on it: CRT_ENABLE_EIDI=1 keeps interrupts disabled
+# from the startup on (z88dk enables them before main by default).
 CPC_MODE	?= 2
+HASH		:= \#
+# Empty when the preprocessor fails, and then CPC_CFLAGS stops the build.
+CPC_DATA_START	= $(shell e=$$(printf '$(HASH)include "jsp_config.h"\nJSP_CPC_DATA_START\n' \
+		  | $(HOSTCC) -E -P -x c -I$(INCLUDE_DIR) -DJSP_TARGET_CPC -DCPC_MODE$(CPC_MODE) \
+		    -DJSP_CELL_MODEL_$(if $(filter byte,$(JSP_CELL_MODEL)),BYTE,PIXEL) -) \
+		  && printf '0x%04X' $$(( $$(printf '%s\n' "$$e" | tail -n1) )))
 CPC_CFLAGS	= -DJSP_TARGET_CPC -Ca-DJSP_TARGET_CPC \
 		  -DCPC_MODE$(CPC_MODE) -Ca-DCPC_MODE$(CPC_MODE) \
-		  -pragma-define:REGISTER_SP=0xA000 \
+		  -pragma-define:REGISTER_SP=$(or $(CPC_DATA_START),$(error CPC data block start not computed (CPC_MODE='$(CPC_MODE)', HOSTCC='$(HOSTCC)'))) \
+		  -pragma-define:CRT_ENABLE_EIDI=1 \
 		  -SO2 --max-allocs-per-node200000 -I$(INCLUDE_DIR) \
 		  $(CPC_EXTRA_CFLAGS)
 # Appended to CPC_CFLAGS for ad-hoc/perf builds (e.g. CPC_EXTRA_CFLAGS=-DTIME_LIMITED=1000).

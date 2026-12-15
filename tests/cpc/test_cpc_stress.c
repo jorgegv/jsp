@@ -372,7 +372,7 @@ static void txt_out( void ) {
                                 // more in C6 (1_mono pixel + its largest layout pad reached 0x6601), so the
                                 // take()n pieces keep their page offsets and the PRNG bytes: the same
                                 // scenario, the same trails
-#define ARENA_END   0x9B00      // the stack is above: it starts at 0xA000 (REGISTER_SP)
+#define ARENA_END   0x9B00      // the stack is above: it starts at the JSP data block, 0xA066 or higher (REGISTER_SP)
 #define MAX_GAPS    32
 static uint8_t  *arena_p;
 static uint8_t  *gap_p[ MAX_GAPS ];
