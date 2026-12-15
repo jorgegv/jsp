@@ -189,7 +189,7 @@ below the block). See the CPC section of `doc/ENGINE.md`.
 - `lib/cpc/jsp_cpc_geom.inc` — per-mode CPC geometry constants (pixels per byte, cell width), shared by the CPC asm
 - `lib/cpc/jsp_rowcolindex.asm` — CPC cell / DTT index helpers
 - `lib/cpc/jsp_screen.asm` — CPC `jsp_draw_screen_tile` (cell blit)
-- `lib/cpc/jsp_draw_mask2*.asm`, `lib/cpc/jsp_draw_load1*.asm` — CPC scratch kernels, for cells with two or more sprites: a rotated (middle) and an x-aligned (`nr`) kernel each; a border column is the middle kernel next to a dummy column; the rotated ones are not assembled in the FAST modes, none in MONO
+- `lib/cpc/jsp_draw_mask2*.asm`, `lib/cpc/jsp_draw_load1*.asm` — CPC scratch kernels, for cells with two or more sprites: a rotated (middle) and an x-aligned (`nr`) kernel each; a border column is the middle kernel next to a dummy column; the rotated ones are not assembled in the FAST modes (the rotated MASK2 one not in the IMASK modes either), none in MONO
 - `lib/cpc/jsp_draw_imask.asm` — CPC implicit-mask scratch kernels (middle / `nr`): graph-only sprites, pen 0 transparent, mask derived per byte from `jsp_imask_tbl` LUT; `screen = (bg & imask[graph]) | graph`. Built only in `CPC_MODE0_IMASK` / `CPC_MODE1_IMASK` builds (replace MASK2 there). See `doc/CPC-IMASK-DESIGN.md`.
 
 The redraw is assembly throughout: the DTT walk, the per-frame precompute
