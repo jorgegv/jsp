@@ -30,7 +30,7 @@ CPC.
 | C3    | Deferred operations (T12, T13, T13b, X6)                                      | done, reviewed, merged |
 | C4    | Direct-to-screen kernels (T10), BAT dropped (X1), memory recovery (T15)       | done    |
 | C5    | Multi-sprite cells, Model B blit, MONO expansion (T11, X4, X5)                | done    |
-| C6    | Sprite-major pass (T16) and small tunings (T17, X2), decided on measurements  | in progress |
+| C6    | Sprite-major pass (T16) and small tunings (T17, X2), decided on measurements  | done (T16 not done, on measurements) |
 
 ## HOW SPEED IS MEASURED
 
@@ -743,6 +743,13 @@ C0:
 | 2026-12-15 | C6 part 1: small tunings, merged with C5 (`4b93ec3`) | `1_mono` byte | 156,176 | 43,710 | 183,910 | 8,203 B |
 | 2026-12-15 | C6 part 1: small tunings, merged with C5 (`4b93ec3`) | `1_mono` pixel | 163,865 | 45,892 | 191,366 | 8,457 B |
 | 2026-12-15 | C6 part 1: small tunings, merged with C5 (`4b93ec3`) | all 18 | see [Stage C6, part 1](#stage-c6-part-1-small-tunings-t17-x2) | | | |
+| 2026-12-15 | C6 part 2: one-sprite rows, MONO, list reuse (`opt-cpc-c6b`) | `2` pixel | 88,773 | 25,048 | 102,606 | 7,227 B |
+| 2026-12-15 | C6 part 2: one-sprite rows, MONO, list reuse (`opt-cpc-c6b`) | `2` byte | 88,774 | 25,048 | 102,607 | 7,221 B |
+| 2026-12-15 | C6 part 2: one-sprite rows, MONO, list reuse (`opt-cpc-c6b`) | `1` pixel | 137,146 | 38,679 | 160,320 | 7,959 B |
+| 2026-12-15 | C6 part 2: one-sprite rows, MONO, list reuse (`opt-cpc-c6b`) | `0` pixel | 195,350 | 55,010 | 231,406 | 8,431 B |
+| 2026-12-15 | C6 part 2: one-sprite rows, MONO, list reuse (`opt-cpc-c6b`) | `1_mono` byte | 142,014 | 39,509 | 173,094 | 8,593 B |
+| 2026-12-15 | C6 part 2: one-sprite rows, MONO, list reuse (`opt-cpc-c6b`) | `1_mono` pixel | 142,700 | 39,642 | 169,464 | 8,830 B |
+| 2026-12-15 | C6 part 2: one-sprite rows, MONO, list reuse (`opt-cpc-c6b`) | all 18 | see [Stage C6, part 2](#stage-c6-part-2-one-sprite-rows-mono-list-reuse-t17-x2-t16-decided) | | | |
 
 ### Stage C0
 
@@ -2390,3 +2397,299 @@ Acceptance of the merge (`4b93ec3`, `lib/` as committed):
   demos) byte-identical to `b6ba8d1`'s.
 - `make cpc-tests` (cap32): `PASS` (shift unit tests, artifact and clip
   AE 0).
+
+### Stage C6, part 2: one-sprite rows, MONO, list reuse (T17, X2; T16 decided)
+
+Branch `opt-cpc-c6b`, on `speed-optimization` `de73510` (C1-C5 and C6
+part 1 merged).  Scope: T16 decided on measurements; MONO's per-column
+dispatch and single-sprite cells against Mode 1's; part 1's candidates
+(`cc_first` / `cc_second`, the byte model's `dc_*_mul`, the row list
+reused); a regression test for the public `jsp_draw_screen_tile`.  Targets
+were picked from a fresh `make cpc-bench-profile PROF_OPTS=-l` of
+`de73510` (NOPs per label); a change was kept only if it lowers the NOPs.
+One commit per technique, each measured with the 36 runs of
+`cpc-bench-all` on its own commit:
+
+| Commit | Technique | What changed |
+|--------|-----------|--------------|
+| `409f489` | tests | `make cpc-scrtile-check` (in `cpc-tests`): `tests/cpc/test_cpc_scrtile.c` blits a checkerboard of an asymmetric tile (pen 1: the first line full, and the left pixel of the other seven) with the public `jsp_draw_screen_tile` and is screenshot in cap32 against `tests/refs/cpc/scrtile/`, in `2`, `1`, `0` pixel and `1_mono` pixel and byte (the call had no test of its own: the redraw's blit is inline). |
+| `1877e8f` | T17 (one entry) | A dirty row whose list has one entry sends a covered cell straight to `dc_single`: no scan for a second entry.  The list build counts the entries it links in IXL (IX is free there: `jsp_redraw` saved it) and patches the `jp` after `cc_first_found` (`rd_smc_one`) to `dc_single` or to the second scan (`cc_second_go`).  The profile's `cc_first` / `cc_second` and their `_found` labels were 2,670-2,800 NOPs per iteration in the pixel builds and 7,900 in `0` byte; 8.5 of the 12 dirty rows of an iteration have a list of one entry. |
+| `e7b87f4` | T17 (two entries) | A list of two entries that share no column (neither one's `cmin` is a column of the other) does the same: every covered cell of the row is covered by one sprite.  The test runs once per list, at the end of the build (2.3 rows of an iteration in Mode 2, 1.8 in `0` byte). |
+| `18d95c2` | X2 (MONO dispatch) | `dc_col` (MONO's sprite column into a byte column) dispatches on the kind first (LOAD1 block, then MASK2), so each kernel is reached by one test of the kind and one of the rotation; a rotated column with ps = 0 (the left half of a byte column) stops its repeated addition of the rowstride at the column on its left (the `this` column is that + rowstride), one copy of that code per kernel (macro `DC_R0`), no kernel address kept on the stack; the rowstride is read once.  The byte model's `dc_single` no longer fetches the tile for a LOAD1 cell (LOAD1 does not read the background) and takes the BTT entry by an 8-bit add, as the other builds do since part 1.  Profile at `de73510`: `dc_single` 4,738 NOPs in `1_mono` byte, `dc_col*` 3,100. |
+| `c218665` | X2 (MONO pixel cell) | Pixel model: the two byte columns of a MONO cell (one sprite) are written by straight-line code, one copy for a cell over the tile (`dc_single`) and one for a cell over the scratch (`dc_single_bg`), with the screen, the background and the column's pixel half (pb) in registers: no `dcb_kcol` / `dcb_setcol` subroutines and no `dcb_scr`, `dcb_bg`, `dcb_bgstep` variables (8,780 NOPs per iteration in `dc_single_bg` alone at `de73510`). |
+| `6b6500c` | T17 (MONO `cb_g`) | MONO pixel, cells of two or more sprites: `cc_record` no longer works out and steps the graphic of the byte column (`cb_g`), which MONO's `mc_col` never read (it finds its own from j); `IFNDEF CPC_MODE1_MONO`. |
+| `cc5ad9d` | T17 (list reuse) | A dirty row right below a listed one reuses that list when no frame entry starts on it and none ended on the row above, as on the ZX: each listed entry's rowgraph is stepped by its cs (8, or 16 for MASK2; always 8 in the IMASK builds), nothing else.  `jsp_redraw` marks, once per redraw, the rows where an entry starts (`rmin`) and the rows after one ends (`rmin + nrows`) in a 26-byte change map (`rd_chg`), tagged with a generation number (`rd_gen`, incremented per redraw) instead of cleared; `rd_last` holds the row of the last list built (0xFE at the start of a redraw, so that row 0 never reuses).  5.4 of the 12 dirty rows of an iteration reuse (simulated on the scenario, all modes). |
+| `54338e6` | tests | `cpc-stress`'s arena one more page up, `0x6700-0x9B00` (`tests/cpc/test_cpc_stress.c`, the overlap check of `tools/cpc-stress.sh`): `1_mono` pixel's image grew by 373 bytes, and its largest `cpc-stress-layouts` pad pushed it 1 byte into the arena (`the program (to 0x6601) overlaps the arena (0x6600)`).  As in C4 and C6 part 1, a whole page keeps the page offsets and the PRNG bytes of the arena's pieces: the trails are unchanged. |
+| (this) | docs | This section, STATUS, the RESULTS LOG rows. |
+
+`tools/cpc-stress-layouts.pl` lists `rd_chg` in its table of swept
+entries (26: the boundary at every offset inside it, not 16 at most).
+
+The C sources above the converted routines (the reference comments of
+`jsp_redraw.asm`, `jsp_covered.asm`, `jsp_draw_mono.asm`) follow each
+change.  The register and ISR contract is unchanged: IX is saved by
+`jsp_redraw` as before, and the list build now uses IXL as its entry
+counter; IY is not preserved; AF' is never used; the alternate set is used
+as before.  MONO pixel's single-sprite cell keeps the frame entry (IX) and
+the column pair (DE) on the stack across `dc_col`; the deepest stack use in
+the oracle is 30 bytes in `1_mono` pixel (32 at `de73510`) and 28 or less
+elsewhere.  `include/jsp.h` is unchanged.
+
+**B mixed, T per iteration** (`make cpc-bench-all`, 36 runs, on each
+commit; the columns between the first and the last are each commit's
+change over the one before it, in commit order; "vs C6a" is the last
+against the first):
+
+| Config | C6a (`de73510`) | one entry | two entries | MONO dispatch | MONO pixel cell | MONO `cb_g` | list reuse | final (`cc5ad9d`) | vs C6a |
+|--------|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `2` pixel | 93,571 | -1,270 | -1,482 | 0 | 0 | 0 | -2,046 | 88,773 | -5.1% |
+| `1` pixel | 141,797 | -1,310 | -1,299 | 0 | 0 | 0 | -2,042 | 137,146 | -3.3% |
+| `1_mono` pixel | 163,865 | -1,312 | -1,288 | -2,427 | -14,068 | -53 | -2,017 | 142,700 | -12.9% |
+| `0` pixel | 199,783 | -1,368 | -1,047 | 0 | 0 | 0 | -2,018 | 195,350 | -2.2% |
+| `2_fast` pixel | 78,787 | -662 | -994 | 0 | 0 | 0 | -2,014 | 75,117 | -4.7% |
+| `0_fast` pixel | 151,180 | -1,244 | -1,011 | 0 | 0 | 0 | -2,039 | 146,886 | -2.8% |
+| `1_fast` pixel | 110,894 | -1,054 | -1,132 | 0 | 0 | 0 | -2,035 | 106,673 | -3.8% |
+| `1_imask` pixel | 138,621 | -1,310 | -1,312 | 0 | 0 | 0 | -1,868 | 134,131 | -3.2% |
+| `0_imask` pixel | 189,976 | -1,368 | -1,048 | 0 | 0 | 0 | -1,884 | 185,676 | -2.3% |
+| `2` byte | 93,571 | -1,271 | -1,482 | 0 | 0 | 0 | -2,044 | 88,774 | -5.1% |
+| `1` byte | 134,648 | -2,699 | -2,503 | 0 | 0 | 0 | -2,037 | 127,409 | -5.4% |
+| `1_mono` byte | 156,176 | -2,709 | -2,494 | -6,935 | 0 | 0 | -2,024 | 142,014 | -9.1% |
+| `0` byte | 222,725 | -5,688 | -4,159 | 0 | 0 | 0 | -2,041 | 210,837 | -5.3% |
+| `2_fast` byte | 78,787 | -663 | -981 | 0 | 0 | 0 | -2,022 | 75,121 | -4.7% |
+| `0_fast` byte | 176,913 | -5,213 | -3,938 | 0 | 0 | 0 | -2,035 | 165,727 | -6.3% |
+| `1_fast` byte | 110,414 | -2,174 | -2,154 | 0 | 0 | 0 | -2,020 | 104,066 | -5.7% |
+| `1_imask` byte | 131,810 | -2,712 | -2,504 | 0 | 0 | 0 | -1,888 | 124,706 | -5.4% |
+| `0_imask` byte | 216,149 | -5,690 | -4,158 | 0 | 0 | 0 | -1,887 | 204,414 | -5.4% |
+
+**B mixed, NOPs**
+
+| Config | C6a (`de73510`) | one entry | two entries | MONO dispatch | MONO pixel cell | MONO `cb_g` | list reuse | final (`cc5ad9d`) | vs C6a |
+|--------|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `2` pixel | 26,446 | -390 | -448 | 0 | 0 | 0 | -560 | 25,048 | -5.3% |
+| `1` pixel | 40,034 | -402 | -394 | 0 | 0 | 0 | -559 | 38,679 | -3.4% |
+| `1_mono` pixel | 45,892 | -402 | -393 | -663 | -4,221 | -14 | -557 | 39,642 | -13.6% |
+| `0` pixel | 56,302 | -420 | -319 | 0 | 0 | 0 | -553 | 55,010 | -2.3% |
+| `2_fast` pixel | 22,393 | -210 | -300 | 0 | 0 | 0 | -555 | 21,328 | -4.8% |
+| `0_fast` pixel | 43,282 | -383 | -307 | 0 | 0 | 0 | -559 | 42,033 | -2.9% |
+| `1_fast` pixel | 31,624 | -323 | -347 | 0 | 0 | 0 | -559 | 30,395 | -3.9% |
+| `1_imask` pixel | 39,054 | -402 | -394 | 0 | 0 | 0 | -518 | 37,740 | -3.4% |
+| `0_imask` pixel | 53,425 | -420 | -318 | 0 | 0 | 0 | -519 | 52,168 | -2.4% |
+| `2` byte | 26,446 | -390 | -448 | 0 | 0 | 0 | -560 | 25,048 | -5.3% |
+| `1` byte | 38,058 | -818 | -749 | 0 | 0 | 0 | -559 | 35,932 | -5.6% |
+| `1_mono` byte | 43,710 | -818 | -748 | -2,076 | 0 | 0 | -559 | 39,509 | -9.6% |
+| `0` byte | 62,757 | -1,702 | -1,237 | 0 | 0 | 0 | -559 | 59,259 | -5.6% |
+| `2_fast` byte | 22,393 | -210 | -300 | 0 | 0 | 0 | -554 | 21,329 | -4.8% |
+| `0_fast` byte | 50,468 | -1,561 | -1,171 | 0 | 0 | 0 | -559 | 47,177 | -6.5% |
+| `1_fast` byte | 31,492 | -659 | -646 | 0 | 0 | 0 | -557 | 29,630 | -5.9% |
+| `1_imask` byte | 37,162 | -819 | -749 | 0 | 0 | 0 | -519 | 35,075 | -5.6% |
+| `0_imask` byte | 60,808 | -1,702 | -1,237 | 0 | 0 | 0 | -518 | 57,351 | -5.7% |
+
+**B all-MASK2, T**
+
+| Config | C6a (`de73510`) | one entry | two entries | MONO dispatch | MONO pixel cell | MONO `cb_g` | list reuse | final (`cc5ad9d`) | vs C6a |
+|--------|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `2` pixel | 107,380 | -1,270 | -1,482 | 0 | 0 | 0 | -2,022 | 102,606 | -4.4% |
+| `1` pixel | 164,948 | -1,310 | -1,300 | 0 | 0 | 0 | -2,018 | 160,320 | -2.8% |
+| `1_mono` pixel | 191,366 | -1,312 | -1,288 | -3,074 | -14,116 | -131 | -1,981 | 169,464 | -11.4% |
+| `0` pixel | 235,796 | -1,368 | -1,047 | 0 | 0 | 0 | -1,975 | 231,406 | -1.9% |
+| `2_fast` pixel | 84,077 | -662 | -994 | 0 | 0 | 0 | -1,971 | 80,450 | -4.3% |
+| `0_fast` pixel | 170,924 | -1,244 | -1,011 | 0 | 0 | 0 | -2,015 | 166,654 | -2.5% |
+| `1_fast` pixel | 119,838 | -1,054 | -1,132 | 0 | 0 | 0 | -2,012 | 115,640 | -3.5% |
+| `1_imask` pixel | 155,918 | -1,310 | -1,312 | 0 | 0 | 0 | -1,868 | 151,428 | -2.9% |
+| `0_imask` pixel | 218,886 | -1,368 | -1,048 | 0 | 0 | 0 | -1,884 | 214,586 | -2.0% |
+| `2` byte | 107,381 | -1,271 | -1,483 | 0 | 0 | 0 | -2,020 | 102,607 | -4.4% |
+| `1` byte | 159,872 | -2,698 | -2,504 | 0 | 0 | 0 | -2,014 | 152,656 | -4.5% |
+| `1_mono` byte | 183,910 | -2,709 | -2,495 | -3,611 | 0 | 0 | -2,001 | 173,094 | -5.9% |
+| `0` byte | 264,476 | -5,688 | -4,158 | 0 | 0 | 0 | -2,019 | 252,611 | -4.5% |
+| `2_fast` byte | 84,078 | -664 | -981 | 0 | 0 | 0 | -1,972 | 80,461 | -4.3% |
+| `0_fast` byte | 201,022 | -5,214 | -3,938 | 0 | 0 | 0 | -2,011 | 189,859 | -5.6% |
+| `1_fast` byte | 121,371 | -2,174 | -2,154 | 0 | 0 | 0 | -1,983 | 115,060 | -5.2% |
+| `1_imask` byte | 152,268 | -2,711 | -2,504 | 0 | 0 | 0 | -1,888 | 145,165 | -4.7% |
+| `0_imask` byte | 253,401 | -5,690 | -4,158 | 0 | 0 | 0 | -1,887 | 241,666 | -4.6% |
+
+**B all-MASK2, NOPs**
+
+| Config | C6a (`de73510`) | one entry | two entries | MONO dispatch | MONO pixel cell | MONO `cb_g` | list reuse | final (`cc5ad9d`) | vs C6a |
+|--------|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `2` pixel | 30,289 | -391 | -447 | 0 | 0 | 0 | -552 | 28,899 | -4.6% |
+| `1` pixel | 46,506 | -402 | -394 | 0 | 0 | 0 | -551 | 45,159 | -2.9% |
+| `1_mono` pixel | 53,316 | -402 | -393 | -899 | -4,236 | -35 | -544 | 46,807 | -12.2% |
+| `0` pixel | 66,522 | -419 | -319 | 0 | 0 | 0 | -540 | 65,244 | -1.9% |
+| `2_fast` pixel | 23,985 | -210 | -300 | 0 | 0 | 0 | -541 | 22,934 | -4.4% |
+| `0_fast` pixel | 49,253 | -383 | -308 | 0 | 0 | 0 | -551 | 48,011 | -2.5% |
+| `1_fast` pixel | 34,344 | -324 | -347 | 0 | 0 | 0 | -551 | 33,122 | -3.6% |
+| `1_imask` pixel | 43,771 | -402 | -394 | 0 | 0 | 0 | -519 | 42,456 | -3.0% |
+| `0_imask` pixel | 61,270 | -420 | -319 | 0 | 0 | 0 | -518 | 60,013 | -2.1% |
+| `2` byte | 30,289 | -391 | -447 | 0 | 0 | 0 | -552 | 28,899 | -4.6% |
+| `1` byte | 45,092 | -819 | -748 | 0 | 0 | 0 | -552 | 42,973 | -4.7% |
+| `1_mono` byte | 51,195 | -818 | -749 | -1,159 | 0 | 0 | -551 | 47,918 | -6.4% |
+| `0` byte | 74,586 | -1,703 | -1,236 | 0 | 0 | 0 | -551 | 71,096 | -4.7% |
+| `2_fast` byte | 23,985 | -210 | -300 | 0 | 0 | 0 | -538 | 22,937 | -4.4% |
+| `0_fast` byte | 57,686 | -1,562 | -1,171 | 0 | 0 | 0 | -551 | 54,402 | -5.7% |
+| `1_fast` byte | 34,783 | -659 | -646 | 0 | 0 | 0 | -545 | 32,933 | -5.3% |
+| `1_imask` byte | 42,719 | -818 | -749 | 0 | 0 | 0 | -519 | 40,633 | -4.9% |
+| `0_imask` byte | 71,008 | -1,703 | -1,236 | 0 | 0 | 0 | -519 | 67,550 | -4.9% |
+
+**Image**
+
+| Config | C6a (`de73510`) | one entry | two entries | MONO dispatch | MONO pixel cell | MONO `cb_g` | list reuse | final (`cc5ad9d`) | vs C6a |
+|--------|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `2` pixel | 7,043 | +23 | +27 | 0 | 0 | 0 | +134 | 7,227 | +184 B |
+| `1` pixel | 7,775 | +23 | +27 | 0 | 0 | 0 | +134 | 7,959 | +184 B |
+| `1_mono` pixel | 8,457 | +23 | +27 | +196 | +23 | -30 | +134 | 8,830 | +373 B |
+| `0` pixel | 8,247 | +23 | +27 | 0 | 0 | 0 | +134 | 8,431 | +184 B |
+| `2_fast` pixel | 6,060 | +23 | +27 | 0 | 0 | 0 | +134 | 6,244 | +184 B |
+| `0_fast` pixel | 7,247 | +23 | +27 | 0 | 0 | 0 | +134 | 7,431 | +184 B |
+| `1_fast` pixel | 6,657 | +23 | +27 | 0 | 0 | 0 | +134 | 6,841 | +184 B |
+| `1_imask` pixel | 7,617 | +23 | +27 | 0 | 0 | 0 | +129 | 7,796 | +179 B |
+| `0_imask` pixel | 7,782 | +23 | +27 | 0 | 0 | 0 | +129 | 7,961 | +179 B |
+| `2` byte | 7,037 | +23 | +27 | 0 | 0 | 0 | +134 | 7,221 | +184 B |
+| `1` byte | 7,456 | +23 | +27 | 0 | 0 | 0 | +134 | 7,640 | +184 B |
+| `1_mono` byte | 8,203 | +23 | +27 | +206 | 0 | 0 | +134 | 8,593 | +390 B |
+| `0` byte | 7,755 | +23 | +27 | 0 | 0 | 0 | +134 | 7,939 | +184 B |
+| `2_fast` byte | 6,054 | +23 | +27 | 0 | 0 | 0 | +134 | 6,238 | +184 B |
+| `0_fast` byte | 6,807 | +23 | +27 | 0 | 0 | 0 | +134 | 6,991 | +184 B |
+| `1_fast` byte | 6,390 | +23 | +27 | 0 | 0 | 0 | +134 | 6,574 | +184 B |
+| `1_imask` byte | 7,260 | +23 | +27 | 0 | 0 | 0 | +129 | 7,439 | +179 B |
+| `0_imask` byte | 7,252 | +23 | +27 | 0 | 0 | 0 | +129 | 7,431 | +179 B |
+
+**Phase A** (the full redraw, no sprite) changes in `cc5ad9d` only: +49 T
+(12 NOPs) in every configuration, the per-redraw set-up of the change map
+and `rd_last`.
+
+No commit raises the NOPs of any configuration on either workload: each is
+a gain or zero in all 18.  Per technique (mixed workload, NOPs):
+
+- **One entry** (`1877e8f`): 210-420 NOPs in Mode 2 and the pixel
+  builds, 650-820 in M1 byte, 1,560-1,700 in M0 byte (whose cells have the
+  most covered columns to scan); +23 bytes.
+- **Two entries** (`e7b87f4`): 300-450 NOPs in Mode 2 and the pixel
+  builds, 650-750 in M1 byte, 1,170-1,240 in M0 byte; +27 bytes.
+- **MONO dispatch** (`18d95c2`): 2,075 NOPs (4.9%) in `1_mono` byte, 662
+  in `1_mono` pixel (whose single-sprite cells went through `dc_col` too);
+  +196 / +206 bytes (one `DC_R0` copy per kernel).
+- **MONO pixel cell** (`c218665`): 4,221 NOPs (9.5%) in `1_mono` pixel;
+  +23 bytes.
+- **MONO `cb_g`** (`6b6500c`): 14 NOPs on the mixed workload, 35 on the
+  all-MASK2 one (cells of two or more sprites are few in the benchmark),
+  -30 bytes.
+- **List reuse** (`cc5ad9d`): 518-560 NOPs in every configuration (the
+  list is common code): 2.2-2.5% in Mode 2 (`2`, `2_fast`), 0.9-1.8%
+  elsewhere;
+  +129 / +134 bytes (26 of them the map).
+
+The whole part, mixed workload: 4.8-5.3% of the NOPs in Mode 2, 3.4-3.9%
+in M1 pixel, 2.3-2.9% in M0 pixel, 5.6-6.5% in the M1 / M0 byte builds, 13.6% in
+`1_mono` pixel and 9.6% in `1_mono` byte; image +179 to +184 bytes
+(+373 / +390 in MONO).
+
+**MONO against Mode 1** (the same scenario, mixed workload, NOPs): at
+`de73510` `1_mono` pixel took 45,892 against `1` pixel's 40,034 (+14.6%)
+and `1_mono` byte 43,710 against `1` byte's 38,058 (+14.9%); now 39,642
+against 38,679 (+2.5%) and 39,509 against 35,932 (+10.0%).  What is left
+in the byte model is `dc_col`'s per-column work (MONO composes a byte
+column from two sprite columns, each a half byte, where Mode 1 has one
+kernel per byte column) and the multi-sprite cells' `mc_col`.
+
+**Not done, on measurements:**
+
+- **T16, the sprite-major pass for isolated sprites.**  Simulated on the
+  benchmark's scenario (the same cell counts as the profile): 12.0 dirty
+  rows per iteration, 3.2-4.6 isolated sprites; the rows such a pass would
+  leave clean for the row walk are 5.4 in Mode 2 (byte columns of 8
+  pixels), 4.7 in M1 pixel and MONO pixel, 4.5 in M0 pixel, 2.1 in M1 byte
+  and MONO byte, 0.5 in M0 byte (the byte model's cells are wider than a
+  sprite's rows are tall: an isolated sprite rarely owns a whole row).  A
+  dirty row costs the walk and the list about 364 NOPs in Mode 2, so the
+  ceiling is about 1,960 NOPs (7.4%) in Mode 2, before the pass's own
+  costs: on the ZX, about 900 T of set-up per sprite, a margin ring of
+  cells kept dirty for the ISR's safety, and a realized gain about 1/6 of
+  the estimate.  At ~1,300 NOPs at best in Mode 2, near zero in the byte
+  model and negative in `0` byte, it does not pay for a second drawing
+  path; and the list reuse above takes part of the same rows (a row below
+  a listed one costs no list).
+- **The byte model's `j * rowstride` by repeated additions** (`dc_*_mul`
+  in `dc_single`).  Counted in the `0` byte profile per iteration:
+  `dc_nrn_mul` 27.9 calls and 111.5 additions (4.0 per call),
+  `dc_midn_mul` 25.4 / 88.9 (3.5), `dc_rb_mul` 4.2 / 29.6 (7): about 380
+  additions of 8 NOPs, 3,040 NOPs over about 95 calls.  A counter in A
+  saves 1 NOP per addition and costs about 3 per call (net about +100); an
+  unrolled pair saves 0.5 per addition (about 190); caching the previous
+  column's graphic per row costs about 25 NOPs per cell to check, about what
+  it saves.  None was attempted; the one-entry and two-entry rows above
+  removed more of the same cells' overhead.
+- **`jsp_frame_sprites` aligned to 16 bytes** (the user's decision, not
+  committed; estimate only): the steps from entry to entry would lose
+  their carry (`jr nc` / `inc h`: 3 NOPs per step, the jump taken).  The
+  list build steps through the benchmark's five entries once per list
+  built (about 6.6 lists per iteration after the reuse), the change map
+  once per redraw: about 38 steps, about 115 NOPs per iteration, 0.5% in
+  Mode 2; the frame pass steps by `inc hl` and `cc_first` / `cc_second`
+  follow the 16-bit next links, which do not change.
+- **`cc_first` / `cc_second` themselves** (not attempted in this part).
+  Profile of the final tree (`make cpc-bench-profile PROF_OPTS="-l -n
+  400"`, the four labels `cc_first`, `cc_first_found`, `cc_second`,
+  `cc_second_found`, mixed workload): 2,668 to 1,341 NOPs per iteration in
+  `2` pixel, 2,635 to 1,336 in `1` pixel, 2,559 to 1,304 in `0` pixel,
+  4,458 to 2,283 in `1` byte, 7,904 to 4,105 in `0` byte.  The second scan
+  is nearly gone (92-475 NOPs); what is left is `cc_first`, which every
+  dirty cell of a row with sprites still runs (about 21 NOPs for a covered
+  cell of a one-entry row, 37 for an uncovered one, which also visits the
+  end marker).  The next candidate: a one-entry row tested against the
+  entry's `cmin` / `ncols` patched as immediates when the list is built (a
+  covered cell about 14 NOPs, an uncovered one about 11), estimated
+  300-600 NOPs in Mode 2 before the patching (about 15 NOPs per list
+  built); an estimate, not a measurement.
+
+Mutants: 387 (`de73510`: 358).  The 16 mutants of the rewritten MONO code
+are gone (`m5-col-mul`, `m5-col-pb`, `m5-col-spill`, `m5-col-spill-j`,
+`m5-col-lb`, `m5-l1-spill`, `m5-l1-lb`, `m5-single-tile`, `m5b-c0-slot`,
+`m5b-last`, `m5b-setcol-slot`, `m5b-setcol-scratch`, `m5b-setcol-8bit`,
+`m5b-bgcol-lo`, `m5b-bgstep`, `m5b-ix-lost`; `m5-col-ps` rewritten) and 45
+are new: 4 of the one-entry rows (`one-init-2`, `one-test-inv`,
+`one-target`, `one-a-lost`), 4 of the two-entry rows (`two-first-test`,
+`two-second-test`, `two-only`, `two-ncols`), 14 of the MONO dispatch
+(`m6-*`: the left column's repeated addition and its count, pb, the spill
+column and its dummy, the left border, the `this` column, the pages of
+the rotated kernels, the tile of a byte-model cell and its kind test), 10
+of the MONO pixel cell (`m6b-*`: the slots, the last column, the next
+column and line, the scratch's second slot, the background, pb, IX and DE
+kept across `dc_col`, j0) and 13 of the list reuse (`reuse-*`, `chg-*`:
+the map's start and end marks and their rows, the row-above test, the
+reset of `rd_last`, the cs of MASK2 and IMASK, the rowgraph's carry, the
+end marker, the 16-bit step through the entries (`chg-step-inc-h`, in the
+registry-16 and -20 scenarios, where the entries cross a page) and an
+8-bit index into the map (`chg-index-8bit`, in the layouts that put
+`rd_chg` across a page)).  `m5b-setcol-8bit` has no successor: the new
+code steps no scratch pointer by 8 bits (each slot's address is a
+constant).
+
+Acceptance (`lib/` of `cc5ad9d`, the tests of `54338e6`):
+
+- `make cpc-oracle` (OLD = `467b30b`, `--n 60`, registry sizes 16, 1, 20):
+  `ORACLE: PASS (103680 scenarios, 0 mismatches, 3078 s)`, 244-256
+  map-driven layouts per configuration.  Deepest stack use 30 bytes
+  (`1_mono` pixel; 32 at `de73510`), 28 or less elsewhere.  The redraw
+  takes 0.33-0.50 of the baseline's T in the oracle's scenarios.
+- `make cpc-oracle-mutants`: `MUTANTS: PASS (387/387 caught, 0 survived, 0
+  errors, 1623 s)`; the new ones are caught in `2` byte (`one-*`, `two-*`,
+  `reuse-*`, `chg-*`), `1_imask` byte (`reuse-imask-cs`), `1_mono` byte
+  (`m6-*`) and `1_mono` pixel (`m6b-*`).
+- `make cpc-stress`: 18/18 `PASS`, trails unchanged (the same hashes
+  before and after the arena's move).
+- `make cpc-stress-layouts`: 18/18 `PASS`, trails unchanged: `2` pixel the
+  full set (255 layouts); every other configuration the layouts that put
+  across a page boundary a data object this part added or steps through
+  differently (`rd_chg`, at its 25 offsets, and `_jsp_frame_sprites`, at
+  its 32: 57 layouts; `1_mono` pixel also `cc_scratch`, 88).  The code
+  objects of `section smc_user` that changed (`rd_list_*`, `rd_reuse*`,
+  `rd_chg_*`, `rd_smc_one`, `cc_second_go`) are reached only by 16-bit
+  addresses (`jp`, `ld (nn),hl`), so a page boundary inside them changes
+  nothing and they were not swept on their own; the full set of `2` pixel
+  covers them.  No program reached the arena (after `54338e6`).
+- `make cpc-tests` (cap32): `PASS` (shift unit tests, artifact, clip and
+  the new screen-tile regression AE 0).  The screen-tile check fails when
+  `jsp_draw_screen_tile` is broken: with its 8-line loops cut to 7 (in a
+  copy of the tree) all five shots differ (AE 2,000-24,000).
+- ZX identity: the 21 ZX taps (`main`, the 16 regression tests, the 4
+  demos) byte-identical to `de73510`'s.

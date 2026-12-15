@@ -50,6 +50,8 @@
 ;;       else if ( j & 1 )
 ;;           kernel_r1[ type ][ pb ]( p, G, scr, f->page );
 ;;       else {
+;;           // (computed as left = rowgraph + ( q - 1 ) * rowstride, p = left
+;;           // + rowstride: the same 16-bit values)
 ;;           left = j ? p - f->rowstride : dummy;
 ;;           if ( ( f->kind & 0x40 ) && j == f->w )   // the spill column
 ;;               p = dummy;
@@ -58,8 +60,9 @@
 ;;   }
 ;;
 ;; Registers: IX and IY are used (jsp_redraw saves and restores IX; IY is
-;; not preserved); the alternate set is not.  Stack: the loop's B and C, a
-;; kernel address; the pixel model also saves IX around each column.
+;; not preserved); the alternate set is not.  Stack: the loop's B and C, the
+;; rotation page and the left column in DC_R0; the pixel model also saves IX
+;; and DE around the cell's first byte column.
 
 	IFDEF JSP_TARGET_CPC
 	IFDEF CPC_MODE1_MONO
@@ -287,69 +290,132 @@ km_l1_n1:	KM_L1_N 1
 ;; ====================================================================
 ;; dc_col: one byte column of a sprite, to the screen
 ;; In: IX -> the entry's +4, E = j (the sprite column: 0 .. w), D = pb,
-;; IY = background, BC = the screen line 0 of the byte column.  Jumps into
-;; the kernel (byte cell: the kernel goes back to the row's sprite loop;
-;; pixel cell: dc_col is called, the kernel returns).  IX is lost.
+;; IY = background (MASK2), BC = the screen line 0 of the byte column.
+;; Jumps into the kernel (byte cell: the kernel goes back to the row's sprite
+;; loop; pixel cell: dc_col is called, the kernel returns).  IX is lost.
+;; dc_col_m2 / dc_col_l1: the same for a sprite whose kind is known (the
+;; byte-cell dc_single tests it to leave the tile out of a LOAD1 cell).
+;;
+;; A rotated column with ps = 0 takes the column on its left too: the
+;; repeated addition stops there (left = rowgraph + ( q - 1 ) * rowstride)
+;; and this = left + rowstride (stage C6); each kernel has its own copy of
+;; that code (DC_R0), so no kernel address goes through the stack.
 ;; ====================================================================
-dc_col:
-	ld l,(ix+5)
-	ld h,(ix+6)			; HL = rowgraph
+
+;; ---- DC_P: HL = P = rowgraph + q * rowstride, q = E >> 1.  In: HL =
+;; rowgraph.  Uses A; keeps DE ----
+	MACRO DC_P
+	LOCAL p_mul, p_done
 	ld a,e
 	srl a				; A = q = j >> 1, the source column
-	jr z,dc_col_p
+	jr z,p_done
 	push de
 	ld e,(ix+10)
 	ld d,(ix+11)			; DE = rowstride
-dc_col_mul:
+p_mul:
 	add hl,de
 	dec a
-	jr nz,dc_col_mul
+	jr nz,p_mul
 	pop de
-dc_col_p:				; HL = P = rowgraph + q * rowstride
-	ld a,(ix+9)			; A = rotation page
-	bit 7,(ix+4)			; kind: MASK2?
-	jr z,dc_l1
+p_done:
+	ENDM
 
-	;; ---- MASK2 ----
-	cp DC_NOROT
-	jr z,dc_m2_nr
-	bit 0,e
-	jr nz,dc_m2_r1
-	push hl				; P
-	ld hl,km_m2_r0_0
-	bit 0,d
-	jr z,dc_m2_r0k
-	ld hl,km_m2_r0_1
-dc_m2_r0k:
-	ex (sp),hl			; the kernel on the stack, HL = P
+;; ---- DC_R0 <kernel>, <dummy>: a rotated column with ps = 0 into its
+;; kernel (DE = this, IX = left, H = rotation page).  In: HL = rowgraph,
+;; A = rotation page, E = j (even), IX -> the entry's +4 ----
+	MACRO DC_R0 kern, dummy
+	LOCAL r0_mid, r0_mul, r0_left, r0_lb, r0_w, r0_wmul, r0_wleft
 	ld d,a				; D = rotation page
 	ld a,e
 	or a
-	jr z,dc_m2_lb			; j == 0: left = the dummy column
-	push hl
-	ld a,l
-	sub (ix+10)
-	ld l,a
-	ld a,h
-	sbc a,(ix+11)
-	ld h,a				; HL = left = P - rowstride
-	ex (sp),hl			; HL = P
-	bit 6,(ix+4)
-	jr z,dc_m2_mid
-	ld a,e
+	jr z,r0_lb			; j == 0: left = the dummy column
 	cp (ix+8)
-	jr nz,dc_m2_mid
-	ld hl,mono_dummy_m2		; the spill column: this = the dummy
-dc_m2_mid:
+	jr z,r0_w			; j == w: the spill column?
+r0_mid:
+	srl a				; A = q >= 1
+	push de				; the rotation page
+	ld e,(ix+10)
+	ld d,(ix+11)			; DE = rowstride
+	dec a
+	jr z,r0_left
+r0_mul:
+	add hl,de
+	dec a
+	jr nz,r0_mul			; HL = left = rowgraph + ( q - 1 ) * rowstride
+r0_left:
+	push hl
+	add hl,de			; HL = this = left + rowstride
+	ex de,hl			; DE = this
 	pop ix				; IX = left
-	ex de,hl			; DE = this, H = rotation page
-	ret				; into the kernel
-dc_m2_lb:
-	ld ix,mono_dummy_m2		; IX = left = the dummy
-	ex de,hl			; DE = this = P, H = rotation page
-	ret				; into the kernel
+	pop hl				; H = rotation page
+	jp kern
+r0_lb:
+	ld ix,dummy			; IX = left = the dummy column
+	ex de,hl			; DE = this = rowgraph, H = rotation page
+	jp kern
+r0_w:
+	bit 6,(ix+4)			; kind: a spill column?
+	jr z,r0_mid
+	srl a				; A = q >= 1
+	push de				; the rotation page
+	ld e,(ix+10)
+	ld d,(ix+11)			; DE = rowstride
+	dec a
+	jr z,r0_wleft
+r0_wmul:
+	add hl,de
+	dec a
+	jr nz,r0_wmul			; HL = left = the last column
+r0_wleft:
+	push hl
+	pop ix				; IX = left
+	pop hl				; H = rotation page
+	ld de,dummy			; the spill column: this = the dummy
+	jp kern
+	ENDM
+
+	;; ---- LOAD1 ----
+dc_col_l1:
+	ld l,(ix+5)
+	ld h,(ix+6)			; HL = rowgraph
+	ld a,(ix+9)			; A = rotation page
+	cp DC_NOROT
+	jr z,dc_l1_nr
+	bit 0,e
+	jr nz,dc_l1_r1
+	DC_R0 km_l1_r0, mono_dummy_l1
+
+dc_l1_r1:				; ps = 1: this column only
+	DC_P
+	ld a,(ix+9)			; A = rotation page
+	push hl
+	pop ix				; IX = this = P
+	ld h,a				; H = rotation page
+	jp km_l1_r1
+
+dc_l1_nr:				; no rotation: HL = this = P
+	DC_P
+	bit 0,e
+	jp z,km_l1_n0
+	jp km_l1_n1
+
+dc_col:
+	bit 7,(ix+4)			; kind: MASK2?
+	jp z,dc_col_l1
+
+	;; ---- MASK2 ----
+dc_col_m2:
+	ld l,(ix+5)
+	ld h,(ix+6)			; HL = rowgraph
+	ld a,(ix+9)			; A = rotation page
+	cp DC_NOROT
+	jr z,dc_m2_nr
+	bit 0,e
+	jr z,dc_m2_r0
 
 dc_m2_r1:				; ps = 1: this column only
+	DC_P
+	ld a,(ix+9)			; A = rotation page
 	push hl
 	pop ix				; IX = this = P
 	ld h,a				; H = rotation page
@@ -358,6 +424,7 @@ dc_m2_r1:				; ps = 1: this column only
 	jp km_m2_r1_1
 
 dc_m2_nr:				; no rotation
+	DC_P
 	push hl
 	pop ix				; IX = this = P
 	bit 0,e
@@ -370,49 +437,12 @@ dc_m2_n1:
 	jp z,km_m2_n1_0
 	jp km_m2_n1_1
 
-	;; ---- LOAD1 ----
-dc_l1:
-	cp DC_NOROT
-	jr z,dc_l1_nr
-	bit 0,e
-	jr nz,dc_l1_r1
-	ld d,a				; D = rotation page
-	ld a,e
-	or a
-	jr z,dc_l1_lb			; j == 0: left = the dummy column
-	push hl
-	ld a,l
-	sub (ix+10)
-	ld l,a
-	ld a,h
-	sbc a,(ix+11)
-	ld h,a				; HL = left = P - rowstride
-	ex (sp),hl			; HL = P
-	bit 6,(ix+4)
-	jr z,dc_l1_mid
-	ld a,e
-	cp (ix+8)
-	jr nz,dc_l1_mid
-	ld hl,mono_dummy_l1		; the spill column: this = the dummy
-dc_l1_mid:
-	pop ix				; IX = left
-	ex de,hl			; DE = this, H = rotation page
-	jp km_l1_r0
-dc_l1_lb:
-	ld ix,mono_dummy_l1		; IX = left = the dummy
-	ex de,hl			; DE = this = P, H = rotation page
-	jp km_l1_r0
-
-dc_l1_r1:				; ps = 1: this column only
-	push hl
-	pop ix				; IX = this = P
-	ld h,a				; H = rotation page
-	jp km_l1_r1
-
-dc_l1_nr:				; no rotation: HL = this = P
-	bit 0,e
-	jp z,km_l1_n0
-	jp km_l1_n1
+dc_m2_r0:				; ps = 0, rotated
+	bit 0,d
+	jr nz,dc_m2_r0_1
+	DC_R0 km_m2_r0_0, mono_dummy_m2
+dc_m2_r0_1:
+	DC_R0 km_m2_r0_1, mono_dummy_m2
 
 	IF JSP_GEOM_COLBYTES = 1
 ;; ====================================================================
@@ -439,17 +469,22 @@ dc_single:
 	or 0xC0
 	ld b,a
 	ld c,l				; BC = the cell's screen line 0
+	bit 7,(ix+4)			; kind: LOAD1 does not read the background
+	jp z,dc_col_l1
 	add hl,hl
-	push de
-	ld de,_jsp_btt
-	add hl,de			; HL = &jsp_btt[ cell ]
-	ld e,(hl)
+	ld a,l
+	add a,_jsp_btt % 256
+	ld l,a
+	ld a,h
+	adc a,_jsp_btt / 256
+	ld h,a				; HL = &jsp_btt[ cell ]
+	ld a,(hl)
 	inc hl
-	ld d,(hl)
-	push de
+	ld h,(hl)
+	ld l,a
+	push hl
 	pop iy				; IY = the tile
-	pop de
-	jp dc_col
+	jp dc_col_m2
 
 ;; ---- the top sprite of a cell with two or more (T11): the background is
 ;; the Mode-1 scratch where the sprites below it were composited
@@ -480,8 +515,24 @@ dc_top:
 ;; columns c0 .. c0 + w.  The ones of the cell it covers are one range,
 ;; from lo = max( B0, c0 ) (sprite column j0 = lo - c0, slot lo - B0),
 ;; n = min( B0 + 1 - lo, w - j0 ) + 1 of them; the cell's other byte column
-;; shows the background.
+;; shows the background.  As the cell is covered, c0 <= B0 + 1: j0 = B0 - c0
+;; is 0xFF (8 bits) exactly when the sprite starts in byte column B0 + 1.
+;;
+;; Stage C6: the two byte columns are drawn by straight-line code, one copy
+;; for the tile (dc_single: slot k shows nibble k of the same bytes) and one
+;; for the scratch (dc_single_bg: slot k at cc_scratch + 8 * k, its high
+;; nibble), with the screen, the background and pb in registers (no memory
+;; variables).  A kernel leaves B at line 7 (B + 0x38) and keeps IY.
 ;; ====================================================================
+
+;; ---- the next byte column of the cell: line 0 of byte column B0 + 1 ----
+	MACRO DCB_NEXT
+	ld a,b
+	sub 0x38
+	ld b,a				; back to line 0
+	inc c				; byte column B0 + 1 (a cell never straddles a
+					; 256-byte page of the screen)
+	ENDM
 
 ;; In: HL -> the entry's ncols (+5), B = col, C = the dirty bits not yet
 ;; looked at
@@ -494,57 +545,55 @@ dc_single:
 	ld e,b
 	ld d,0
 	add hl,de			; HL = cell = row * COLS + col
+	ld a,b
+	add a,a				; A = B0
+	sub (ix+7)
+	ld e,a				; E = j0 = B0 - c0, or 0xFF
 	push hl
 	add hl,hl
-	ld de,_jsp_btt
-	add hl,de			; HL = &jsp_btt[ cell ]
-	ld e,(hl)
+	ld a,l
+	add a,_jsp_btt % 256
+	ld l,a
+	ld a,h
+	adc a,_jsp_btt / 256
+	ld h,a				; HL = &jsp_btt[ cell ]
+	ld a,(hl)
 	inc hl
-	ld d,(hl)			; DE = the tile (8 bytes: both byte columns)
+	ld h,(hl)
+	ld l,a
+	push hl
+	pop iy				; IY = the tile (8 bytes: both byte columns)
 	pop hl
-	xor a				; the tile: slot k shows nibble k of the same bytes
-	jr dcb_go
-
-;; dc_single_bg: the top sprite of a cell with two or more (T11), over the
-;; Mode-1 scratch of lib/cpc/jsp_covered.asm (slot k at cc_scratch + 8 * k,
-;; its high nibble).  In: IX -> the entry's +4, HL = cell, B = col; the
-;; loop's B and C on the stack
-dc_single_bg:
-	ld de,cc_scratch
-	ld a,8				; the scratch: slot k at cc_scratch + 8 * k, pb = 0
-dcb_go:
-	ld (dcb_bgstep),a
-	ld (dcb_bg),de
 	add hl,hl			; cell << 1 = row * 80 + B0
 	ld a,h
 	or 0xC0
-	ld h,a
-	ld (dcb_scr),hl			; the screen line 0 of byte column B0
-
-	;; the covered range
-	ld a,b
-	add a,a				; A = B0
-	sub (ix+7)			; B0 - c0
-	jr nc,dcb_lo_b0
-	;; c0 = B0 + 1: the sprite covers byte column B0 + 1 only, with j = 0
-	ld d,0
-	call dcb_bgcol			; byte column B0: the background
-	ld de,0x0100			; slot 1, j = 0
-	call dcb_kcol
-	jr dcb_done
-dcb_lo_b0:				; A = j0 = B0 - c0
-	ld e,a
-	ld d,0				; slot 0
-	call dcb_kcol
-	ld d,1				; slot 1
+	ld b,a
+	ld c,l				; BC = the screen line 0 of byte column B0
+	inc e
+	jr z,dcs_c0			; the sprite starts in byte column B0 + 1
+	dec e
+	ld d,0				; slot 0: pb = 0
+	push ix
+	push de
+	call dc_col			; sprite column j0 into byte column B0
+	pop de
+	pop ix
+	DCB_NEXT
 	ld a,e
 	cp (ix+8)
-	jr z,dcb_last_bg		; j0 == w: the sprite ends in byte column B0
+	jr z,dcs_last_bg		; j0 == w: the sprite ends in byte column B0
 	inc e				; j0 + 1
-	call dcb_kcol
+	ld d,1				; slot 1: pb = 1
+	call dc_col
 	jr dcb_done
-dcb_last_bg:
-	call dcb_bgcol			; byte column B0 + 1: the background
+dcs_last_bg:
+	call dcb_bg_lo			; byte column B0 + 1: the tile's low nibble
+	jr dcb_done
+dcs_c0:
+	call dcb_bg_hi			; byte column B0: the tile's high nibble
+	DCB_NEXT
+	ld de,0x0100			; slot 1: pb = 1, j = 0
+	call dc_col
 dcb_done:
 	pop bc				; the loop's B and C
 	inc b				; next cell
@@ -553,50 +602,52 @@ dcb_done:
 	jp nz,rd_spr_bits		; dirty cells left in this byte
 	jp rd_byte_done
 
-;; ---- dcb_setcol: slot D's screen line 0 into BC, its background into
-;; IY, its pb into D.  Uses A, HL ----
-dcb_setcol:
-	ld hl,(dcb_scr)
-	ld a,l
-	add a,d
-	ld c,a
-	ld b,h				; BC = line 0 of the slot (a cell never
-					; straddles a 256-byte page of the screen)
-	ld hl,(dcb_bg)
-	ld a,(dcb_bgstep)
-	or a
-	jr z,dcb_setcol_bg		; the tile: pb = slot, the same bytes
-	bit 0,d
-	jr z,dcb_setcol_s0
-	push de
-	ld de,8
-	add hl,de			; slot 1 of the scratch
-	pop de
-dcb_setcol_s0:
-	ld d,0				; the scratch: pb = 0
-dcb_setcol_bg:
-	push hl
-	pop iy
-	ret
-
-;; ---- dcb_kcol: the sprite's byte column j = E into slot D (0, 1) ----
-;; Preserves IX, DE
-dcb_kcol:
-	push de
+;; dc_single_bg: the top sprite of a cell with two or more (T11), over the
+;; Mode-1 scratch of lib/cpc/jsp_covered.asm (slot k at cc_scratch + 8 * k,
+;; its high nibble: pb = 0).  In: IX -> the entry's +4, HL = cell, B = col;
+;; the loop's B and C on the stack
+dc_single_bg:
+	ld a,b
+	add a,a				; A = B0
+	sub (ix+7)
+	ld e,a				; E = j0 = B0 - c0, or 0xFF
+	add hl,hl			; cell << 1 = row * 80 + B0
+	ld a,h
+	or 0xC0
+	ld b,a
+	ld c,l				; BC = the screen line 0 of byte column B0
+	ld iy,cc_scratch		; IY = slot 0
+	ld d,0				; pb = 0 in both slots
+	inc e
+	jr z,dcsb_c0			; the sprite starts in byte column B0 + 1
+	dec e
 	push ix
-	call dcb_setcol
-	call dc_col			; (the kernel returns here)
-	pop ix
-	pop de
-	ret
-
-;; ---- dcb_bgcol: the background of slot D (0, 1) to the screen ----
-;; Preserves IX, DE
-dcb_bgcol:
 	push de
-	call dcb_setcol
-	bit 0,d
-	jr nz,dcb_bgcol_lo
+	call dc_col			; sprite column j0 into byte column B0
+	pop de
+	pop ix
+	DCB_NEXT
+	ld iy,cc_scratch+8		; IY = slot 1
+	ld a,e
+	cp (ix+8)
+	jr z,dcsb_last_bg		; j0 == w: the sprite ends in byte column B0
+	inc e				; j0 + 1
+	call dc_col
+	jr dcb_done
+dcsb_last_bg:
+	call dcb_bg_hi			; byte column B0 + 1: slot 1
+	jr dcb_done
+dcsb_c0:
+	call dcb_bg_hi			; byte column B0: slot 0
+	DCB_NEXT
+	ld iy,cc_scratch+8		; IY = slot 1
+	ld e,0				; j = 0
+	call dc_col
+	jr dcb_done
+
+;; ---- dcb_bg_hi / dcb_bg_lo: a byte column that shows the background: the
+;; high / low nibble of IY's 8 bytes to the screen at BC.  Keeps IX, IY ----
+dcb_bg_hi:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7
 	ld a,(iy+n)
 	and 0xF0			; the high nibble
@@ -605,9 +656,8 @@ dcb_bgcol:
 	DK_STEP
 	ENDIF
 	ENDR
-	pop de
 	ret
-dcb_bgcol_lo:
+dcb_bg_lo:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7
 	ld a,(iy+n)
 	NIB_UP				; the low nibble
@@ -616,13 +666,7 @@ dcb_bgcol_lo:
 	DK_STEP
 	ENDIF
 	ENDR
-	pop de
 	ret
-
-	section bss_compiler
-dcb_scr:	ds 2			; the screen line 0 of byte column B0
-dcb_bg:		ds 2			; the background: the tile or the scratch
-dcb_bgstep:	ds 1			; 0: the tile, 8: the scratch
 	ENDIF				; JSP_GEOM_COLBYTES
 
 

@@ -20,7 +20,7 @@
 ;; is drawn inline.  Each dirty DTT byte is cleared when it is read.
 ;;
 ;; IX is saved at entry and restored at exit (the covered-cell code uses
-;; it); IY is not preserved.  The DTT must lie inside one 256-byte page and
+;; it, the row list counts its entries in IXL); IY is not preserved.  The DTT must lie inside one 256-byte page and
 ;; the FTT must have the DTT's low byte (asserted in lib/jsp_data.c).
 ;;
 ;; C reference of what the routine computes:
@@ -31,6 +31,9 @@
 ;;           uint8_t *d = &jsp_dtt[ ROWBYTES * row ];
 ;;           if ( !( d[ 0 ] | d[ 1 ] | ... | d[ ROWBYTES - 1 ] ) )
 ;;               continue;                   // clean row
+;;           // the list of the row above (its graphics one row down,
+;;           // rd_reuse) if that row had one and no entry starts at this
+;;           // row or ended at the row above (the change map rd_chg)
 ;;           nrec = build_row_list( row );   // rd_list
 ;;           for ( k = 0; k < ROWBYTES; k++ ) {
 ;;               dirty = d[ k ];
@@ -66,6 +69,8 @@
 ;;           }
 ;;       }
 ;;       *link = rd_list_end;
+;;       // n == 1, or n == 2 and the two share no column: a covered cell
+;;       // of the row has one sprite (rd_smc_one)
 ;;       return n;
 ;;   }
 ;;
@@ -93,6 +98,9 @@
 	public rd_bg_cell
 	public rd_byte_done
 	extern rd_smc_head		; (lib/cpc/jsp_covered.asm)
+	extern rd_smc_one
+	extern cc_second_go
+	extern dc_single		; (lib/cpc/jsp_draw_direct.asm; MONO: jsp_draw_mono.asm)
 	public rd_list_end
 
 ;; RD_BG_COLUMN: the 8 bytes at DE to the 8 lines of the byte column whose
@@ -137,6 +145,48 @@ _jsp_redraw:
 	ld hl,rd_bg_bits
 	ld (rd_byte_mode+1),hl
 	ld (rd_bg_tail+1),hl
+
+	;; ---- the change map (stage C6): a row's list is the one of the row
+	;; above unless an entry starts on the row or ended on the row above.
+	;; rd_chg[ r ] = the redraw's generation number if an entry starts at
+	;; row r or ends at row r - 1 (rmin + nrows = r, 25 at most); the map is
+	;; never cleared: a byte left from an earlier redraw can only equal the
+	;; generation after it wraps, and then reads as a change (the list is
+	;; built again), never as no change ----
+	ld a,0xFE
+	ld (rd_last),a			; no row list yet in this redraw (0xFE + 1 is
+					; no row)
+	ld a,(_jsp_frame_count)
+	or a
+	jr z,rd_chg_done
+	ld b,a				; B = entries
+	ld hl,rd_gen
+	inc (hl)
+	ld c,(hl)			; C = this redraw's generation
+	ld hl,_jsp_frame_sprites
+	ld d,0
+rd_chg_entry:				; HL -> an entry's +0
+	ld a,(hl)			; rmin
+	inc hl
+	ld e,a
+	add a,(hl)			; rmin + nrows
+	push hl
+	ld hl,rd_chg
+	add hl,de
+	ld (hl),c			; an entry starts at rmin
+	ld e,a
+	ld hl,rd_chg
+	add hl,de
+	ld (hl),c			; ... and ends at rmin + nrows - 1
+	pop hl
+	ld a,l
+	add a,15			; the next entry (16-bit step)
+	ld l,a
+	jr nc,rd_chg_next
+	inc h
+rd_chg_next:
+	djnz rd_chg_entry
+rd_chg_done:
 
 	ld hl,_jsp_dtt
 	ld b,25				; B = rows left
@@ -190,7 +240,58 @@ rd_walk_dirty:
 	or a
 	jp z,rd_row_go			; no entries: background mode, set once per redraw
 	ld b,a				; B = entries
+
+	;; ---- the list of the row above, if nothing changed between them ----
+	ld a,(rd_last)
+	inc a
+	cp c
+	jr nz,rd_list_new		; the row above has no list
+	ld e,c
+	ld d,0
+	ld hl,rd_chg
+	add hl,de
+	ld a,(rd_gen)
+	cp (hl)
+	jr z,rd_list_new		; an entry starts here, or ended on the row above
 	ld a,c
+	ld (rd_last),a
+	;; the same entries, the same rd_smc_one and modes: each listed entry's
+	;; graphic one row down, rowgraph + cs
+	ld hl,(rd_smc_head+1)
+rd_reuse:				; HL -> an entry's +4, or the end marker
+	inc hl
+	ld a,(hl)
+	inc a				; ncols 0xFF: the end marker
+	jp z,rd_row_go
+	inc hl
+	ld e,(hl)
+	inc hl
+	ld d,(hl)			; DE -> the next entry's +4
+	inc hl				; HL -> +8 kind
+	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
+	inc hl				; HL -> +9 rowgraph
+	ld a,8				; cs = 8 always
+	ELSE
+	ld a,(hl)
+	inc hl				; HL -> +9 rowgraph
+	add a,a				; carry: MASK2, cs = 16
+	ld a,8
+	jr nc,rd_reuse_cs
+	add a,a
+rd_reuse_cs:
+	ENDIF
+	add a,(hl)
+	ld (hl),a
+	jr nc,rd_reuse_next
+	inc hl
+	inc (hl)			; rowgraph + cs
+rd_reuse_next:
+	ex de,hl
+	jr rd_reuse
+
+rd_list_new:
+	ld a,c
+	ld (rd_last),a			; the row of the last list
 	add a,a
 	add a,a
 	add a,a				; A = row * 8 (192 at most)
@@ -205,6 +306,7 @@ rd_walk_dirty:
 	ex de,hl			; DE' = row * 16 (MASK2)
 	ENDIF
 	exx
+	ld ixl,1			; IXL = 1 - entries linked (IX is free here)
 	ld hl,_jsp_frame_sprites
 	ld de,rd_smc_head+1
 rd_list_entry:
@@ -222,6 +324,7 @@ rd_list_skip:
 	djnz rd_list_entry
 	jp rd_list_end_mark
 rd_list_add:				; HL -> +1
+	dec ixl				; one more entry linked
 	inc hl
 	ld a,(hl)
 	inc hl
@@ -288,6 +391,39 @@ rd_list_end_mark:
 	ld hl,rd_bg_bits		; no sprite on the row: background mode
 	ld de,rd_bg_bits
 	jr z,rd_list_mode
+	;; one entry on the row, or two that share no column: a covered cell
+	;; is a single-sprite cell, the sprite loop does not look for a second
+	;; entry (rd_smc_one)
+	ld a,ixl
+	or a
+	jr z,rd_list_one		; IXL = 0: one entry
+	inc a
+	jr nz,rd_list_more		; IXL = 0xFF: two entries, else more
+	ld hl,(rd_smc_head+1)		; HL -> the first entry's +4
+	ld b,(hl)			; B = cmin1
+	inc hl
+	ld c,(hl)			; C = ncols1
+	inc hl
+	ld e,(hl)
+	inc hl
+	ld d,(hl)			; DE -> the second entry's +4
+	ld a,(de)
+	sub b				; cmin2 - cmin1
+	cp c
+	jr c,rd_list_more		; cmin2 is a column of the first one
+	ld a,b
+	ex de,hl
+	sub (hl)			; cmin1 - cmin2
+	inc hl
+	cp (hl)
+	jr c,rd_list_more		; cmin1 is a column of the second one
+rd_list_one:
+	ld hl,dc_single
+	jr rd_list_set
+rd_list_more:
+	ld hl,cc_second_go
+rd_list_set:
+	ld (rd_smc_one+1),hl
 	ld hl,rd_split			; else split with the FTT, then the sprite loop
 	ld de,rd_spr_bits
 rd_list_mode:
@@ -329,6 +465,9 @@ rd_smc_rows:
 ;;   rd_smc_rows: the rows left (patched by rd_walk_dirty)
 ;;   rd_smc_head: the row's sprite list (lib/cpc/jsp_covered.asm, patched by
 ;;     rd_walk_dirty)
+;;   rd_smc_one: where a covered cell goes once its first entry is found:
+;;     dc_single when the row's list has one entry, else cc_second_go
+;;     (lib/cpc/jsp_covered.asm, patched by rd_walk_dirty)
 ;;   rd_byte_mode: where a dirty byte goes: rd_bg_bits or rd_split (patched
 ;;     once per redraw in a frame without entries, else per dirty row)
 ;;   rd_bg_tail: the loop a finished background cell goes back to: as
@@ -510,6 +649,10 @@ rd_bg_tail:
 	section bss_compiler
 rd_saved_ix:	ds 2			; the caller's IX
 rd_row_cell:	ds 2			; the dirty row's first cell index (row * COLS)
+rd_last:	ds 1			; the row of the last row list (0xFE: none)
+rd_gen:		ds 1			; the redraw's generation number (wraps)
+rd_chg:		ds 26			; the change map: rd_chg[ r ] == rd_gen if an
+					; entry starts at row r or ends at row r - 1
 
 	section code_compiler
 ;; the end marker of a row list: cmin = 0, ncols = 0xFF hold every column

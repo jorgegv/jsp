@@ -40,6 +40,8 @@
 ;;   void sprite_row_cell( row, col ) {          // one iteration of rd_spr_bits
 ;;       n = the entries of the list that hold the column, in list order:
 ;;           (uint8_t)( col - f->cmin ) < f->ncols, the end marker aside
+;;           (a list of one entry: the scan stops at the first one found,
+;;           rd_smc_one)
 ;;       if ( n == 0 )
 ;;           background_cell( row, col );        // rd_bg_cell
 ;;       else if ( n == 1 )
@@ -123,6 +125,8 @@
 
 	public rd_spr_bits
 	public rd_smc_head
+	public rd_smc_one
+	public cc_second_go
 	public cc_scratch		; compositing buffer; the jsp_draw_* kernels
 					; address it absolutely (see those files)
 
@@ -281,8 +285,15 @@ cc_first_found:
 	ld a,(hl)
 	inc a				; ncols 0xFF: the end marker
 	jp z,rd_bg_cell			; no sprite covers the cell
+	ld a,e				; A = col - cmin
+	;; a row list of one entry (stage C6): no other entry can hold the
+	;; column, the cell is a single-sprite cell
+rd_smc_one:
+	jp cc_second_go			; patched: dc_single (the row's list has one
+					; entry) or cc_second_go (more)
 
 	;; ---- does another entry of the list hold the column? ----
+cc_second_go:
 	push hl				; HL -> the first one's ncols (+5)
 	inc hl
 	ld a,(hl)
@@ -527,6 +538,7 @@ cb_nset:
 	ld hl,cc_scratch
 	add hl,de
 	ld (cc_dst),hl
+	IFNDEF CPC_MODE1_MONO		; (MONO's mc_col finds its graphic from j)
 	ld l,(ix+5)
 	ld h,(ix+6)			; HL = rowgraph
 	ld a,c
@@ -538,6 +550,7 @@ cb_g0:
 	add hl,de
 	dec c
 	jr nz,cb_g0			; HL = G = rowgraph + j0 * rowstride
+	ENDIF
 cb_col:
 	IFDEF CPC_MODE1_MONO
 	ld a,(cb_j)
@@ -585,10 +598,12 @@ cb_done:
 	ld de,8
 	add hl,de
 	ld (cc_dst),hl			; the next slot
+	IFNDEF CPC_MODE1_MONO
 	ld hl,(cb_g)
 	ld e,(ix+10)
 	ld d,(ix+11)
 	add hl,de			; G + rowstride
+	ENDIF
 	jp cb_col
 	ELSE
 ;; ===== byte-cell model: one byte column per cell =====
@@ -713,6 +728,7 @@ cc_bcol:		db 0		; B0 = first screen byte-column of the cell
 cb_j:			db 0		; sprite column of the byte column
 cb_n:			db 0		; byte columns left in the range
 cb_g:			dw 0		; G: graph of sprite column j for the row
+					; (not used by MONO)
 cc_dst:			dw 0		; the byte column's scratch slot (kernel dst)
 	ENDIF
 ;; Wide enough for the cell: COLBYTES*8 = 8 (Model A/M2) or 16/32 (Model B M1/M0).

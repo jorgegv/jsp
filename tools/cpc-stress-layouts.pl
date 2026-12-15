@@ -58,6 +58,7 @@ my %sweep = (
     _jsp_tile_table      => 2,
     cc_scratch           => 32, # the compositing buffer, COLBYTES * 8 bytes: every offset inside it
     mr_rowptr            => 1,  # a word; the map shows it longer (the next module starts with unlabelled padding)
+    rd_chg               => 26, # the row list's change map, one byte per row 0 .. 25: every offset inside it
 );
 my $MAX_SWEEP = 16;
 
