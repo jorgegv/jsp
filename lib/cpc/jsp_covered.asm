@@ -135,8 +135,8 @@
 ;;             left, BC = dst
 ;;   nr        HL = graph, BC = dst
 ;; dst is cc_scratch (byte cell) or the byte column's slot of it (pixel
-;; cell).  The kernels
-;; destroy A, BC, DE, HL (and IY in some): nothing is kept in them.
+;; cell).  The kernels destroy A, BC, DE, HL (and IY in some): nothing is
+;; kept in them.
 ;;
 ;; A border column is drawn by the middle kernel next to a dummy column
 ;; (cc_dummy_m2: (mask 0xFF, graph 0) pairs; cc_dummy_0: graph 0): the left
