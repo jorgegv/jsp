@@ -20,7 +20,7 @@
 ;; is drawn inline.  Each dirty DTT byte is cleared when it is read.
 ;;
 ;; IX is saved at entry and restored at exit (the covered-cell code uses
-;; it); IY is not preserved.  The DTT must lie inside one 256-byte page and
+;; it, the row list counts its entries in IXL); IY is not preserved.  The DTT must lie inside one 256-byte page and
 ;; the FTT must have the DTT's low byte (asserted in lib/jsp_data.c).
 ;;
 ;; C reference of what the routine computes:
@@ -66,6 +66,7 @@
 ;;           }
 ;;       }
 ;;       *link = rd_list_end;
+;;       // n == 1: a covered cell of the row has one sprite (rd_smc_one)
 ;;       return n;
 ;;   }
 ;;
@@ -93,6 +94,9 @@
 	public rd_bg_cell
 	public rd_byte_done
 	extern rd_smc_head		; (lib/cpc/jsp_covered.asm)
+	extern rd_smc_one
+	extern cc_second_go
+	extern dc_single		; (lib/cpc/jsp_draw_direct.asm; MONO: jsp_draw_mono.asm)
 	public rd_list_end
 
 ;; RD_BG_COLUMN: the 8 bytes at DE to the 8 lines of the byte column whose
@@ -205,6 +209,7 @@ rd_walk_dirty:
 	ex de,hl			; DE' = row * 16 (MASK2)
 	ENDIF
 	exx
+	ld ixl,1			; IXL = 1 - entries linked (IX is free here)
 	ld hl,_jsp_frame_sprites
 	ld de,rd_smc_head+1
 rd_list_entry:
@@ -222,6 +227,7 @@ rd_list_skip:
 	djnz rd_list_entry
 	jp rd_list_end_mark
 rd_list_add:				; HL -> +1
+	dec ixl				; one more entry linked
 	inc hl
 	ld a,(hl)
 	inc hl
@@ -288,6 +294,15 @@ rd_list_end_mark:
 	ld hl,rd_bg_bits		; no sprite on the row: background mode
 	ld de,rd_bg_bits
 	jr z,rd_list_mode
+	;; one entry on the row: a covered cell is a single-sprite cell, the
+	;; sprite loop does not look for a second entry (rd_smc_one)
+	ld hl,cc_second_go
+	ld a,ixl
+	or a
+	jr nz,rd_list_more		; IXL = 0: one entry
+	ld hl,dc_single
+rd_list_more:
+	ld (rd_smc_one+1),hl
 	ld hl,rd_split			; else split with the FTT, then the sprite loop
 	ld de,rd_spr_bits
 rd_list_mode:
@@ -329,6 +344,9 @@ rd_smc_rows:
 ;;   rd_smc_rows: the rows left (patched by rd_walk_dirty)
 ;;   rd_smc_head: the row's sprite list (lib/cpc/jsp_covered.asm, patched by
 ;;     rd_walk_dirty)
+;;   rd_smc_one: where a covered cell goes once its first entry is found:
+;;     dc_single when the row's list has one entry, else cc_second_go
+;;     (lib/cpc/jsp_covered.asm, patched by rd_walk_dirty)
 ;;   rd_byte_mode: where a dirty byte goes: rd_bg_bits or rd_split (patched
 ;;     once per redraw in a frame without entries, else per dirty row)
 ;;   rd_bg_tail: the loop a finished background cell goes back to: as

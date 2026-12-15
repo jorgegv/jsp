@@ -40,6 +40,8 @@
 ;;   void sprite_row_cell( row, col ) {          // one iteration of rd_spr_bits
 ;;       n = the entries of the list that hold the column, in list order:
 ;;           (uint8_t)( col - f->cmin ) < f->ncols, the end marker aside
+;;           (a list of one entry: the scan stops at the first one found,
+;;           rd_smc_one)
 ;;       if ( n == 0 )
 ;;           background_cell( row, col );        // rd_bg_cell
 ;;       else if ( n == 1 )
@@ -123,6 +125,8 @@
 
 	public rd_spr_bits
 	public rd_smc_head
+	public rd_smc_one
+	public cc_second_go
 	public cc_scratch		; compositing buffer; the jsp_draw_* kernels
 					; address it absolutely (see those files)
 
@@ -281,8 +285,15 @@ cc_first_found:
 	ld a,(hl)
 	inc a				; ncols 0xFF: the end marker
 	jp z,rd_bg_cell			; no sprite covers the cell
+	ld a,e				; A = col - cmin
+	;; a row list of one entry (stage C6): no other entry can hold the
+	;; column, the cell is a single-sprite cell
+rd_smc_one:
+	jp cc_second_go			; patched: dc_single (the row's list has one
+					; entry) or cc_second_go (more)
 
 	;; ---- does another entry of the list hold the column? ----
+cc_second_go:
 	push hl				; HL -> the first one's ncols (+5)
 	inc hl
 	ld a,(hl)

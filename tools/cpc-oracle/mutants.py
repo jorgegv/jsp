@@ -103,6 +103,12 @@ MUTANTS = [
     ('split-rest-tail', 'jsp_redraw.asm', [(r'\tld \(rd_bg_tail\+1\),hl(\t+; a background cell goes back to the sprite loop)', r'\tnop\1', 1)], [A, P0]),
     ('row-cell-store', 'jsp_redraw.asm', [(r'\tld \(rd_row_cell\),hl\n', '\tinc hl\n\tld (rd_row_cell),hl\n', 1)], [A, P1]),
     ('bg-cell-hi', 'jsp_redraw.asm', [(r'(rd_bg_cell:\n\tld hl,\(rd_row_cell\).*\n\tld e,b\n)\tld d,0', r'\1\tld d,e', 1)], [A, P1, '1:byte']),
+    # stage C6, part 2: a row list of one entry sends a covered cell straight
+    # to dc_single (rd_smc_one); the count, the test, the target, A
+    ('one-init-2', 'jsp_redraw.asm', [(r'ld ixl,1(\t+; IXL = 1 - entries linked)', r'ld ixl,2\1', 1)], [A, P1, '1_mono:byte']),
+    ('one-test-inv', 'jsp_redraw.asm', [(r'jr nz,rd_list_more', 'jr z,rd_list_more', 1)], [A, P0, '1_mono:pixel']),
+    ('one-target', 'jsp_redraw.asm', [(r'\tld hl,dc_single\n', '\tld hl,rd_bg_cell\n', 1)], [A, P1]),
+    ('one-a-lost', 'jsp_covered.asm', [(r'\tld a,e(\t+; A = col - cmin\n\t;; a row list of one entry)', r'\tnop\1', 1)], [A, '1_mono:byte']),
 
     # ---- stage C2: the sprite loop and the covered cell (jsp_covered.asm,
     # T6 / T8 / T9 / X3), replacing the row sweep, the per-cell clip test and
