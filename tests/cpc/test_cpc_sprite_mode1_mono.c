@@ -2,8 +2,8 @@
 // textured background.
 //
 // MONO renders plain 1bpp (Mode-2/SP1 format) sprite assets on a Mode-1 screen:
-// the 1bpp->Mode-1 (pen 0/1) expansion happens in the covered-cell compositor
-// (lib/cpc/jsp_covered_mono.asm), nothing is stored expanded.  So this test
+// the 1bpp->Mode-1 (pen 0/1) expansion happens in the MONO kernels
+// (lib/cpc/jsp_draw_mono.asm), nothing is stored expanded.  So this test
 // links the SAME 1bpp ball asset the ZX / CPC-Mode-2 tests use
 // (test_sprite_mask2_pixels), with cols=2 (1bpp 8-px cells, vs cols=4 for the
 // full-Mode-1 two-nibble-plane asset).

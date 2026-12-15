@@ -10,7 +10,7 @@
 // Single source of truth for the per-target/per-mode geometry constants the
 // engine reads (grid dimensions, cell size, pixels-per-byte, shift phases,
 // colour model).  Selected from the JSP_TARGET_* / CPC_MODE* guards
-// (see include/jsp_target.h and doc/CPC-TARGET-PLAN.md §8).
+// (see include/jsp_target.h and doc/legacy/CPC-TARGET-PLAN.md §8).
 //
 // ZX is the default (no JSP_TARGET_CPC): the constants below reproduce the
 // historical hard-coded ZX values exactly, so a ZX build is byte-for-byte

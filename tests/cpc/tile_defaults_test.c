@@ -21,7 +21,6 @@ void jsp_init_tile_table( void );
 
 // ---- stubs for the engine symbols lib/jsp_tiles.c uses -----------------------
 uint8_t jsp_blank_tile[ JSP_CELL_BYTES ];
-uint8_t jsp_bat[ JSP_GRID_CELLS ];
 uint8_t *drawn_pix;
 
 void jsp_draw_background_tile( uint8_t row, uint8_t col, uint8_t *pix ) {

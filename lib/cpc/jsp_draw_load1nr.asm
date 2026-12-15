@@ -5,24 +5,12 @@
 ; 12.2024 adapted by zxjogv (zx@jogv.es) for JSP
 
 	IFDEF JSP_TARGET_CPC		; CPC shift kernel (shared by all CPC shifting modes) - port of lib/zx/jsp_draw_load1nr.asm. Table-driven via jsp_rottbl, so the pixel encoding lives in the table, not here: identical for M2 (1bpp linear) and M1 (nibble-plane). plan section 5
+	IFNDEF CPC_MODE1_MONO		; MONO: lib/cpc/jsp_draw_mono.asm (stage C5, X5)
 	section code_compiler
 
 	public _JSP_DRAW_LOAD1NR
-	public _jsp_draw_load1nr
 
-; void jsp_draw_load1nr( uint8_t *dst, uint8_t *graph ) __smallc __z88dk_callee;
-_jsp_draw_load1nr: 
-	pop de		; save ret addr
-
-	pop hl		; hl = graphic def ptr
-	pop bc		; bc = graphic disp
-
-	push de		;; restore ret addr
-
-;  a = hor rot table
-; bc = graphic disp
-; hl = graphic def ptr
-
+;; Register entry: HL = graph, BC = dst
 _JSP_DRAW_LOAD1NR:
 
 	; hl = sprite def (graph only)
@@ -41,4 +29,5 @@ _JSP_DRAW_LOAD1NR:
 
 	ret
 
+	ENDIF			; not MONO
 	ENDIF			; JSP_TARGET_CPC

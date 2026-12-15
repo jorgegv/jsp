@@ -29,11 +29,11 @@
 //   in    = (val & 0xAA) >> 1     ; pixel 0 -> pixel 1 within this byte
 //   carry = (val & 0x55) << 1     ; pixel 1 -> next byte's pixel 0
 // Verified bit-exact against an independent pixel-array shift by
-// make cpc-shift-test-mode0.
+// make cpc-run-test TEST=shift MODE=0.
 #define JSP_ROTTBL_IN(val,i)    ( ( (val) & 0xAA ) >> 1 )
 #define JSP_ROTTBL_CARRY(val,i) ( ( (val) & 0x55 ) << 1 )
 
-#elif defined( CPC_MODE1 ) || defined( CPC_MODE1_MONO ) || defined( CPC_MODE1_IMASK )
+#elif defined( CPC_MODE1 ) || defined( CPC_MODE1_IMASK )
 
 // ---- Mode 1: 4 px/byte, two interleaved nibble-planes ----------------------
 // A Mode-1 byte holds 4 pixels (2 bits each).  Pixel p (0 = leftmost) has its
@@ -49,13 +49,17 @@
 //
 // Closed forms: i=1 in=(v&0xEE)>>1 carry=(v&0x11)<<3; i=2 in=(v&0xCC)>>2
 // carry=(v&0x33)<<2; i=3 in=(v&0x88)>>3 carry=(v&0x77)<<1.  Verified bit-exact
-// against an independent pixel-array shift by make cpc-shift-test-mode1.
+// against an independent pixel-array shift by make cpc-run-test TEST=shift MODE=1.
 #define JSP_ROTTBL_IN(val,i)    ( ( (val) & ( ( ( 0x0F << (i) ) & 0x0F ) * 0x11 ) ) >> (i) )
 #define JSP_ROTTBL_CARRY(val,i) ( ( (val) & ( ( ( 0x0F >> ( 4 - (i) ) ) & 0x0F ) * 0x11 ) ) << ( 4 - (i) ) )
 
 #else
 
-// ---- ZX / Mode 2: 1 bpp linear (8 px/byte) ---------------------------------
+// ---- ZX / Mode 2, and Mode 1 MONO: 1 bpp linear (8 px/byte) ----------------
+// MONO (1bpp assets on a Mode-1 screen) shifts the 1bpp bytes themselves
+// (phases 1..3) and takes a nibble of the result (lib/cpc/jsp_draw_mono.asm,
+// stage C5; checked against the C4 Mode-1-table pipeline by
+// tests/cpc/shift_test_mode1_mono.c).
 // Written as the 16-bit-window shift (256*val >> i) so the arithmetic is
 // visibly a right shift; equals (val >> i) and (val << (8-i))&0xFF.
 #define JSP_ROTTBL_IN(val,i)    ( ( ( 256 * (val) ) >> (i) ) / 256 )

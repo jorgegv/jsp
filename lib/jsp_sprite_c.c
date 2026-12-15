@@ -59,7 +59,7 @@ uint8_t jsp_cell_in_rect( uint8_t row, uint8_t col, struct jsp_rect *rect ) {
 
 // jsp_dtt_mark_rect, mark_footprint_dirty, jsp_draw_sprite,
 // jsp_move_sprite and jsp_sprite_park were converted to assembly in
-// Task 4.1 — see lib/jsp_sprite_defer.asm.
+// Task 4.1 — see lib/<platform>/jsp_sprite_defer.asm.
 
 ///////////////////////////////////////////////////////////
 // C-level wrappers — set sprite type, then defer.  They return what

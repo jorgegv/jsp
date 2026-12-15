@@ -1,10 +1,10 @@
 ;; jsp_rowcolindex / jsp_rowcolindex_dtt — ZX cell-index helpers
 ;; split out of the former lib/jsp_util.asm (Phase 1.1).
 ;;
-;; ZX-only platform layer (seam, doc/CPC-TARGET-PLAN.md §1.3 / §2): the grid is
+;; ZX-only platform layer (seam, doc/legacy/CPC-TARGET-PLAN.md §1.3 / §2): the grid is
 ;; 32 columns wide, so the cell index is row*32 + col.  The CPC build provides
-;; its own lib/cpc/jsp_rowcolindex.asm (row*80, Model A) — selected by the
-;; Makefile per JSP_TARGET.
+;; its own lib/cpc/jsp_rowcolindex.asm (row*COLS) — the cpc-* Makefile targets
+;; build lib/cpc/ instead of lib/zx/.
 
 	section code_compiler
 

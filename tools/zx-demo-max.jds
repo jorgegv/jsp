@@ -1,0 +1,45 @@
+; zx-demo-max.jds - the largest sprite count a showcase demo holds.
+;
+; Used by `make zx-demos-max` on a -DDEMO_CALIBRATE build of
+; demos/zx/demo_sprites.c: the program tries 1, 2, 3... sprites (demo_setup,
+; count in L) until an update misses its frame, stores the last count that
+; never did in demo_max and calls demo_done().  For every count tried this
+; prints the longest update (demo_update to demo_sync) in T-states and the
+; number of late updates, then the result.
+; CYCLE counts 28 MHz master cycles: 8 per T-state on the 3.5 MHz machines.
+
+var n = 0
+var t0 = 0
+var d = 0
+var worst = 0
+var timing = 0
+
+on execute @_demo_setup do
+    if n > 0 then
+        log "DEMO sprites=${n} longest_update=${worst} late=${mem16[@_demo_late]}"
+    end
+    set n = L
+    set worst = 0
+end
+
+on execute @_demo_update do
+    set t0 = CYCLE
+    set timing = 1
+end
+
+; demo_sync starts with its HALT, which executes over and over until the
+; interrupt: only the first time ends the update.  The figure leaves out the
+; rest of the period (interrupt routine, end of demo_sync, loop: about 300
+; T-states), and an update that the interrupt overtakes just before its HALT
+; reads as on time here: demo_late, which the program counts, is the verdict.
+on execute @_demo_sync when timing do
+    set d = (CYCLE - t0) / 8
+    if d > worst then set worst = d end
+    set timing = 0
+end
+
+on execute @_demo_done do
+    log "DEMO sprites=${n} longest_update=${worst} late=${mem16[@_demo_late]}"
+    log "DEMO max=${mem[@_demo_max]}"
+    exit 0
+end

@@ -1,0 +1,31 @@
+; zx-bench-profile.jds - exact T-states per benchmark iteration.
+;
+; Used by `make zx-bench-profile` / `make zx-bench-sp1-profile` on a -DBENCH_PROF
+; build of tests/zx/test_redraw_bench.c or tests/zx/bench_sp1.c: the program
+; calls bench_prof_iter() at the top of every sprite-phase iteration and
+; bench_prof_end() after the last one, with interrupts disabled in between.
+; CYCLE counts 28 MHz master cycles: 8 per T-state on the 3.5 MHz machines.
+
+var t0 = 0
+var n = 0
+var d = 0
+var total = 0
+var worst = 0
+
+on execute @_bench_prof_iter do
+    if n > 0 then
+        set d = (CYCLE - t0) / 8
+        set total = total + d
+        if d > worst then set worst = d end
+    end
+    set t0 = CYCLE
+    set n = n + 1
+end
+
+on execute @_bench_prof_end do
+    set d = (CYCLE - t0) / 8
+    set total = total + d
+    if d > worst then set worst = d end
+    log "PROF iterations=${n} tstates=${total} per_iteration=${total / n} worst=${worst}"
+    exit 0
+end

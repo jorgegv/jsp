@@ -11,6 +11,9 @@
 //
 // Build and run with `make bench-sp1`.
 //
+// Profile build (-DBENCH_PROF, see tools/zx-bench-profile.sh): as in
+// test_redraw_bench.c - only phase B, interrupts disabled, bench_prof_* markers.
+//
 // Built with the z88dk new C library (-clib=sdcc_iy): sdcc keeps IX as its
 // frame pointer and leaves IY alone, and the library (SP1 included) uses IY
 // instead of IX, so SP1's hand-written asm no longer corrupts C frames.
@@ -92,6 +95,13 @@ uint16_t bench_i, bench_k;
 uint8_t  bench_j;
 uint16_t bench_t0;
 uint8_t  bench_digits[ 5 ];
+
+#ifdef BENCH_PROF
+// Profile markers, hooked by address in tools/zx-bench-profile.jds.  The nop
+// keeps them apart: z88dk aliases every ret-only function to one shared ret.
+void bench_prof_iter( void ) __naked { __asm nop __endasm; __asm ret __endasm; }
+void bench_prof_end( void )  __naked { __asm nop __endasm; __asm ret __endasm; }
+#endif
 
 // IM 2 (#22), as test_redraw_bench (#8): SP1's sdcc_iy asm changes IY, and
 // the ROM IM 1 ISR needs IY = 0x5C3A (its keyboard routine stores through
@@ -201,6 +211,7 @@ void main( void ) {
     // Each phase prints its result as soon as it finishes, so a run cut
     // short by --delayed-automatic-exit still yields partial data.
 
+#ifndef BENCH_PROF
     // ---- A0: invalidate calibration (no redraw) ----
     bench_t0 = bench_frames();
     for ( bench_i = 0; bench_i < BENCH_FULL_REDRAWS; bench_i++ )
@@ -216,6 +227,7 @@ void main( void ) {
     }
     bench_puts( "A=" );
     bench_putnum( bench_frames() - bench_t0 );
+#endif
 
     // ---- B: sprite move + redraw ----
     for ( bench_j = 0; bench_j < NUM_SPRITES; bench_j++ )
@@ -223,11 +235,20 @@ void main( void ) {
     sp1_UpdateNow();
 
     bench_t0 = bench_frames();
+#ifdef BENCH_PROF
+    intrinsic_di();
+#endif
     for ( bench_k = 0; bench_k < BENCH_SPRITE_FRAMES; bench_k++ ) {
+#ifdef BENCH_PROF
+        bench_prof_iter();
+#endif
         for ( bench_j = 0; bench_j < NUM_SPRITES; bench_j++ )
             bench_move_sprite();
         sp1_UpdateNow();
     }
+#ifdef BENCH_PROF
+    bench_prof_end();
+#endif
     bench_puts( "B=" );
     bench_putnum( bench_frames() - bench_t0 );
     bench_puts( "END\n" );
