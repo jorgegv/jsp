@@ -6,7 +6,7 @@
 // JSP TARGET SELECTION (compile-time)
 //
 // JSP keeps one platform-agnostic high-level engine and a thin platform
-// layer that is swapped per machine/mode (see doc/CPC-TARGET-PLAN.md §1.2).
+// layer that is swapped per machine/mode (see doc/legacy/CPC-TARGET-PLAN.md §1.2).
 // The target is chosen at build time:
 //
 //   - ZX Spectrum (default): no target macro is defined.  This header then
@@ -16,7 +16,8 @@
 //
 //   - Amstrad CPC: the build defines JSP_TARGET_CPC plus exactly one CPC mode
 //     macro (CPC_MODE0 / CPC_MODE1 / CPC_MODE2 / CPC_MODE1_MONO /
-//     CPC_MODE0_FAST / CPC_MODE1_FAST).
+//     CPC_MODE0_FAST / CPC_MODE1_FAST / CPC_MODE2_FAST / CPC_MODE0_IMASK /
+//     CPC_MODE1_IMASK; include/jsp_config.h checks it).
 //
 // IMPORTANT — passing the target to assembly.  `zcc -DNAME` reaches only the
 // C preprocessor, NOT the z80 assembler.  To define the same symbol for asm,
