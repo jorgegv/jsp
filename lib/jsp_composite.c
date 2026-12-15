@@ -48,8 +48,8 @@ uint8_t             jsp_zx_row_list[ JSP_ZX_ROW_LIST_BYTES ];
 
 #else   // CPC
 
-// lib/cpc/jsp_frame.asm, jsp_redraw.asm, jsp_covered*.asm and
-// jsp_draw_direct.asm step through the entries with this size and read and
+// lib/cpc/jsp_frame.asm, jsp_redraw.asm, jsp_covered.asm, jsp_draw_direct.asm
+// and jsp_draw_mono.asm step through the entries with this size and read and
 // write the fields at fixed offsets: a reordered struct must not build
 typedef char jsp_cpc_frame_is_16_bytes[ sizeof( struct jsp_sprite_frame ) == 16 ? 1 : -1 ];
 typedef char jsp_cpc_frame_field_offsets[

@@ -23,7 +23,7 @@
 //                             (useful for 128K bank switching)
 /////////////////////////////////////////////////////////////////////
 
-// Table base addresses, per target (doc/CPC-TARGET-PLAN.md §9).
+// Table base addresses, per target (doc/legacy/CPC-TARGET-PLAN.md §9).
 #ifdef JSP_TARGET_CPC
     // CPC: 2000-cell tables packed just below the 0xC000 screen (full RAM,
     // both ROMs off).  Sizes: ROTTBL 3584 (M2, 256-aligned), BTT 4000, DTT 250,
@@ -111,9 +111,10 @@ __at( BAT_ADDR ) uint8_t jsp_bat[ JSP_GRID_CELLS ];
 #endif
 
 
-// Sprite type tags.  In the recompositing model the compositing code is C
-// and selects the draw primitives directly, so a type is just a distinct
-// identity whose single byte holds the cell graphic size:
+// Sprite type tags.  jsp_redraw_begin() (lib/<platform>/jsp_frame.asm)
+// compares a sprite's type_ptr with their addresses to choose its kernels,
+// so a type is just a distinct identity; its single byte (not read by the
+// library) holds the cell graphic size:
 //   MASK2 = (mask,graph) pairs, 16 bytes/cell
 //   LOAD1 = graphics only,       8 bytes/cell
 uint8_t JSP_TYPE_MASK2[ 1 ] = { 16 };
