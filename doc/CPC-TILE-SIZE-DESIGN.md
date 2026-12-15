@@ -103,9 +103,11 @@ Key pieces (all guarded):
   sprite's range are copied and a kernel is called per byte column of the range.
 - **scratch kernels** (`jsp_draw_load1`, `jsp_draw_mask2`, their `nr` forms,
   `jsp_draw_imask`; only for the sprites below the top one in a cell with
-  several) — the SP1 kernels hard-coded `cc_scratch+n`: Model A / M2 keep that
-  absolute addressing, Model B M1/M0 write the per-byte-column scratch slot
-  through IY (`BC` = dst).
+  several) — the SP1 kernels hard-coded `cc_scratch+n`; since stage C4 (T15)
+  they are 8-line loops entered with `BC` = dst in both models (`cc_scratch` in
+  Model A / M2, the byte column's scratch slot in Model B M1/M0), writing
+  through IY (rotating kernels), IX (`jsp_draw_mask2nr`) or DE
+  (`jsp_draw_load1nr`, `ldi`).
 - **`jsp_covered.asm`** — in a cell with several sprites it loops the cell's
   COLBYTES byte-columns: for each screen byte-column the sprite covers, it
   composites source byte-column `(bc-c0)` into wide-scratch slot `(bc-B0)·8`.
@@ -121,7 +123,7 @@ The pieces this study left out exist now: the pixel-cell tile emitter
 (`tools/gfxgen.pl --platform cpc -g tile`, `doc/CPC-ASSETS-FORMAT.md` §6) and
 the pixel-cell MONO build.  Text is `jsp_print_string` with one glyph per cell,
 from glyphs the program registers (`jsp_tile_register`, `JSP_CELL_BYTES`
-bytes each): the CPC has no built-in font.
+bytes each; 8-byte 1bpp tiles in MONO): the CPC has no built-in font.
 
 ---
 
@@ -152,7 +154,10 @@ The benchmark of `doc/CPC-SPEED-OPTIMIZATION.md` (five 16×16 sprites moving,
 - **A full-screen redraw** (every cell dirty, no sprite) is cheaper in the
   pixel model, which has half / a quarter of the cells: after stage C5,
   722,488 T in `1` pixel and 627,363 T in `0` pixel against 899,888 T in `1`
-  and `0` byte (MONO: 819,488 T pixel, 1,130,888 T byte).
+  and `0` byte (MONO: 819,488 T pixel, 1,130,888 T byte).  C6 part 1 took a
+  further 11,600 T off the byte model and Mode 2, 5,975 T off `1` / `1_mono`
+  pixel and 3,725 T off `0` pixel, and C6 part 2 added 49 T to every
+  configuration: the comparison is unchanged.
 
 ### Wall-clock comparison, 2026-06-04 (before the speed campaign)
 
