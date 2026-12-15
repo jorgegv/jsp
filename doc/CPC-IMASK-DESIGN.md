@@ -4,7 +4,7 @@ Status: **implemented** (2026-06-08, branch `cpc_implicit_mask`). See
 `doc/legacy/CPC-IMASK-IMPLEMENTATION-PLAN.md` for the build order.
 
 Since then the CPC speed campaign (`doc/CPC-SPEED-OPTIMIZATION.md`, stages
-C4-C6) changed the kernels.  A cell one sprite covers is drawn straight to the
+C2-C6) changed the kernels.  A cell one sprite covers is drawn straight to the
 screen by the IMASK direct kernels of `lib/cpc/jsp_draw_direct.asm` (no
 rotation, border, middle).  `lib/cpc/jsp_draw_imask.asm` keeps two scratch
 kernels, middle and no-rotate, for the sprites below the top one in a cell with
