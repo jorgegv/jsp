@@ -367,5 +367,3 @@ See [doc/CPC-USAGE.md](doc/CPC-USAGE.md) §7 for invocation examples.
 - [doc/CPC-SPEED-OPTIMIZATION.md](doc/CPC-SPEED-OPTIMIZATION.md) — how the CPC
   speed is measured, and the measurements.
 - The CPC section of [doc/ENGINE.md](doc/ENGINE.md) — memory map and colour divergence.
-</content>
-</invoke>
