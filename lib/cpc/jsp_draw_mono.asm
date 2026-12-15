@@ -50,6 +50,8 @@
 ;;       else if ( j & 1 )
 ;;           kernel_r1[ type ][ pb ]( p, G, scr, f->page );
 ;;       else {
+;;           // (computed as left = rowgraph + ( q - 1 ) * rowstride, p = left
+;;           // + rowstride: the same 16-bit values)
 ;;           left = j ? p - f->rowstride : dummy;
 ;;           if ( ( f->kind & 0x40 ) && j == f->w )   // the spill column
 ;;               p = dummy;
@@ -58,8 +60,9 @@
 ;;   }
 ;;
 ;; Registers: IX and IY are used (jsp_redraw saves and restores IX; IY is
-;; not preserved); the alternate set is not.  Stack: the loop's B and C, a
-;; kernel address; the pixel model also saves IX around each column.
+;; not preserved); the alternate set is not.  Stack: the loop's B and C, the
+;; rotation page and the left column in DC_R0; the pixel model also saves IX
+;; around each column.
 
 	IFDEF JSP_TARGET_CPC
 	IFDEF CPC_MODE1_MONO
@@ -287,69 +290,132 @@ km_l1_n1:	KM_L1_N 1
 ;; ====================================================================
 ;; dc_col: one byte column of a sprite, to the screen
 ;; In: IX -> the entry's +4, E = j (the sprite column: 0 .. w), D = pb,
-;; IY = background, BC = the screen line 0 of the byte column.  Jumps into
-;; the kernel (byte cell: the kernel goes back to the row's sprite loop;
-;; pixel cell: dc_col is called, the kernel returns).  IX is lost.
+;; IY = background (MASK2), BC = the screen line 0 of the byte column.
+;; Jumps into the kernel (byte cell: the kernel goes back to the row's sprite
+;; loop; pixel cell: dc_col is called, the kernel returns).  IX is lost.
+;; dc_col_m2 / dc_col_l1: the same for a sprite whose kind is known (the
+;; byte-cell dc_single tests it to leave the tile out of a LOAD1 cell).
+;;
+;; A rotated column with ps = 0 takes the column on its left too: the
+;; repeated addition stops there (left = rowgraph + ( q - 1 ) * rowstride)
+;; and this = left + rowstride (stage C6); each kernel has its own copy of
+;; that code (DC_R0), so no kernel address goes through the stack.
 ;; ====================================================================
-dc_col:
-	ld l,(ix+5)
-	ld h,(ix+6)			; HL = rowgraph
+
+;; ---- DC_P: HL = P = rowgraph + q * rowstride, q = E >> 1.  In: HL =
+;; rowgraph.  Uses A; keeps DE ----
+	MACRO DC_P
+	LOCAL p_mul, p_done
 	ld a,e
 	srl a				; A = q = j >> 1, the source column
-	jr z,dc_col_p
+	jr z,p_done
 	push de
 	ld e,(ix+10)
 	ld d,(ix+11)			; DE = rowstride
-dc_col_mul:
+p_mul:
 	add hl,de
 	dec a
-	jr nz,dc_col_mul
+	jr nz,p_mul
 	pop de
-dc_col_p:				; HL = P = rowgraph + q * rowstride
-	ld a,(ix+9)			; A = rotation page
-	bit 7,(ix+4)			; kind: MASK2?
-	jr z,dc_l1
+p_done:
+	ENDM
 
-	;; ---- MASK2 ----
-	cp DC_NOROT
-	jr z,dc_m2_nr
-	bit 0,e
-	jr nz,dc_m2_r1
-	push hl				; P
-	ld hl,km_m2_r0_0
-	bit 0,d
-	jr z,dc_m2_r0k
-	ld hl,km_m2_r0_1
-dc_m2_r0k:
-	ex (sp),hl			; the kernel on the stack, HL = P
+;; ---- DC_R0 <kernel>, <dummy>: a rotated column with ps = 0 into its
+;; kernel (DE = this, IX = left, H = rotation page).  In: HL = rowgraph,
+;; A = rotation page, E = j (even), IX -> the entry's +4 ----
+	MACRO DC_R0 kern, dummy
+	LOCAL r0_mid, r0_mul, r0_left, r0_lb, r0_w, r0_wmul, r0_wleft
 	ld d,a				; D = rotation page
 	ld a,e
 	or a
-	jr z,dc_m2_lb			; j == 0: left = the dummy column
-	push hl
-	ld a,l
-	sub (ix+10)
-	ld l,a
-	ld a,h
-	sbc a,(ix+11)
-	ld h,a				; HL = left = P - rowstride
-	ex (sp),hl			; HL = P
-	bit 6,(ix+4)
-	jr z,dc_m2_mid
-	ld a,e
+	jr z,r0_lb			; j == 0: left = the dummy column
 	cp (ix+8)
-	jr nz,dc_m2_mid
-	ld hl,mono_dummy_m2		; the spill column: this = the dummy
-dc_m2_mid:
+	jr z,r0_w			; j == w: the spill column?
+r0_mid:
+	srl a				; A = q >= 1
+	push de				; the rotation page
+	ld e,(ix+10)
+	ld d,(ix+11)			; DE = rowstride
+	dec a
+	jr z,r0_left
+r0_mul:
+	add hl,de
+	dec a
+	jr nz,r0_mul			; HL = left = rowgraph + ( q - 1 ) * rowstride
+r0_left:
+	push hl
+	add hl,de			; HL = this = left + rowstride
+	ex de,hl			; DE = this
 	pop ix				; IX = left
-	ex de,hl			; DE = this, H = rotation page
-	ret				; into the kernel
-dc_m2_lb:
-	ld ix,mono_dummy_m2		; IX = left = the dummy
-	ex de,hl			; DE = this = P, H = rotation page
-	ret				; into the kernel
+	pop hl				; H = rotation page
+	jp kern
+r0_lb:
+	ld ix,dummy			; IX = left = the dummy column
+	ex de,hl			; DE = this = rowgraph, H = rotation page
+	jp kern
+r0_w:
+	bit 6,(ix+4)			; kind: a spill column?
+	jr z,r0_mid
+	srl a				; A = q >= 1
+	push de				; the rotation page
+	ld e,(ix+10)
+	ld d,(ix+11)			; DE = rowstride
+	dec a
+	jr z,r0_wleft
+r0_wmul:
+	add hl,de
+	dec a
+	jr nz,r0_wmul			; HL = left = the last column
+r0_wleft:
+	push hl
+	pop ix				; IX = left
+	pop hl				; H = rotation page
+	ld de,dummy			; the spill column: this = the dummy
+	jp kern
+	ENDM
+
+	;; ---- LOAD1 ----
+dc_col_l1:
+	ld l,(ix+5)
+	ld h,(ix+6)			; HL = rowgraph
+	ld a,(ix+9)			; A = rotation page
+	cp DC_NOROT
+	jr z,dc_l1_nr
+	bit 0,e
+	jr nz,dc_l1_r1
+	DC_R0 km_l1_r0, mono_dummy_l1
+
+dc_l1_r1:				; ps = 1: this column only
+	DC_P
+	ld a,(ix+9)			; A = rotation page
+	push hl
+	pop ix				; IX = this = P
+	ld h,a				; H = rotation page
+	jp km_l1_r1
+
+dc_l1_nr:				; no rotation: HL = this = P
+	DC_P
+	bit 0,e
+	jp z,km_l1_n0
+	jp km_l1_n1
+
+dc_col:
+	bit 7,(ix+4)			; kind: MASK2?
+	jp z,dc_col_l1
+
+	;; ---- MASK2 ----
+dc_col_m2:
+	ld l,(ix+5)
+	ld h,(ix+6)			; HL = rowgraph
+	ld a,(ix+9)			; A = rotation page
+	cp DC_NOROT
+	jr z,dc_m2_nr
+	bit 0,e
+	jr z,dc_m2_r0
 
 dc_m2_r1:				; ps = 1: this column only
+	DC_P
+	ld a,(ix+9)			; A = rotation page
 	push hl
 	pop ix				; IX = this = P
 	ld h,a				; H = rotation page
@@ -358,6 +424,7 @@ dc_m2_r1:				; ps = 1: this column only
 	jp km_m2_r1_1
 
 dc_m2_nr:				; no rotation
+	DC_P
 	push hl
 	pop ix				; IX = this = P
 	bit 0,e
@@ -370,49 +437,12 @@ dc_m2_n1:
 	jp z,km_m2_n1_0
 	jp km_m2_n1_1
 
-	;; ---- LOAD1 ----
-dc_l1:
-	cp DC_NOROT
-	jr z,dc_l1_nr
-	bit 0,e
-	jr nz,dc_l1_r1
-	ld d,a				; D = rotation page
-	ld a,e
-	or a
-	jr z,dc_l1_lb			; j == 0: left = the dummy column
-	push hl
-	ld a,l
-	sub (ix+10)
-	ld l,a
-	ld a,h
-	sbc a,(ix+11)
-	ld h,a				; HL = left = P - rowstride
-	ex (sp),hl			; HL = P
-	bit 6,(ix+4)
-	jr z,dc_l1_mid
-	ld a,e
-	cp (ix+8)
-	jr nz,dc_l1_mid
-	ld hl,mono_dummy_l1		; the spill column: this = the dummy
-dc_l1_mid:
-	pop ix				; IX = left
-	ex de,hl			; DE = this, H = rotation page
-	jp km_l1_r0
-dc_l1_lb:
-	ld ix,mono_dummy_l1		; IX = left = the dummy
-	ex de,hl			; DE = this = P, H = rotation page
-	jp km_l1_r0
-
-dc_l1_r1:				; ps = 1: this column only
-	push hl
-	pop ix				; IX = this = P
-	ld h,a				; H = rotation page
-	jp km_l1_r1
-
-dc_l1_nr:				; no rotation: HL = this = P
-	bit 0,e
-	jp z,km_l1_n0
-	jp km_l1_n1
+dc_m2_r0:				; ps = 0, rotated
+	bit 0,d
+	jr nz,dc_m2_r0_1
+	DC_R0 km_m2_r0_0, mono_dummy_m2
+dc_m2_r0_1:
+	DC_R0 km_m2_r0_1, mono_dummy_m2
 
 	IF JSP_GEOM_COLBYTES = 1
 ;; ====================================================================
@@ -439,17 +469,22 @@ dc_single:
 	or 0xC0
 	ld b,a
 	ld c,l				; BC = the cell's screen line 0
+	bit 7,(ix+4)			; kind: LOAD1 does not read the background
+	jp z,dc_col_l1
 	add hl,hl
-	push de
-	ld de,_jsp_btt
-	add hl,de			; HL = &jsp_btt[ cell ]
-	ld e,(hl)
+	ld a,l
+	add a,_jsp_btt % 256
+	ld l,a
+	ld a,h
+	adc a,_jsp_btt / 256
+	ld h,a				; HL = &jsp_btt[ cell ]
+	ld a,(hl)
 	inc hl
-	ld d,(hl)
-	push de
+	ld h,(hl)
+	ld l,a
+	push hl
 	pop iy				; IY = the tile
-	pop de
-	jp dc_col
+	jp dc_col_m2
 
 ;; ---- the top sprite of a cell with two or more (T11): the background is
 ;; the Mode-1 scratch where the sprites below it were composited
