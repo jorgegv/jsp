@@ -4,6 +4,9 @@
 stays available.** Settled by measurement (2026-06-04). This document is the
 single record of the byte-cell vs pixel-cell question: the analysis, the
 implementation of both models, the performance comparison, and the decision.
+The CPC speed campaign (`doc/CPC-SPEED-OPTIMIZATION.md`, stages C1-C6,
+December 2026) rewrote most of both models' redraw code; §3 gives the
+comparison after it, next to the original one.
 (It supersedes the former `CPC-TILE-SIZE-ANALYSIS.md`, `CPC-TILE-SIZE-PERF.md`
 and `CPC-TILE-SIZE-MODELB-PLAN.md`.)
 
@@ -37,9 +40,10 @@ CPC framebuffer is always **80 bytes/line × 200 lines = 16000 bytes** at
 Two facts frame the whole decision:
 
 1. **Mode 2 is geometrically identical in both models** — 8 px = 8 bytes = a
-   1-byte cell, 80×25, either way. (Output is identical; but the *compositor
-   speed* is not a tie — pixel M2 is ~7 % slower, see §3/§4.) The choice
-   materially affects **Mode 0 and Mode 1**.
+   1-byte cell, 80×25, either way. (Output is identical, and since stage C2 of
+   the speed campaign the pixel model's Mode 2 takes the byte model's code
+   paths, so the speed is the same too; see §3.) The choice materially affects
+   **Mode 0 and Mode 1**.
 2. **Total pixel work is constant** — the screen is always 16000 bytes and each
    dirty pixel is written once. So this is *not* a "cheap walk vs expensive
    blit" trade; the blit pixel-work is equal. What varies is **per-cell
@@ -87,41 +91,80 @@ Key pieces (all guarded):
   row-aligned DTT size.
 - **`jsp_rowcolindex.asm`** — cell index `row*COLS+col`; row-aligned DTT byte
   index `row*ROWBYTES + col/8`.
-- **`jsp_screen.asm`** — wide-cell blit: the cell scratch/tile is **column-major**
-  (col0's 8 bytes, then col1's…), blitted as one 8-line run per byte-column to
-  `dst+k`. `COLBYTES==1` keeps the original tight Model-A loop.
+- **Wide-cell tile** — the tile is **column-major** (col0's 8 bytes, then
+  col1's…), blitted as one 8-line run per byte-column to `dst+k`: inline and
+  unrolled in `jsp_redraw.asm` (`rd_bg_cell`), and in `jsp_screen.asm` for the
+  public `jsp_draw_screen_tile`. `COLBYTES==1` keeps the 1-byte-column blit.
 - **`jsp_redraw.asm`** — screen address `cell << CELLSHIFT`; DTT counts from the
-  geometry; for Mode 0 (row-padded DTT) the linear cell base is tracked
-  incrementally (+8 within a row, +4 at the row wrap).
-- **rotating kernels** (`jsp_draw_load1/lb`, `jsp_draw_mask2/lb`) — the SP1
-  kernels hard-coded `cc_scratch+n`; `jsp_cc_store.inc`'s `CC_RD/CC_WR/CC_RD16`
-  macros keep that absolute addressing for Model A / M2 (13T) and switch to a
-  movable `(iy+n)` window (IY = the per-byte-column scratch slot) for Model B
-  M1/M0. The `nr` (FAST) kernels already took `dst`.
-- **`jsp_covered.asm`** — the covered-cell compositor loops the cell's COLBYTES
-  byte-columns: for each screen byte-column the sprite covers, composite source
-  byte-column `(bc-c0)` into wide-scratch slot `(bc-B0)·8` via the movable-dst
-  kernel, reusing the Model-A graph/pdc math. Model A stays under `ELSE`.
+  geometry; each dirty row's first cell index (`row * COLS`) is a per-row
+  constant, so Mode 0's row-padded DTT needs no special case in the walk.
+- **`jsp_draw_direct.asm`** — a cell one sprite covers is drawn straight to the
+  screen; in Model B M1/M0 the tile's byte columns before and after the
+  sprite's range are copied and a kernel is called per byte column of the range.
+- **scratch kernels** (`jsp_draw_load1`, `jsp_draw_mask2`, their `nr` forms,
+  `jsp_draw_imask`; only for the sprites below the top one in a cell with
+  several) — the SP1 kernels hard-coded `cc_scratch+n`; since stage C4 (T15)
+  they are 8-line loops entered with `BC` = dst in both models (`cc_scratch` in
+  Model A / M2, the byte column's scratch slot in Model B M1/M0), writing
+  through IY (rotating kernels), IX (`jsp_draw_mask2nr`) or DE
+  (`jsp_draw_load1nr`, `ldi`).
+- **`jsp_covered.asm`** — in a cell with several sprites it loops the cell's
+  COLBYTES byte-columns: for each screen byte-column the sprite covers, it
+  composites source byte-column `(bc-c0)` into wide-scratch slot `(bc-B0)·8`.
+  Model A stays under `ELSE`.
 - **`jsp_sprite_defer.asm`** — dirty-marks CELLS (`byte_col >> CELLSHIFT`); the
   Mode-0 DTT is **row-aligned at 3 bytes/row** (24 bits, 4 dead) so each row
   starts byte-aligned and the constant-mask-per-row mark optimisation survives;
   the dead bits are never marked, so the redraw never visits them.
 
-### Not yet implemented (Model-B completeness)
+### Model-B completeness
 
-Not exercised by the redraw-perf sprite tests, so they do not affect the
-measurement below, but a Model B used for a text/tilemap game would need them:
-
-- `jsp_print_string` 1-cell-per-glyph text (reuse the MONO 1bpp font-expand path).
-- `tools/gfxgen.pl --platform cpc` pixel-cell **tile** emit mode (sprite asset output is
-  model-agnostic and already works; only generated background tiles differ).
-- Model-B Mode-1 MONO compositor.
+The pieces this study left out exist now: the pixel-cell tile emitter
+(`tools/gfxgen.pl --platform cpc -g tile`, `doc/CPC-ASSETS-FORMAT.md` §6) and
+the pixel-cell MONO build.  Text is `jsp_print_string` with one glyph per cell,
+from glyphs the program registers (`jsp_tile_register`, `JSP_CELL_BYTES`
+bytes each; 8-byte 1bpp tiles in MONO): the CPC has no built-in font.
 
 ---
 
 ## 3. Performance measurement
 
-### Method
+### After the speed campaign (z88dk-ticks)
+
+The benchmark of `doc/CPC-SPEED-OPTIMIZATION.md` (five 16×16 sprites moving,
+2 MASK2 + 3 LOAD1 in the mixed workload; T-states per iteration under
+`z88dk-ticks`; stage C6 part 2, the final figures of the campaign):
+
+| Config | mixed, pixel | mixed, byte | all-MASK2, pixel | all-MASK2, byte |
+|--------|-------------:|------------:|-----------------:|----------------:|
+| `2`       |  88,773 |  88,774 | 102,606 | 102,607 |
+| `2_fast`  |  75,117 |  75,121 |  80,450 |  80,461 |
+| `1`       | 137,146 | 127,409 | 160,320 | 152,656 |
+| `1_mono`  | 142,700 | 142,014 | 169,464 | 173,094 |
+| `1_fast`  | 106,673 | 104,066 | 115,640 | 115,060 |
+| `1_imask` | 134,131 | 124,706 | 151,428 | 145,165 |
+| `0`       | 195,350 | 210,837 | 231,406 | 252,611 |
+| `0_fast`  | 146,886 | 165,727 | 166,654 | 189,859 |
+| `0_imask` | 185,676 | 204,414 | 214,586 | 241,666 |
+
+- **Mode 2:** the same in both models.
+- **Mode 1:** the byte model is faster on this workload (up to 7% fewer
+  T-states), except MONO with all-MASK2 sprites, where the pixel model is.
+- **Mode 0:** the pixel model is faster (7-12% fewer T-states).
+- **A full-screen redraw** (every cell dirty, no sprite) is cheaper in the
+  pixel model, which has half / a quarter of the cells: after stage C5,
+  722,488 T in `1` pixel and 627,363 T in `0` pixel against 899,888 T in `1`
+  and `0` byte (MONO: 819,488 T pixel, 1,130,888 T byte).  C6 part 1 took a
+  further 11,600 T off the byte model and Mode 2, 5,975 T off `1` / `1_mono`
+  pixel and 3,725 T off `0` pixel, and C6 part 2 added 49 T to every
+  configuration: the comparison is unchanged.
+
+### Wall-clock comparison, 2026-06-04 (before the speed campaign)
+
+The measurements that settled the decision, kept as the record of it; the
+code they measured has since been rewritten (see above).
+
+#### Method
 
 - **Harness:** each sprite test built with `-DTIME_LIMITED=N` runs exactly N
   `jsp_redraw()` cycles then `di; rst 0` (N ≤ 65535, a uint16 counter; build-time
@@ -142,22 +185,7 @@ measurement below, but a Model B used for a text/tilemap game would need them:
 > Both models got faster; the byte-vs-pixel **ratios** shifted, and Mode 2 is
 > **no longer a tie** — see the per-mode summary below.
 
-### Model-A baseline (byte-cell), 1000 cycles, full matrix
-
-| Config | Disk | Sprites | Elapsed (s) |
-|--------|------|--------:|------------:|
-| Mode 2 | CPCSPR2 | 5 | 6.94 |
-| Mode 1 | CPCSPR1 | 5 | 9.81 |
-| Mode 1 MONO | CPCSPR1M | 5 | 14.52 |
-| Mode 0 | CPCSPR0 | 4 | 11.86 |
-| Mode 2 FAST | CPCSPR2F | 5 | 5.93 |
-| Mode 0 FAST | CPCSPR0F | 4 | 10.84 |
-| Mode 1 FAST | CPCSPR1F | 5 | 8.38 |
-
-(Raw wall-clock incl. boot; each row is its own model-vs-model baseline — sprite
-counts/motion differ, so do not read *across* rows.)
-
-### Comparison — byte-cell (A) vs pixel-cell (B), all modes
+#### Comparison — byte-cell (A) vs pixel-cell (B), all modes
 
 Boot-free redraw cost (t2000−t1000 = 1000 redraw cycles), same sprite
 count/art/motion in both models (same test source built `JSP_CELL_MODEL=byte`
@@ -173,7 +201,7 @@ vs `=pixel`); only the cell model differs. Lower = faster; ~1–2 % wall-clock n
 | **Mode 0**        | 11.21 s | 9.61 s  | **pixel** ≈ 14 % faster |
 | **Mode 0 FAST**   | 10.01 s | 8.19 s  | **pixel** ≈ 18 % faster |
 
-### Which model is faster in which mode (summary)
+#### Which model is faster in which mode (summary)
 
 | Mode | Faster model | Margin | Why |
 |------|--------------|--------|-----|
@@ -181,45 +209,33 @@ vs `=pixel`); only the cell model differs. Lower = faster; ~1–2 % wall-clock n
 | **Mode 1** (incl. MONO, FAST) | **pixel (B)** | 7–11 % faster | 2× fewer cells → 2× less per-cell overhead |
 | **Mode 2** (incl. FAST) | **byte (A)** | pixel ≈ 7–8 % slower | same 8 px = 1 byte = 1 cell geometry, but the pixel compositor still runs its per-byte-column dispatch loop (once, at COLBYTES==1) — pure overhead the byte single-column core avoids |
 
-### Reading the result
+#### Reading the result
 
-Model B is **faster in every Mode-0/Mode-1 configuration**, and the win **grows
-as the cell count drops**: Mode 1 (2× fewer cells) ≈ 7–11 %, Mode 0 (4× fewer
-cells) ≈ 14–18 %. FAST gains a bit more than rotating because the cheaper
-per-byte kernel makes per-cell overhead a larger share — and per-cell overhead
-(DTT walk, coverage test, cell→address, scratch seed) is exactly what Model B
-pays less of. This confirms the §1 prediction: constant pixel work, so the
-coarser grid wins purely by paying per-cell overhead 2×/4× less.
-
-**Mode 2 is the exception.** Geometrically it is identical in both models (8 px =
-1 byte = one cell), so the *kernels* are the same fast absolute-addressing path.
-But the pixel compositor dispatches through its per-byte-column loop
-(`cb_kloop`, in `lib/cpc/jsp_covered.asm`) even at COLBYTES==1, where the loop
-runs exactly once — pure dispatch overhead the byte single-column core skips.
-Net: pixel Mode 2 is ≈ 7–8 % slower than byte. (This was masked in the original
-study by the dominant per-cell divide; removing that divide exposed it.) Routing
-pixel M2 through the byte core would erase the gap, but is deliberately **not**
-done — see Decision.
+Model B was faster in every Mode-0/Mode-1 configuration, and the win grew as
+the cell count dropped: constant pixel work, so the coarser grid won by paying
+per-cell overhead (DTT walk, coverage test, cell→address, scratch seed) 2×/4×
+less.  Mode 2 was the exception: the same geometry in both models, but the
+pixel compositor ran its per-byte-column loop even for a 1-byte cell.  Stage
+C2 of the speed campaign routed pixel Mode 2 through the byte model's paths,
+which removed that gap.
 
 ---
 
 ## 4. Decision
 
-**Pixel-cell (Model B) is the default for all CPC modes.** Per the summary above:
+**Pixel-cell (Model B) is the default for all CPC modes**, decided on the
+2026-06-04 measurements:
 
 - **Mode 0:** pixel ≈ 14–18 % faster → pixel.
 - **Mode 1 (incl. MONO/FAST):** pixel ≈ 7–11 % faster → pixel.
-- **Mode 2 (incl. FAST):** byte ≈ 7–8 % faster, but pixel is kept the default
+- **Mode 2 (incl. FAST):** byte ≈ 7–8 % faster then, but pixel kept the default
   anyway, for **consistency** (one model across all modes) and tilemap/text
-  **fidelity** (1 cell = 8×8 px = one tile/char, like ZX). The ~7 % is a small,
-  deliberate cost.
+  **fidelity** (1 cell = 8×8 px = one tile/char, like ZX).
 
-**If you want the extra ~7 % in Mode 2, build it under the byte model:**
+After the speed campaign (§3) Mode 2 is the same in both models and Mode 0
+still favours the pixel model, but on the sprite benchmark Mode 1 favours the
+byte model (full-screen redraws still favour the pixel one).
 
-```sh
-make <cpc-mode2-target> JSP_CELL_MODEL=byte    # e.g. cpc-sprite, cpc-sprite-mode2-fast
-```
-
-Output is pixel-identical between the two models in Mode 2 (only the compositor
-path — and thus speed — differs), so byte is a drop-in faster choice there.
-Byte-cell also remains available in every mode via `JSP_CELL_MODEL=byte`.
+Output is pixel-identical between the two models in Mode 2.  Byte-cell remains
+available in every mode via `JSP_CELL_MODEL=byte` (in Modes 1 and 0 its tiles
+are the 8-byte byte-cell tiles, `doc/CPC-ASSETS-FORMAT.md` §0).

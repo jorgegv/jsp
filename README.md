@@ -255,8 +255,10 @@ Nine CPC configs are supported, selected by exactly one compile guard:
 | `CPC_MODE1_IMASK`| 4       | 4       | 320 px   | 1 px                   | `IMASK` sprites: pen 0 transparent, half the size of `MASK2` |
 | `CPC_MODE0_IMASK`| 2       | 16      | 160 px   | 1 px                   | `IMASK` sprites: pen 0 transparent, half the size of `MASK2` |
 
-The **FAST** variants force byte-aligned horizontal positioning, drop the
-rotation table and rotating kernels, and reclaim the most RAM at a coarser
+The **FAST** variants force byte-aligned horizontal positioning and drop the
+rotation table and the rotating kernels: a smaller program and a faster redraw
+than the same mode with 1-px positioning (on the benchmark of
+[doc/CPC-SPEED-OPTIMIZATION.md](doc/CPC-SPEED-OPTIMIZATION.md)), at a coarser
 granularity. The **IMASK** variants replace `MASK2` sprites with graphic-only
 `IMASK` ones (`JSP_TYPE_IMASK`, `jsp_draw_sprite_imask()` /
 `jsp_move_sprite_imask()`), whose mask is derived from the pixels: pen 0 is
@@ -284,7 +286,7 @@ always 1 px.
   Mode 2 / 1 / 0. You never deal with bytes-per-pixel or shift phases — the engine
   handles them internally.
 - **Memory map / linking:** JSP's data block lives at `0xA000–0xBFFF` (just below
-  the `0xC000` screen). The build forces `-pragma-define:REGISTER_SP=0xA000`
+  the `0xC000` screen), at the same addresses in every mode. The build forces `-pragma-define:REGISTER_SP=0xA000`
   (stack grows down below the block) and keeps both ROMs off with code placed low
   (≈`0x1200`).
 
@@ -292,10 +294,14 @@ always 1 px.
 
 The 8×8-px grid above is JSP's default **pixel-cell** model. There is also an
 internal compile-time switch, `JSP_CELL_MODEL=byte`, that lays cells out as single
-screen bytes (an 80×25 grid in every mode): it is ≈7 % faster in Mode 2 but slower
-in Mode 0/1 and loses the 1-cell = 1-tile fidelity. The pixel default is the
-measured-best all-round choice and **does not change the pixel-based API** — most
-programs never touch it. Full analysis and measurements:
+screen bytes (an 80×25 grid in every mode) and loses the 1-cell = 1-tile
+fidelity. Mode 2 is the same in both models. In Modes 1 and 0 neither model is
+faster everywhere: on the benchmark of
+[doc/CPC-SPEED-OPTIMIZATION.md](doc/CPC-SPEED-OPTIMIZATION.md) (five moving
+16×16 sprites) the byte model is faster in Mode 1 and the pixel model in Mode 0,
+and a full-screen redraw is cheaper in the pixel model, which has half / a
+quarter of the cells. The cell model **does not change the pixel-based API** —
+most programs never touch it. Full analysis and measurements:
 [doc/CPC-TILE-SIZE-DESIGN.md](doc/CPC-TILE-SIZE-DESIGN.md).
 
 ## Building and running
@@ -310,15 +316,16 @@ make cpc-run-test TEST=demo                # Mode 2 sprite demo (bounces continu
 make cpc-tests                             # build every CPC config + run the regressions
 ```
 
-`TEST` ∈ `sprite artifact clip shift bg foreground btt-redraw demo`; for
-`sprite`/`artifact`/`clip`/`shift`, `MODE` selects the variant. `SHOT=0` skips the
-screenshot (build only). `TEST=imask MODE=1_imask|0_imask` and `TEST=tiles` run host unit tests
+`TEST` ∈ `sprite artifact clip scrtile shift bg foreground btt-redraw demo`; for
+`sprite`/`artifact`/`clip`/`scrtile`/`shift`, `MODE` selects the variant. `SHOT=0` skips the
+screenshot (build only). `TEST=shift` (`MODE=2|1|1_mono|0`),
+`TEST=imask MODE=1_imask|0_imask` and `TEST=tiles` run host unit tests
 (`cpc-tests` runs them too).
 
 `cpc-tests` is the **automated regression suite**: it builds every sprite config
 and the utility tests, runs the host unit tests (shift tables, the `IMASK` mask
-table, the default tile table), and runs `cpc-artifact-check` and
-`cpc-clip-check`, which screenshot their tests headless and compare them to the
+table, the default tile table), and runs `cpc-artifact-check`, `cpc-clip-check`
+and `cpc-scrtile-check`, which screenshot their tests headless and compare them to the
 committed refs in `tests/refs/cpc/` (`magick compare -metric AE`, 0 = pass).
 The sprite and utility tests' screenshots in `tests/refs/cpc/{byte,pixel}/` are
 references to compare by eye; no target checks them.
@@ -356,6 +363,7 @@ See [doc/CPC-USAGE.md](doc/CPC-USAGE.md) §7 for invocation examples.
 - [doc/legacy/CPC-TARGET-PLAN.md](doc/legacy/CPC-TARGET-PLAN.md) — full design rationale.
 - [doc/CPC-ASSETS-FORMAT.md](doc/CPC-ASSETS-FORMAT.md) — exact per-mode byte formats.
 - [doc/CPC-TILE-SIZE-DESIGN.md](doc/CPC-TILE-SIZE-DESIGN.md) — cell/tile-size design notes.
+- [doc/CPC-IMASK-DESIGN.md](doc/CPC-IMASK-DESIGN.md) — the implicit-mask (`_IMASK`) modes.
+- [doc/CPC-SPEED-OPTIMIZATION.md](doc/CPC-SPEED-OPTIMIZATION.md) — how the CPC
+  speed is measured, and the measurements.
 - The CPC section of [doc/ENGINE.md](doc/ENGINE.md) — memory map and colour divergence.
-</content>
-</invoke>
