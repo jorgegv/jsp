@@ -107,7 +107,11 @@ MUTANTS = [
     # to dc_single (rd_smc_one); the count, the test, the target, A
     ('one-init-2', 'jsp_redraw.asm', [(r'ld ixl,1(\t+; IXL = 1 - entries linked)', r'ld ixl,2\1', 1)], [A, P1, '1_mono:byte']),
     ('one-test-inv', 'jsp_redraw.asm', [(r'jr nz,rd_list_more', 'jr z,rd_list_more', 1)], [A, P0, '1_mono:pixel']),
-    ('one-target', 'jsp_redraw.asm', [(r'\tld hl,dc_single\n', '\tld hl,rd_bg_cell\n', 1)], [A, P1]),
+    ('two-first-test', 'jsp_redraw.asm', [(r'jr c,rd_list_more(\t+; cmin2 is a column of the first one)', r'nop\1', 1)], [A, P1]),
+    ('two-second-test', 'jsp_redraw.asm', [(r'jr c,rd_list_more(\t+; cmin1 is a column of the second one)', r'nop\1', 1)], [A, P0]),
+    ('two-only', 'jsp_redraw.asm', [(r'jr nz,rd_list_more(\t+; IXL = 0xFF: two entries)', r'nop\1', 1)], [A, P1, '1_mono:byte']),
+    ('two-ncols', 'jsp_redraw.asm', [(r'ld c,\(hl\)(\t+; C = ncols1)', r'ld c,1\1', 1)], [A, P1]),
+    ('one-target','jsp_redraw.asm', [(r'\tld hl,dc_single\n', '\tld hl,rd_bg_cell\n', 1)], [A, P1]),
     ('one-a-lost', 'jsp_covered.asm', [(r'\tld a,e(\t+; A = col - cmin\n\t;; a row list of one entry)', r'\tnop\1', 1)], [A, '1_mono:byte']),
 
     # ---- stage C2: the sprite loop and the covered cell (jsp_covered.asm,

@@ -66,7 +66,8 @@
 ;;           }
 ;;       }
 ;;       *link = rd_list_end;
-;;       // n == 1: a covered cell of the row has one sprite (rd_smc_one)
+;;       // n == 1, or n == 2 and the two share no column: a covered cell
+;;       // of the row has one sprite (rd_smc_one)
 ;;       return n;
 ;;   }
 ;;
@@ -294,14 +295,38 @@ rd_list_end_mark:
 	ld hl,rd_bg_bits		; no sprite on the row: background mode
 	ld de,rd_bg_bits
 	jr z,rd_list_mode
-	;; one entry on the row: a covered cell is a single-sprite cell, the
-	;; sprite loop does not look for a second entry (rd_smc_one)
-	ld hl,cc_second_go
+	;; one entry on the row, or two that share no column: a covered cell
+	;; is a single-sprite cell, the sprite loop does not look for a second
+	;; entry (rd_smc_one)
 	ld a,ixl
 	or a
-	jr nz,rd_list_more		; IXL = 0: one entry
+	jr z,rd_list_one		; IXL = 0: one entry
+	inc a
+	jr nz,rd_list_more		; IXL = 0xFF: two entries, else more
+	ld hl,(rd_smc_head+1)		; HL -> the first entry's +4
+	ld b,(hl)			; B = cmin1
+	inc hl
+	ld c,(hl)			; C = ncols1
+	inc hl
+	ld e,(hl)
+	inc hl
+	ld d,(hl)			; DE -> the second entry's +4
+	ld a,(de)
+	sub b				; cmin2 - cmin1
+	cp c
+	jr c,rd_list_more		; cmin2 is a column of the first one
+	ld a,b
+	ex de,hl
+	sub (hl)			; cmin1 - cmin2
+	inc hl
+	cp (hl)
+	jr c,rd_list_more		; cmin1 is a column of the second one
+rd_list_one:
 	ld hl,dc_single
+	jr rd_list_set
 rd_list_more:
+	ld hl,cc_second_go
+rd_list_set:
 	ld (rd_smc_one+1),hl
 	ld hl,rd_split			; else split with the FTT, then the sprite loop
 	ld de,rd_spr_bits
