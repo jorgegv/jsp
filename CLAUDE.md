@@ -73,7 +73,7 @@ are driven by one parametrized target, `cpc-run-test TEST=<name> [MODE=<token>]`
 plus `cpc-tests` which builds every config and runs the regressions:
 
 ```bash
-make cpc-tests                       # build all CPC configs + shift unit tests + artifact regression
+make cpc-tests                       # build every sprite config + host unit tests + artifact, clip and scrtile regressions
 make cpc-run-test TEST=bg            # Mode 2 background-tile test (build + screenshot)
 make cpc-run-test TEST=sprite        # Mode 2 sprite test (MODE defaults to 2)
 make cpc-run-test TEST=sprite MODE=1_fast   # a specific sprite mode
@@ -81,14 +81,21 @@ make cpc-run-test TEST=demo          # Mode 2 sprite demo (bounces continuously)
                                      #   watch: cap32 -a 'run"CPCSPRD.' build/CPCSPRD.dsk
 ```
 
-`TEST` ∈ `sprite artifact clip shift bg foreground btt-redraw demo`; for
-`sprite`/`artifact`/`clip`/`shift`, `MODE` selects the variant (sprite: `2 1 1_mono 0
-2_fast 0_fast 1_fast`; artifact/clip/shift: a subset). `SHOT=0` skips the screenshot
-(build only). Four further CPC maintenance/measurement targets round out the
-set (all listed by `make help`): `cpc-artifact-check` (regression AE per mode),
-`cpc-clip-check` (frame clip regression AE, both cell models), `cpc-perf-matrix`
-(wall-clock redraw timing), `cpc-cell-model-archive` (rebuild the committed
-byte/pixel `.dsk` archive).
+`TEST` ∈ `sprite artifact clip scrtile shift bg foreground btt-redraw demo`; for
+`sprite`/`artifact`/`clip`/`scrtile`/`shift`, `MODE` selects the variant (sprite: `2 1 1_mono 0
+2_fast 0_fast 1_fast 1_imask 0_imask`; the others: a subset). `JSP_CELL_MODEL=byte`
+selects the byte-cell model (default `pixel`). `SHOT=0` skips the screenshot
+(build only). Further CPC targets (all listed by `make help`):
+- screenshot regressions: `cpc-artifact-check` (AE per mode), `cpc-clip-check`
+  (frame clip, both cell models), `cpc-scrtile-check` (`jsp_draw_screen_tile`);
+- headless under `z88dk-ticks`: `cpc-stress` (PRNG scenario, per-step screen
+  hashes vs `tests/refs/cpc/stress/*.trail`, every configuration),
+  `cpc-stress-layouts` (the same at other link layouts), `cpc-oracle` (redraw
+  and deferred ops vs an older `lib/cpc`), `cpc-oracle-mutants` (the oracle
+  catches every planted bug), `cpc-bench-profile` (T-state profile of the
+  benchmark), `cpc-bench-all` (the benchmark in every configuration);
+- `cpc-perf-matrix` (wall-clock redraw timing in cap32), `cpc-cell-model-archive`
+  (rebuild the byte/pixel `.dsk` archive).
 
 ## Code Structure
 
@@ -108,7 +115,7 @@ sprite state. Nothing is baked, so overlapping/moving/animated sprites
 render correctly (SP1-equivalent semantics).
 
 The engine manages four memory tables (sizes for the ZX's 32x24 cells; the
-CPC sizes them to its own grid, and has no attribute RAM, so its BAT is unused):
+CPC sizes them to its own grid, and has no attribute RAM, so no BAT):
 
 | Table                            | Size   | Purpose                                                                                                       |
 |----------------------------------|--------|---------------------------------------------------------------------------------------------------------------|
@@ -127,17 +134,18 @@ screen during `jsp_redraw`.
 2. `jsp_redraw()` — single-pass, flicker-free. `jsp_redraw_begin()` first
    precomputes each active sprite's visible rectangle (footprint cut to the
    screen and to its clip rectangle) + compositing constants into one frame
-   entry (ZX: `jsp_zx_frames[]`). The asm walk then goes over the DTT a row
-   at a time, clearing each dirty DTT byte as it reads it; for a dirty row
-   with sprites it first builds the row's sprite list, in z-order (on the ZX
-   the row below reuses it when no sprite starts or ends between them). A
-   foreground or uncovered dirty cell is blitted straight from its BTT tile
-   (plus its BAT attribute on the ZX; the common case — no scratch). On the
-   ZX a cell covered by one sprite is drawn straight to the screen
-   (`lib/zx/jsp_draw_direct.asm`); in a cell covered by several
-   (`lib/zx/jsp_covered.asm`) a LOAD1 top sprite is drawn alone, and a MASK2
-   one is drawn to the screen over an 8-byte scratch where the sprites below
-   it were composited over the BTT tile. Each screen byte is written
+   entry (ZX: `jsp_zx_frames[]`, CPC: `jsp_frame_sprites[]`). The asm walk
+   then goes over the DTT a row at a time, clearing each dirty DTT byte as it
+   reads it; for a dirty row with sprites it first builds the row's sprite
+   list, in z-order (the row below reuses it when no sprite starts or ends
+   between them). A foreground or uncovered dirty cell is blitted straight
+   from its BTT tile (plus its BAT attribute on the ZX; the common case — no
+   scratch). A cell covered by one sprite is drawn straight to the screen
+   (`lib/<platform>/jsp_draw_direct.asm`; CPC MONO: `lib/cpc/jsp_draw_mono.asm`);
+   in a cell covered by several (`lib/<platform>/jsp_covered.asm`) a LOAD1 top
+   sprite is drawn alone, and a MASK2 (CPC IMASK) one is drawn to the screen
+   over a scratch (8 bytes per byte column of the cell) where the sprites
+   below it were composited over the BTT tile. Each screen byte is written
    exactly once — no intermediate background-only state.
 
 **Foreground tiles**: `jsp_draw_foreground_tile()` stores the tile in BTT,
@@ -156,6 +164,10 @@ EB40-EB9F  FTT (96 bytes)
 E840-EB3F  BAT (768 bytes)
 5D00-E83F  Program code/data + free
 ```
+On the CPC the block is `A000-BFFF`, below the `C000` screen: FTT `A000`, DTT
+`A100`, BTT `A200`, rotation tables from `B200` (`jsp_imask_tbl` after them in
+the IMASK modes); no BAT. The CPC build forces `REGISTER_SP=0xA000` (stack
+below the block). See the CPC section of `doc/ENGINE.md`.
 
 **Key implementation files**:
 - `lib/zx/jsp_redraw.asm` — Single-pass flicker-free redraw: the row-by-row DTT walk, the per-row sprite lists, the inline background-cell blit (assembly)
@@ -168,9 +180,17 @@ E840-EB3F  BAT (768 bytes)
 - `lib/jsp_color.c` — `jsp_apply_sprite_color()`: writes sprite attributes, skipping FTT-protected cells
 - `lib/jsp_pool.c` — Dynamic sprite allocation
 - `lib/jsp_init.c` — Engine initialization
+- `lib/cpc/jsp_redraw.asm` — CPC redraw: the DTT walk, the row lists (linked through the frame entries) and their reuse, the inline background cell
+- `lib/cpc/jsp_frame.asm` — CPC `jsp_redraw_begin()`
+- `lib/cpc/jsp_covered.asm` — CPC sprite loop of a dirty byte: single-sprite dispatch, and cells covered by several sprites (scratch + top sprite)
+- `lib/cpc/jsp_draw_direct.asm` — CPC direct-to-screen kernels (`dc_single`, `dc_top` / `dc_single_bg`); not MONO
+- `lib/cpc/jsp_draw_mono.asm` — `CPC_MODE1_MONO` direct kernels (1bpp expanded as they draw) and `mc_col` (scratch compositing)
+- `lib/cpc/jsp_sprite_defer.asm` — CPC deferred draw/move/park and DTT rectangle marking
+- `lib/cpc/jsp_cpc_geom.inc` — per-mode CPC geometry constants (pixels per byte, cell width), shared by the CPC asm
+- `lib/cpc/jsp_rowcolindex.asm` — CPC cell / DTT index helpers
 - `lib/cpc/jsp_screen.asm` — CPC `jsp_draw_screen_tile` (cell blit)
-- `lib/cpc/jsp_draw_mask2*.asm`, `lib/cpc/jsp_draw_load1*.asm` — CPC masked / load-mode sprite kernels (4 variants each: normal, left-border, right-border, no-rotate)
-- `lib/cpc/jsp_draw_imask.asm` — CPC implicit-mask draw kernels (mid/nr/lb/rb): graph-only sprites, pen 0 transparent, mask derived per byte from `jsp_imask_tbl` LUT; `screen = (bg & imask[graph]) | graph`. Built only in `CPC_MODE0_IMASK` / `CPC_MODE1_IMASK` builds (replace MASK2 there). See `doc/CPC-IMASK-DESIGN.md`.
+- `lib/cpc/jsp_draw_mask2*.asm`, `lib/cpc/jsp_draw_load1*.asm` — CPC scratch kernels, for cells with two or more sprites: a rotated (middle) and an x-aligned (`nr`) kernel each; a border column is the middle kernel next to a dummy column; the rotated ones are not assembled in the FAST modes, none in MONO
+- `lib/cpc/jsp_draw_imask.asm` — CPC implicit-mask scratch kernels (middle / `nr`): graph-only sprites, pen 0 transparent, mask derived per byte from `jsp_imask_tbl` LUT; `screen = (bg & imask[graph]) | graph`. Built only in `CPC_MODE0_IMASK` / `CPC_MODE1_IMASK` builds (replace MASK2 there). See `doc/CPC-IMASK-DESIGN.md`.
 
 The redraw is assembly throughout: the DTT walk, the per-frame precompute
 and the covered-cell compositing; the pixel rotation/masking kernels derive
