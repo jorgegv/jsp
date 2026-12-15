@@ -10,6 +10,7 @@ trails of the stress scenarios.
 - `cpc/pixel/`    — CPC tests, pixel-cell model (the default), `JSP_CELL_MODEL=pixel`
 - `cpc/artifact/` — CPC bottom-line artifact regression (CPCART/1/0/M, see below)
 - `cpc/clip/`     — CPC frame clip regression (CPCCLIP0/M, see below)
+- `cpc/scrtile/`  — CPC `jsp_draw_screen_tile` regression (CPCST*, see below)
 - `cpc/stress/`   — CPC stress scenario trails, one per configuration
   (`<mode>_<cell model>.trail`, see below)
 - `zx/`           — ZX Spectrum tests (48K), incl. `test_artifact.png`, and the
@@ -23,6 +24,7 @@ What checks each one:
 | `zx/test_stress.trail`             | `make zx-stress`, `make zx-stress-layouts`    |
 | `cpc/artifact/`                    | `make cpc-artifact-check` (run by `cpc-tests`) |
 | `cpc/clip/`                        | `make cpc-clip-check` (run by `cpc-tests`)    |
+| `cpc/scrtile/`                     | `make cpc-scrtile-check` (run by `cpc-tests`) |
 | `cpc/stress/`                      | `make cpc-stress`, `make cpc-stress-layouts`  |
 | `cpc/byte/`, `cpc/pixel/`          | no target: compare by eye                     |
 
@@ -106,6 +108,20 @@ against one ref (the images are identical):
 make cpc-run-test TEST=clip MODE=0        # CPCCLIP0.dsk -> cpc/clip/CPCCLIP0.png
 make cpc-run-test TEST=clip MODE=1_mono   # CPCCLIPM.dsk -> cpc/clip/CPCCLIPM.png
 make cpc-clip-check                       # build both models + screenshot + compare
+```
+
+## Screen tile regression (`cpc/scrtile/`)
+
+`tests/cpc/test_cpc_scrtile.c` draws a checkerboard of an asymmetric tile (a
+top bar and a left bar) with the public `jsp_draw_screen_tile`, which the
+redraw no longer calls (its background blit is inline), so nothing else runs
+it. One ref per configuration of `CPC_SCRTILE_CONFIGS` in the Makefile, named
+`CPCST<mode><P|B>` (pixel / byte cell model): Mode 2, 1 and 0 pixel, MONO
+pixel and byte.
+
+```sh
+make cpc-run-test TEST=scrtile MODE=1 JSP_CELL_MODEL=pixel   # CPCST1P.dsk -> cpc/scrtile/CPCST1P.png
+make cpc-scrtile-check                                       # build all + screenshot + compare
 ```
 
 ## Stress scenario (`zx/test_stress.trail`, `zx/test_stress.png`)
