@@ -190,17 +190,20 @@ rd_walk_dirty:
 	or a
 	jp z,rd_row_go			; no entries: background mode, set once per redraw
 	ld b,a				; B = entries
-	ld a,c				; A = row
+	ld a,c
+	add a,a
+	add a,a
+	add a,a				; A = row * 8 (192 at most)
 	exx
+	ld c,a
+	ld b,0				; BC' = row * 8
+	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
+	ELSE
 	ld l,a
-	ld h,0
+	ld h,b
 	add hl,hl
-	add hl,hl
-	add hl,hl
-	ld b,h
-	ld c,l				; BC' = row * 8
-	add hl,hl
-	ex de,hl			; DE' = row * 16
+	ex de,hl			; DE' = row * 16 (MASK2)
+	ENDIF
 	exx
 	ld hl,_jsp_frame_sprites
 	ld de,rd_smc_head+1
@@ -293,24 +296,27 @@ rd_list_mode:
 rd_row_go:
 	pop hl				; HL -> the row's first DTT byte
 
-	ld b,JSP_GEOM_DTT_ROWBYTES	; B = the row's DTT bytes left
+	;; the row's DTT bytes, unrolled: byte k calls its own entry of
+	;; rd_byte_k, which sets the column of its first cell
 rd_scan:
+	REPTI k, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9
+	IF k < JSP_GEOM_DTT_ROWBYTES
 	ld a,(hl)
 	or a
-	call nz,rd_byte			; 8 cells (preserves B and HL)
+	call nz,rd_byte_k + RD_BYTE_K_SIZE * k	; 8 cells (preserves HL)
 	inc l
-	djnz rd_scan			; HL -> the next row's first DTT byte
+	ENDIF
+	ENDR				; HL -> the next row's first DTT byte
 rd_smc_rows:
 	ld b,0				; patched: rows left
 	jp rd_walk_row
 
 ;; ---- one dirty DTT byte ----
-;; In: A = the dirty bits (not 0), HL -> the DTT byte, B = the row's DTT
-;; bytes left.  Preserves HL and B.
+;; In: A = the dirty bits (not 0), HL -> the DTT byte, k = the byte's place
+;; in its row (the entry of rd_byte_k called).  Preserves HL.
 ;;
 ;; A bit loop keeps its state in two registers:
-;;   B = column of the cell being looked at: 8 * k for the byte's first cell,
-;;       k = ROWBYTES - (the row's DTT bytes left) = the byte's place in its row
+;;   B = column of the cell being looked at: 8 * k for the byte's first cell
 ;;   C = dirty bits not yet looked at (SRL per cell, bit 0 = cell B)
 ;; It leaves as soon as C is 0: the cells above the last dirty one cost
 ;; nothing.  It must never be entered with C == 0 (it would not end).
@@ -327,20 +333,22 @@ rd_smc_rows:
 ;;     once per redraw in a frame without entries, else per dirty row)
 ;;   rd_bg_tail: the loop a finished background cell goes back to: as
 ;;     rd_byte_mode, and by rd_split around the foreground cells
-;;   rd_smc_l, rd_smc_scan: HL and B, restored at the end
+;;   rd_smc_l: HL, restored at the end
 ;;   rd_smc_rest: B and C of the cells left after the foreground ones
+rd_byte_k:				; entry k: B = 8 * k
+	REPTI k, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9
+	IF k < JSP_GEOM_DTT_ROWBYTES
+	ld b,8*k			; B = column of the byte's first cell
+	IF k < JSP_GEOM_DTT_ROWBYTES - 1
+	jr rd_byte			; (the last entry falls through)
+	ENDIF
+	ENDIF
+	ENDR
+	defc RD_BYTE_K_SIZE = 4		; bytes per entry (ld b,n / jr)
 rd_byte:
 	ld (hl),0			; consumed: the DTT is cleared as it is walked
-	ld (rd_smc_l+1),hl		; HL and B are restored at the end
+	ld (rd_smc_l+1),hl		; HL is restored at the end
 	ld c,a				; C = dirty bits
-	ld a,b
-	ld (rd_smc_scan+1),a
-	ld a,JSP_GEOM_DTT_ROWBYTES
-	sub b				; A = k, the byte's place in its row
-	add a,a
-	add a,a
-	add a,a
-	ld b,a				; B = column of the byte's first cell
 rd_byte_mode:
 	jp rd_bg_bits			; patched: rd_bg_bits or rd_split
 
@@ -373,8 +381,6 @@ rd_smc_rest:
 rd_byte_done:
 rd_smc_l:
 	ld hl,0				; patched: HL -> the DTT byte
-rd_smc_scan:
-	ld b,0				; patched: B = the row's DTT bytes left
 	ret
 
 ;; ---- background loop ----
