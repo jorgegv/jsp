@@ -538,6 +538,7 @@ cb_nset:
 	ld hl,cc_scratch
 	add hl,de
 	ld (cc_dst),hl
+	IFNDEF CPC_MODE1_MONO		; (MONO's mc_col finds its graphic from j)
 	ld l,(ix+5)
 	ld h,(ix+6)			; HL = rowgraph
 	ld a,c
@@ -549,6 +550,7 @@ cb_g0:
 	add hl,de
 	dec c
 	jr nz,cb_g0			; HL = G = rowgraph + j0 * rowstride
+	ENDIF
 cb_col:
 	IFDEF CPC_MODE1_MONO
 	ld a,(cb_j)
@@ -596,10 +598,12 @@ cb_done:
 	ld de,8
 	add hl,de
 	ld (cc_dst),hl			; the next slot
+	IFNDEF CPC_MODE1_MONO
 	ld hl,(cb_g)
 	ld e,(ix+10)
 	ld d,(ix+11)
 	add hl,de			; G + rowstride
+	ENDIF
 	jp cb_col
 	ELSE
 ;; ===== byte-cell model: one byte column per cell =====
@@ -724,6 +728,7 @@ cc_bcol:		db 0		; B0 = first screen byte-column of the cell
 cb_j:			db 0		; sprite column of the byte column
 cb_n:			db 0		; byte columns left in the range
 cb_g:			dw 0		; G: graph of sprite column j for the row
+					; (not used by MONO)
 cc_dst:			dw 0		; the byte column's scratch slot (kernel dst)
 	ENDIF
 ;; Wide enough for the cell: COLBYTES*8 = 8 (Model A/M2) or 16/32 (Model B M1/M0).
