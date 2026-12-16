@@ -210,6 +210,7 @@ selectively moved to assembly once correct.
 - Do not add Co-authored-by in commit messages
 - Beware when calling functions between C and ASM. SDCC may use IX register as a base pointer, and some ASM functions may use it and corrupt it. Take this interactions into account, errors with this are quite difficult to track.
 - When you need to do independent tasks, launch a team of agents in parallel, up to a maximum of 3 agents. Each agent works in its own worktree, not on the regular branch, so parallel builds and edits don't collide; the main agent does the merges.
+- Standing authorization: when an issue's work is finished and merged to main (or, for an issue of an epic, to the epic's branch), close the GitHub issue with a short note (the fixing commits), and remove its merged working branch and its clean worktree, without asking. Pushes still need their own authorization.
 - After developing a task, launch an independent agent for review. Review agents should not wait to other tasks, thety should launch as soon as the task to be reviewed finishes.
 
 ## Development guidelines
