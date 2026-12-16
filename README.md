@@ -285,10 +285,13 @@ always 1 px.
   the ZX, so the tile grid is the screen width ÷ 8: **80×25 / 40×25 / 20×25** in
   Mode 2 / 1 / 0. You never deal with bytes-per-pixel or shift phases — the engine
   handles them internally.
-- **Memory map / linking:** JSP's data block lives at `0xA000–0xBFFF` (just below
-  the `0xC000` screen), at the same addresses in every mode. The build forces `-pragma-define:REGISTER_SP=0xA000`
-  (stack grows down below the block) and keeps both ROMs off with code placed low
-  (≈`0x1200`).
+- **Memory map / linking:** JSP's data block lives just below the `0xC000`
+  screen, packed for the built mode (it starts at `0xA066` in Mode 2, the
+  largest case, and higher in the others; see `doc/CPC-USAGE.md` §8). The build
+  forces `-pragma-define:REGISTER_SP=<block start>` (stack grows down below the
+  block), keeps interrupts disabled from the startup on
+  (`-pragma-define:CRT_ENABLE_EIDI=1`) and keeps both ROMs off with code placed
+  low (≈`0x1200`).
 
 ### Cell model (internal perf option)
 

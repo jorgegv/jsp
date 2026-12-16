@@ -25,17 +25,17 @@
 
 // Table base addresses, per target (doc/legacy/CPC-TARGET-PLAN.md §9).
 #ifdef JSP_TARGET_CPC
-    // CPC: 2000-cell tables packed just below the 0xC000 screen (full RAM,
-    // both ROMs off).  Sizes: ROTTBL 3584 (M2, 256-aligned), BTT 4000, DTT 250,
-    // FTT 250.  Block 0xA000-0xBFFF; program + stack live below.
-    //   ROTTBL 0xB200-0xBFFF  BTT 0xA200-0xB19F  DTT 0xA100-0xA1F9
-    //   FTT 0xA000-0xA0F9
+    // CPC: the tables packed for the built mode and cell model just below the
+    // 0xC000 screen (full RAM, both ROMs off); layout in include/jsp_config.h.
+    // Largest case, Mode 2: block 0xA066-0xBFFF; program + stack live below.
+    //   ROTTBL 0xB200-0xBFFF  DTT 0xB106-0xB1FF  FTT 0xB006-0xB0FF
+    //   BTT 0xA066-0xB005
     // No BAT: the CPC has no attribute RAM and never read it (X1,
     // doc/CPC-SPEED-OPTIMIZATION.md); its 2 KB went to the program area.
-    #define ROTTBL_ADDR		0xB200
-    #define BTT_ADDR		0xA200
-    #define DTT_ADDR		0xA100
-    #define FTT_ADDR		0xA000
+    #define ROTTBL_ADDR		JSP_CPC_ROTTBL_ADDR
+    #define BTT_ADDR		JSP_CPC_BTT_ADDR
+    #define DTT_ADDR		JSP_CPC_DTT_ADDR
+    #define FTT_ADDR		JSP_CPC_FTT_ADDR
 #elif defined( JSPDATA_SLOT2 )
     #define ROTTBL_ADDR		0xB200
     #define BTT_ADDR		0xAC00
@@ -81,16 +81,18 @@ typedef char jsp_layout_cpc_dtt_is_in_one_page[
     ( ( DTT_ADDR & 0xFF ) + JSP_DTT_BYTES <= 0x100 ) ? 1 : -1 ];
 typedef char jsp_layout_cpc_ftt_has_the_low_byte_of_the_dtt[
     ( ( FTT_ADDR & 0xFF ) == ( DTT_ADDR & 0xFF ) ) ? 1 : -1 ];
+// lib/cpc/jsp_frame.asm keeps a sprite's rotation table as one byte, the high
+// byte of its address, and the _IMASK kernels load the mask table's page
+typedef char jsp_layout_cpc_rottbl_is_256_aligned[ ( ROTTBL_ADDR & 0xFF ) == 0 ? 1 : -1 ];
 #endif
 
 // rotation tables (one (in-byte,carry) page-pair per shift phase)
 __at( ROTTBL_ADDR ) uint8_t jsp_rottbl[ JSP_SHIFT_PHASES * 2 * 256 ];
 
 // Implicit-mask LUT (CPC _IMASK modes): graph byte -> derived mask byte (see
-// jsp_init_imask_tbl / JSP_IMASK).  Placed 256-aligned in the tail of the
-// reserved rottbl block (M2 sizes it to 3584 B): rottbl uses SHIFT_PHASES*512
-// from ROTTBL_ADDR, so the table sits just above it, still below the 0xC000
-// screen (M1: 0xB800, M0: 0xB400).
+// jsp_init_imask_tbl / JSP_IMASK).  256-aligned, just above the rotation
+// tables (they use SHIFT_PHASES*512 from ROTTBL_ADDR), in the last page below
+// the 0xC000 screen: 0xBF00 (include/jsp_config.h counts it in the block).
 #if defined( CPC_MODE0_IMASK ) || defined( CPC_MODE1_IMASK )
   #define IMASK_TBL_ADDR ( ROTTBL_ADDR + JSP_SHIFT_PHASES * 2 * 256 )
 __at( IMASK_TBL_ADDR ) uint8_t jsp_imask_tbl[ 256 ];

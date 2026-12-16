@@ -103,12 +103,14 @@ IFNDEF CODE_PAD
 	defc CODE_PAD = 0
 ENDIF
 
-;; lib/jsp_data.c, CPC layout
-	defc _jsp_rottbl = 0xB200
-	defc _jsp_btt    = 0xA200
-	defc _jsp_dtt    = 0xA100
-	defc _jsp_ftt    = 0xA000
-	defc _jsp_imask_tbl = 0xB200 + ROTTBL_PHASES * 512
+;; lib/jsp_data.c, CPC layout of the configuration: build.sh passes the
+;; JSP_CPC_*_ADDR of include/jsp_config.h (the block packed per mode and
+;; cell model; cpco.Config computes the same and checks it against the map)
+	defc _jsp_rottbl = HARNESS_ROTTBL
+	defc _jsp_btt    = HARNESS_BTT
+	defc _jsp_dtt    = HARNESS_DTT
+	defc _jsp_ftt    = HARNESS_FTT
+	defc _jsp_imask_tbl = HARNESS_ROTTBL + ROTTBL_PHASES * 512
 
 ;; C-owned variables at fixed addresses (cpco.py reads them from the map)
 	defc _jsp_sprite_registry       = REG_ADDR	; 0x3100 - 15 .. 0x3100 - 1

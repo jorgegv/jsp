@@ -395,8 +395,8 @@ of sub-byte shifting differ.
 **No asset change.**  FAST builds simply guarantee byte alignment for every cell:
 the geom include (`lib/cpc/jsp_cpc_geom.inc`) sets `JSP_XROT_MASK = 0` (xrot
 always 0) and `jsp_init_rottbl` builds an empty table (`JSP_SHIFT_PHASES = 0`).
-The rotation tables' area of the data block (`0xB200-0xBFFF`) is then unused;
-the table addresses are the same in every mode (`lib/jsp_data.c`).
+The data block then has no rotation tables at all: it is packed per mode
+(`JSP_CPC_*_ADDR` in `include/jsp_config.h`), so the program gets that RAM.
 
 **The rotating kernels are compiled OUT of a FAST binary.**  In every build but
 MONO (which has its own kernels, `lib/cpc/jsp_draw_mono.asm`) the redraw sends
@@ -479,8 +479,8 @@ Properties:
   the scratch kernels (middle, no rotation) in `lib/cpc/jsp_draw_imask.asm` for
   the sprites below the top one in a cell with several; only the graph is
   shifted through `jsp_rottbl`, the mask comes from the LUT.  The LUT is
-  256-aligned right after the rotation tables (`0xB800` in Mode 1, `0xB400` in
-  Mode 0; `lib/jsp_data.c`). Verified pixel-identical to the `MASK2` render over
+  256-aligned right after the rotation tables, at `0xBF00` in both modes
+  (`include/jsp_config.h`, `lib/jsp_data.c`). Verified pixel-identical to the `MASK2` render over
   a black background at every xrot phase, both modes.
 
 ### 7.1 Generating IMASK assets

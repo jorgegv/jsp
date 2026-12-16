@@ -22,6 +22,17 @@ case "$cm" in
     pixel) cdef=JSP_CELL_MODEL_PIXEL ;; byte) cdef=JSP_CELL_MODEL_BYTE ;;
     *) echo "unknown cell model $cm" >&2; exit 1 ;;
 esac
+# the table addresses of the configuration, as the library build places them
+# (JSP_CPC_*_ADDR, include/jsp_config.h)
+addr() {
+    local e
+    e=$(printf '#include "jsp_config.h"\n%s\n' "$1" \
+        | "${HOSTCC:-cc}" -E -P -x c -I"$here/../../include" -DJSP_TARGET_CPC -D$def -D$cdef -) || exit 1
+    echo $(( $(printf '%s\n' "$e" | tail -n1) ))
+}
+rot=$(addr JSP_CPC_ROTTBL_ADDR); btt=$(addr JSP_CPC_BTT_ADDR)     # one per assignment:
+dtt=$(addr JSP_CPC_DTT_ADDR); ftt=$(addr JSP_CPC_FTT_ADDR)        # set -e sees each failure
+layout="-DHARNESS_ROTTBL=$rot -DHARNESS_BTT=$btt -DHARNESS_DTT=$dtt -DHARNESS_FTT=$ftt"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 bd="$out/$name.src"
@@ -32,7 +43,7 @@ cp "$src"/*.asm "$src"/*.inc "$bd/lib/cpc/"
 cd "$bd"
 files=$(ls lib/cpc/*.asm)
 # shellcheck disable=SC2086
-LANG=C z88dk-z80asm -b -m -r0x1200 -I. -Ilib/cpc -DJSP_TARGET_CPC -D$def -D$cdef -DROTTBL_PHASES=$ph "$@" \
+LANG=C z88dk-z80asm -b -m -r0x1200 -I. -Ilib/cpc -DJSP_TARGET_CPC -D$def -D$cdef -DROTTBL_PHASES=$ph $layout "$@" \
     -o"$out/$name.bin" harness.asm $files
 # z80asm names the map after the first source file
 [ -f harness.map ] && mv harness.map "$out/$name.map"

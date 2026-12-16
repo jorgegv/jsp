@@ -395,23 +395,31 @@ ROTTBL 3584 B in Mode 2 (Mode 1 1536, Mode 0 512, FAST 0; in the IMASK modes
 the 256-byte `jsp_imask_tbl` follows it), BTT 4000 B, DTT and FTT 250 B
 each; no BAT.  These BTT/DTT/FTT sizes are those of Mode 2, and of every
 mode in the byte-cell model (80 columns); under the pixel-cell model Mode 1
-has BTT 2000 / DTT 125 / FTT 125 and Mode 0 1000 / 75 / 75, at the same
-addresses.  Block `A000-BFFF` (`lib/jsp_data.c`):
+has BTT 2000 / DTT 125 / FTT 125 and Mode 0 1000 / 75 / 75.  The block is
+packed for the built mode and cell model, from the top down
+(`include/jsp_config.h`, `JSP_CPC_*_ADDR`): rotation tables (256-aligned,
+ending at `BFFF`), DTT (ending where they start), FTT (one page below the
+DTT), BTT (ending where the FTT starts).  Mode 2, block `A066-BFFF`:
 
 | Range     | Contents                                                |
 |-----------|---------------------------------------------------------|
-| B200-BFFF | Rotation tables (Mode 2 size; smaller/empty per mode)   |
-| A200-B19F | Background Tiles Table, BTT (4000 B)                    |
-| A100-A1F9 | Dirty Tiles Table, DTT (250 bytes)                      |
-| A000-A0F9 | Foreground Tiles Table, FTT (250 bytes)                 |
-| below     | program code/data + stack (forced `REGISTER_SP=0xA000`) |
+| B200-BFFF | Rotation tables (3584 B)                                |
+| B106-B1FF | Dirty Tiles Table, DTT (250 bytes)                      |
+| B006-B0FF | Foreground Tiles Table, FTT (250 bytes)                 |
+| A066-B005 | Background Tiles Table, BTT (4000 B)                    |
+| below     | program code/data + stack (forced `REGISTER_SP=0xA066`) |
 
-The firmware's default stack would overlap the rotation tables, so the CPC
-build forces `REGISTER_SP=0xA000` (the stack grows down below the block).
+The block start per build is in `doc/CPC-USAGE.md` §8 (pixel-cell model:
+Mode 1 `B0B3`, Mode 0 `B8CD`).  The firmware's default stack would overlap the
+rotation tables, so the CPC build forces `REGISTER_SP` to the block start,
+`JSP_CPC_DATA_START` (the stack grows down below the block).  That stack is
+in the firmware's RAM in most builds, so the build also keeps interrupts
+disabled from the startup on (`CRT_ENABLE_EIDI=1`): the firmware's
+interrupt handler must not run on it.
 The test programs that run in cap32 keep both ROMs off (the code starts at `0x1200`, in the
-lower-ROM region).  The CPC redraw relies on two layout facts, checked at
-compile time in `lib/jsp_data.c`: the DTT lies in one 256-byte page, and the
-FTT has the DTT's low byte.
+lower-ROM region).  The CPC redraw relies on three layout facts, checked at
+compile time in `lib/jsp_data.c`: the DTT lies in one 256-byte page, the
+FTT has the DTT's low byte, and the rotation tables are 256-aligned.
 
 **Build / verify.**  `make cpc-run-test TEST=sprite
 MODE=<2|1|1_mono|0|2_fast|1_fast|0_fast|1_imask|0_imask>` builds one
