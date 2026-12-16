@@ -311,8 +311,11 @@ MUTANTS = [
     ('dc-kind-rot', 'jsp_draw_direct.asm', [(r'jp m,dc_load1_rot', 'jp p,dc_load1_rot', 1)], [A, '1:byte']),
     ('dc-tile', 'jsp_draw_direct.asm', [(r'add a,_jsp_btt % 256\n', 'add a,_jsp_btt % 256 + 2\n', 1)], [A, '1_imask:byte']),
     ('dc-tile-index', 'jsp_draw_direct.asm', [(r'(dc_mask:\n)\tadd hl,hl\n', r'\1', 1)], [A, '2_fast:byte']),
-    # (the carry of the low-byte add is never set while the BTT starts a page,
-    # 0xA200: dropping it would be an equivalent mutant)
+    # the carry of the tile address's low-byte add (the BTT does not start a
+    # page since #29: the block is packed per configuration)
+    ('dc-tile-carry', 'jsp_draw_direct.asm', [(r'adc a,_jsp_btt / 256', 'add a,_jsp_btt / 256', 1)], [A, '1_imask:byte']),
+    ('mono-tile-carry-b', 'jsp_draw_mono.asm', [(r'adc a,_jsp_btt / 256', 'add a,_jsp_btt / 256', 1)], ['1_mono:byte']),
+    ('mono-tile-carry-p', 'jsp_draw_mono.asm', [(r'adc a,_jsp_btt / 256', 'add a,_jsp_btt / 256', 2)], ['1_mono:pixel']),
     ('dc-tile-hi', 'jsp_draw_direct.asm', [(r'(\tld a,)h\n(\tadc a,_jsp_btt / 256)', r'\1l\n\2', 1)], [A, '2_fast:byte']),
     ('dc-m2nr-tile', 'jsp_draw_direct.asm', [(r'\tpop de(\t+; DE = background\n\tjp dk_mask2_n)', r'\tpop iy\n\tpush iy\n\tpop de\n\tinc de\1', 1)], [A, '2_fast:byte', '0_fast:byte']),
     ('dc-m2rot-tile', 'jsp_draw_direct.asm', [(r'(dc_mask2_rot:\n\tpush )de', r'\1hl', 1)], [A, '1:byte']),
@@ -621,8 +624,8 @@ def second_scan(out, src, msrc, cfg, kf, kind):
         p += 16
     m[s['_jsp_sprite_registry_count']] = SCAN_REG
     for i in range(c.dtt_bytes):
-        m[cpco.DTT + i] = sc.valid_mask(i)
-        m[cpco.FTT + i] = 0
+        m[c.dtt_addr + i] = sc.valid_mask(i)
+        m[c.ftt_addr + i] = 0
     ob, nb = cpco.with_code(m, pair.old), cpco.with_code(m, pair.new)
     pair.set_regs(random.Random(7), (ob, nb))
     oa, _ = cpco.run(ob, s['entry_redraw'], s['entry_halt'], pair.tmp, 'old')

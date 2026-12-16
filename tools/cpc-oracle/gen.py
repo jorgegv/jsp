@@ -16,7 +16,7 @@ Preconditions the generator keeps (the library relies on them):
 """
 import random
 
-from cpco import (Config, STRUCT_LO, STRUCT_HI, DATA_LO, DATA_HI, BTT, DTT, FTT, w16)
+from cpco import (Config, STRUCT_LO, STRUCT_HI, DATA_LO, DATA_HI, w16)
 
 KINDS = ['default', 'alldirty', 'sparse', 'nosprites', 'regfull', 'clipall', 'fg',
          'piled', 'aligned', 'edges', 'tall', 'wide', 'onecol', 'samerow', 'types',
@@ -277,10 +277,10 @@ class Scenario:
         self.clean_dtt()
         # BTT: every cell a tile pointer into the data area
         for i in range(c.cells):
-            self.put16(BTT + 2 * i, r.randint(DATA_LO, DATA_HI - c.cell_bytes - 8))
+            self.put16(c.btt_addr + 2 * i, r.randint(DATA_LO, DATA_HI - c.cell_bytes - 8))
         self.dirt()
         for i in range(c.dtt_bytes):
-            m[FTT + i] = self.bits(k.fg, i)
+            m[c.ftt_addr + i] = self.bits(k.fg, i)
 
     def valid_mask(self, i):
         """bits of DTT/FTT byte i that are cells"""
@@ -306,11 +306,11 @@ class Scenario:
             pr = p if r.random() < 0.7 else r.choice([0.05, 0.5, 1.0])
             for b in range(c.rowbytes):
                 i = row * c.rowbytes + b
-                m[DTT + i] |= self.bits(pr, i)
+                m[c.dtt_addr + i] |= self.bits(pr, i)
 
     def clean_dtt(self):
         for i in range(self.cfg.dtt_bytes):
-            self.mem[DTT + i] = 0
+            self.mem[self.cfg.dtt_addr + i] = 0
 
 
 def make(cfg, image, base, seed, kind):

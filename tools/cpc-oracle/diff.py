@@ -49,7 +49,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cpco
-from cpco import Config, Image, STACK_TOP, IX_MAGIC, AF2_MAGIC, DTT, SCREEN, w16
+from cpco import Config, Image, STACK_TOP, IX_MAGIC, AF2_MAGIC, SCREEN, w16
 import gen
 
 
@@ -114,7 +114,8 @@ class Pair:
             n = sum(1 for i in range(SCREEN, 0x10000) if oa[i] != na[i])
             first = next(i for i in range(SCREEN, 0x10000) if oa[i] != na[i])
             why.append('screen differs: %d bytes, first at %04X (old %02X new %02X)' % (n, first, oa[first], na[first]))
-        if oa[DTT:DTT + c.dtt_bytes] != na[DTT:DTT + c.dtt_bytes]:
+        d = c.dtt_addr
+        if oa[d:d + c.dtt_bytes] != na[d:d + c.dtt_bytes]:
             why.append('DTT differs')
         if op != 'redraw':
             so, sn = self.old.syms, self.new.syms
@@ -234,9 +235,9 @@ class Pair:
                 else:
                     m[a], m[a + 1] = v & 0xFF, v >> 8
             for i, v in enumerate(dirt):
-                m[DTT + i] |= v
+                m[self.cfg.dtt_addr + i] |= v
             for i, v in ftt:
-                m[cpco.FTT + i] = v
+                m[self.cfg.ftt_addr + i] = v
             if shorten:
                 m[sc.regcount] = m[sc.regcount] // 2
 
@@ -251,7 +252,7 @@ class Pair:
             op = rng.choice(['entry_move'] * 6 + ['entry_draw', 'entry_park'])
         if clipall or rng.random() < 0.5:   # a clean DTT: every cell the operation marks shows
             for m in mems:
-                m[DTT:DTT + c.dtt_bytes] = bytes(c.dtt_bytes)
+                m[c.dtt_addr:c.dtt_addr + c.dtt_bytes] = bytes(c.dtt_bytes)
         if sc.sprites and rng.random() < 0.8:
             sp = rng.choice(sc.sprites)
         else:

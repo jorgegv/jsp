@@ -13,7 +13,7 @@ STACK_LO = 0x4F00           # [STACK_LO, STACK_TOP) is the stack area
 IX_MAGIC = 0x1234
 AF2_MAGIC = 0x5AA5
 
-ROTTBL, BTT, DTT, FTT, SCREEN = 0xB200, 0xA200, 0xA100, 0xA000, 0xC000
+SCREEN = 0xC000
 
 # Where the generator puts what the library reaches through pointers: sprite
 # structs and clip rects, and sprite graphics and tiles (all of it random bytes
@@ -55,6 +55,13 @@ class Config:
         self.dtt_bytes = 25 * self.rowbytes
         self.cells = 25 * self.cols
         self.cell_bytes = 8 * self.colbytes
+        # the data block, packed per configuration (JSP_CPC_*_ADDR): rotation
+        # tables (+ the _IMASK LUT) ending at 0xBFFF, the DTT below them, the
+        # FTT a page below the DTT, the BTT below the FTT
+        self.rottbl_addr = 0xC000 - self.phases * 512 - (256 if self.imask else 0)
+        self.dtt_addr = self.rottbl_addr - self.dtt_bytes
+        self.ftt_addr = self.dtt_addr - 0x100
+        self.btt_addr = self.ftt_addr - 2 * self.cells
 
     def rottbl(self, mem, onebpp=False):
         """The rotation tables (and the _IMASK LUT) as jsp_init builds them.
@@ -72,10 +79,10 @@ class Config:
                     b = (v & (((0x0F >> (4 - i)) & 0x0F) * 0x11)) << (4 - i)
                 else:
                     a, b = ((256 * v) >> i) // 256, ((256 * v) >> i) % 256
-                mem[ROTTBL + 512 * (i - 1) + v] = a & 0xFF
-                mem[ROTTBL + 512 * (i - 1) + 256 + v] = b & 0xFF
+                mem[self.rottbl_addr + 512 * (i - 1) + v] = a & 0xFF
+                mem[self.rottbl_addr + 512 * (i - 1) + 256 + v] = b & 0xFF
         if self.imask:
-            t = ROTTBL + self.phases * 512
+            t = self.rottbl_addr + self.phases * 512
             for g in range(256):
                 if self.shift == 2:
                     mem[t + g] = ~(g | (g << 4) | (g >> 4)) & 0xFF
@@ -103,12 +110,15 @@ class Image:
         self.tail = ORG + len(self.code)               # [code_end, tail): smc + data + bss
         assert self.tail <= 0x30F0, 'image %s too big' % name
         self.regsize = s['REGSIZE']
+        for sym, a in (('_jsp_rottbl', cfg.rottbl_addr), ('_jsp_btt', cfg.btt_addr),
+                       ('_jsp_dtt', cfg.dtt_addr), ('_jsp_ftt', cfg.ftt_addr)):
+            assert s[sym] == a, 'image %s: %s at %04X, the configuration has it at %04X' % (name, sym, s[sym], a)
 
     def allowed(self, op):
         """Address ranges a call may change (besides what is compared)."""
         s, R, c = self.syms, self.regsize, self.cfg
         a = [(STACK_LO, STACK_TOP), (self.code_end, self.tail),
-             (DTT, DTT + c.dtt_bytes),
+             (c.dtt_addr, c.dtt_addr + c.dtt_bytes),
              (s['end_ix'], s['end_ix'] + 2), (s['end_sp'], s['end_sp'] + 2),
              (s['end_af2'], s['end_af2'] + 2), (s['ret_l'], s['ret_l'] + 1),
              (s['isr_count'], s['isr_count'] + 2), (0x0038, 0x003B)]
