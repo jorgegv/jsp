@@ -64,7 +64,7 @@ MUTANTS = [
     ('row-5x', 'jsp_redraw.asm', [(r'\tadd a,c(\t+; A = 5 \* row)', r'\tnop\1', 1)], [A, P1]),
     ('m0-row-first-byte', 'jsp_redraw.asm', [(r'sub JSP_GEOM_DTT_ROWBYTES-1\n', 'sub JSP_GEOM_DTT_ROWBYTES-2\n', 1)], [P0, '0_imask:pixel']),
     ('bg-btt-index', 'jsp_redraw.asm', [(r'(\tpush hl\n)\tadd hl,hl\n(\tld de,_jsp_btt)', r'\1\2', 1)], [A, P1]),
-    ('bg-scr-base', 'jsp_redraw.asm', [(r'or 0xC0\n(\tld h,a\t+; HL = the cell)', r'or 0xC1\n\1', 1)], [A, P1]),
+    ('bg-scr-base', 'jsp_redraw.asm', [(r'or JSP_CPC_SCREEN_BASE / 256\n(\tld h,a\t+; HL = the cell)', r'or JSP_CPC_SCREEN_BASE / 256 + 1\n\1', 1)], [A, P1]),
     # stage C5, X4: the unrolled background blit
     ('x4-bg-lines', 'jsp_redraw.asm', [(r'(MACRO RD_BG_COLUMN\n\t)REPT 7', r'\1REPT 6', 1)], [A, P1]),
     ('x4-bg-line-step', 'jsp_redraw.asm', [(r'ld bc,0x0800(\n\tREPT JSP_GEOM_COLBYTES-1)', r'ld bc,0x0700\1', 1)], [P1, P0]),
@@ -306,7 +306,7 @@ MUTANTS = [
     ('t10-second-col', 'jsp_covered.asm', [(r'(cc_second:\n\tld a,b\n)', r'\1\tinc a\n', 1)], [A, P1]),
     ('t10-second-first', 'jsp_covered.asm', [(r'(\tinc a\t+; ncols 0xFF: the end marker, no other one\n)\tpop hl', r'\1\tpop de', 1)], [A, P1]),
     ('dc-cell-col', 'jsp_draw_direct.asm', [(r'\tld b,0\n(\tadd hl,bc\t+; HL = cell = row \* COLS \+ col \(1999)', r'\tld b,1\n\1', 1)], [A, '1_fast:byte']),
-    ('dc-scr-base', 'jsp_draw_direct.asm', [(r'or 0xC0\n(\tld b,a\n\tld c,l\t+; BC = the cell)', r'or 0xC8\n\1', 1)], [A, '0_imask:byte']),
+    ('dc-scr-base', 'jsp_draw_direct.asm', [(r'or JSP_CPC_SCREEN_BASE / 256\n(\tld b,a\n\tld c,l\t+; BC = the cell)', r'or JSP_CPC_SCREEN_BASE / 256 + 8\n\1', 1)], [A, '0_imask:byte']),
     ('dc-kind-mask', 'jsp_draw_direct.asm', [(r'(add a,a\t+; carry = MASK2 / IMASK, sign = rotated\n\tIF CPC_MODE0_FAST.*\n\t)jp c,dc_mask', r'\1jp nc,dc_mask', 1)], ['2_fast:byte', A]),
     ('dc-kind-rot', 'jsp_draw_direct.asm', [(r'jp m,dc_load1_rot', 'jp p,dc_load1_rot', 1)], [A, '1:byte']),
     ('dc-tile', 'jsp_draw_direct.asm', [(r'add a,_jsp_btt % 256\n', 'add a,_jsp_btt % 256 + 2\n', 1)], [A, '1_imask:byte']),

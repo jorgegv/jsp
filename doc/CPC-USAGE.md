@@ -350,7 +350,7 @@ below 0xA066    your program + data; stack grows down from 0xA066
 
 The block is packed for the built mode and cell model (`include/jsp_config.h`,
 `JSP_CPC_*_ADDR`), from the top down: the rotation tables (and, in the
-`_IMASK` builds, the 256-byte mask table after them, at `0xBF00`), the DTT,
+`_IMASK` builds, the 256-byte mask table after them, at `0xBF00` with the default top), the DTT,
 the FTT one page below the DTT, then the BTT. The sizes per mode:
 
 - rotation tables: 3584 B in Mode 2, 1536 B in Mode 1 and MONO, 512 B in
@@ -387,6 +387,26 @@ expression, `$(( ... ))` in the shell evaluates it). Keep the stack modest:
 it grows down from the block start. There is no attribute table on the CPC:
 the `attr` arguments of `jsp_init`, `jsp_tile_put` and `jsp_clear_rect` are
 accepted and ignored.
+
+### Screen elsewhere than `0xC000`
+
+The screen base and the top of the block are build-time settings:
+
+- `JSP_CPC_SCREEN_BASE` (default `0xC000`, 16 KB aligned): where JSP draws.
+  Pass it to the compiler and to the assembler, with the same value:
+  `-DJSP_CPC_SCREEN_BASE=0x4000 -Ca-DJSP_CPC_SCREEN_BASE=0x4000`.
+- `JSP_CPC_DATA_TOP` (default: the screen base, 256-aligned): the block ends
+  just below it, so by default it moves with the screen. C only:
+  `-DJSP_CPC_DATA_TOP=<addr>`.
+
+Pass the same `-D`s to the preprocessor command above, as the block start
+follows them: with the screen at `0x4000`, the Mode 1 block is
+`0x30B3-0x3FFF`. JSP does not program the CRTC: pointing the display at the
+screen (CRTC register 12) and clearing it is up to the program, and so is
+keeping the program, its data and its stack out of the screen's 16 KB. In the
+repository `Makefile` these are `CPC_SCREEN_BASE=` and `CPC_DATA_TOP=`, and
+`make cpc-screenbase-check` runs the artifact, clip and screen tile
+regressions with the screen at `0x4000`.
 
 ---
 

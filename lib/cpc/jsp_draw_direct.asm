@@ -384,7 +384,7 @@ dc_single:
 	ld b,0
 	add hl,bc			; HL = cell = row * COLS + col (1999 at most)
 	ld a,h
-	or 0xC0
+	or JSP_CPC_SCREEN_BASE / 256
 	ld b,a
 	ld c,l				; BC = the cell's screen line 0
 	ld a,ixh
@@ -444,7 +444,7 @@ dc_top:
 	ld b,0
 	add hl,bc			; HL = cell = row * COLS + col
 	ld a,h
-	or 0xC0
+	or JSP_CPC_SCREEN_BASE / 256
 	ld b,a
 	ld c,l				; BC = the cell's screen line 0
 	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
@@ -836,7 +836,7 @@ dc_single_bg:
 	add hl,hl
 	ENDR				; cell << CELLSHIFT = row * 80 + B0
 	ld a,h
-	or 0xC0
+	or JSP_CPC_SCREEN_BASE / 256
 	ld h,a				; HL = the screen line 0 of byte column B0
 
 	;; the covered range

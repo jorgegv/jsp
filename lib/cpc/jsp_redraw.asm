@@ -561,7 +561,7 @@ rd_bg_cell:
 	add hl,hl
 	ENDR				; cell << CELLSHIFT = row * 80 + col * COLBYTES
 	ld a,h
-	or 0xC0
+	or JSP_CPC_SCREEN_BASE / 256
 	ld h,a				; HL = the cell's screen line 0 (below 0xC800)
 
 	IFDEF CPC_MODE1_MONO

@@ -38,7 +38,7 @@ jsp_draw_screen_tile_regs:	;; H = row, L = col, DE = src
 	add hl,hl		; cell index << log2(COLBYTES) = screen byte offset
 	ENDR
   ENDIF
-	ld de,0xC000
+	ld de,JSP_CPC_SCREEN_BASE
 	add hl,de		; HL = cell line-0 screen address
 	pop de			; DE = src
 

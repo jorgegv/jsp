@@ -19,6 +19,7 @@
 
 #include <stdint.h>
 #include "jsp.h"
+#include "cpc_screen_base.h"
 
 // pen-1 bytes of the mode: every pixel of a byte, and its leftmost pixel
 #if defined(CPC_MODE0) || defined(CPC_MODE0_FAST) || defined(CPC_MODE0_IMASK)
@@ -66,6 +67,7 @@ static uint8_t r, c, k, n;
 
 void main( void ) {
     cpc_setup();
+    cpc_screen_base_setup();
     jsp_init( tile_blank, 0 );
     jsp_redraw();
 

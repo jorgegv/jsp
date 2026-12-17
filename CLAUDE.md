@@ -87,7 +87,9 @@ make cpc-run-test TEST=demo          # Mode 2 sprite demo (bounces continuously)
 selects the byte-cell model (default `pixel`). `SHOT=0` skips the screenshot
 (build only). Further CPC targets (all listed by `make help`):
 - screenshot regressions: `cpc-artifact-check` (AE per mode), `cpc-clip-check`
-  (frame clip, both cell models), `cpc-scrtile-check` (`jsp_draw_screen_tile`);
+  (frame clip, both cell models), `cpc-scrtile-check` (`jsp_draw_screen_tile`),
+  `cpc-screenbase-check` (those three with the screen at `0x4000`:
+  `CPC_SCREEN_BASE=` / `CPC_DATA_TOP=`, doc/CPC-USAGE.md §8);
 - headless under `z88dk-ticks`: `cpc-stress` (PRNG scenario, per-step screen
   hashes vs `tests/refs/cpc/stress/*.trail`, every configuration),
   `cpc-stress-layouts` (the same at other link layouts), `cpc-oracle` (redraw

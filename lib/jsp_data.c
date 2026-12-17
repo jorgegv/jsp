@@ -25,9 +25,10 @@
 
 // Table base addresses, per target (doc/legacy/CPC-TARGET-PLAN.md §9).
 #ifdef JSP_TARGET_CPC
-    // CPC: the tables packed for the built mode and cell model just below the
-    // 0xC000 screen (full RAM, both ROMs off); layout in include/jsp_config.h.
-    // Largest case, Mode 2: block 0xA066-0xBFFF; program + stack live below.
+    // CPC: the tables packed for the built mode and cell model just below
+    // JSP_CPC_DATA_TOP (default: the screen base, 0xC000 by default; full RAM,
+    // both ROMs off); layout in include/jsp_config.h.  Largest case, Mode 2
+    // with the defaults: block 0xA066-0xBFFF; program + stack live below.
     //   ROTTBL 0xB200-0xBFFF  DTT 0xB106-0xB1FF  FTT 0xB006-0xB0FF
     //   BTT 0xA066-0xB005
     // No BAT: the CPC has no attribute RAM and never read it (X1,
@@ -92,7 +93,7 @@ __at( ROTTBL_ADDR ) uint8_t jsp_rottbl[ JSP_SHIFT_PHASES * 2 * 256 ];
 // Implicit-mask LUT (CPC _IMASK modes): graph byte -> derived mask byte (see
 // jsp_init_imask_tbl / JSP_IMASK).  256-aligned, just above the rotation
 // tables (they use SHIFT_PHASES*512 from ROTTBL_ADDR), in the last page below
-// the 0xC000 screen: 0xBF00 (include/jsp_config.h counts it in the block).
+// JSP_CPC_DATA_TOP: 0xBF00 by default (include/jsp_config.h counts it in the block).
 #if defined( CPC_MODE0_IMASK ) || defined( CPC_MODE1_IMASK )
   #define IMASK_TBL_ADDR ( ROTTBL_ADDR + JSP_SHIFT_PHASES * 2 * 256 )
 __at( IMASK_TBL_ADDR ) uint8_t jsp_imask_tbl[ 256 ];
