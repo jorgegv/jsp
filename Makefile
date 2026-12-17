@@ -573,14 +573,21 @@ zx-demos-max-sp1: $(DEMOS:%=$(BUILD_DIR)/democal_sp1_%.tap)
 # handler must never run on it: CRT_ENABLE_EIDI=1 keeps interrupts disabled
 # from the startup on (z88dk enables them before main by default).
 CPC_MODE	?= 2
+# Screen base (16 KB aligned) and top of the JSP data block (256-aligned):
+# empty = the defaults in include/jsp_config.h (0xC000, and the screen base).
+CPC_SCREEN_BASE	?=
+CPC_DATA_TOP	?=
+CPC_LAYOUT_DEFS	= $(if $(CPC_SCREEN_BASE),-DJSP_CPC_SCREEN_BASE=$(CPC_SCREEN_BASE)) \
+		  $(if $(CPC_DATA_TOP),-DJSP_CPC_DATA_TOP=$(CPC_DATA_TOP))
 HASH		:= \#
 # Empty when the preprocessor fails, and then CPC_CFLAGS stops the build.
 CPC_DATA_START	= $(shell e=$$(printf '$(HASH)include "jsp_config.h"\nJSP_CPC_DATA_START\n' \
-		  | $(HOSTCC) -E -P -x c -I$(INCLUDE_DIR) -DJSP_TARGET_CPC -DCPC_MODE$(CPC_MODE) \
+		  | $(HOSTCC) -E -P -x c -I$(INCLUDE_DIR) -DJSP_TARGET_CPC -DCPC_MODE$(CPC_MODE) $(CPC_LAYOUT_DEFS) \
 		    -DJSP_CELL_MODEL_$(if $(filter byte,$(JSP_CELL_MODEL)),BYTE,PIXEL) -) \
 		  && printf '0x%04X' $$(( $$(printf '%s\n' "$$e" | tail -n1) )))
 CPC_CFLAGS	= -DJSP_TARGET_CPC -Ca-DJSP_TARGET_CPC \
 		  -DCPC_MODE$(CPC_MODE) -Ca-DCPC_MODE$(CPC_MODE) \
+		  $(CPC_LAYOUT_DEFS) $(if $(CPC_SCREEN_BASE),-Ca-DJSP_CPC_SCREEN_BASE=$(CPC_SCREEN_BASE)) \
 		  -pragma-define:REGISTER_SP=$(or $(CPC_DATA_START),$(error CPC data block start not computed (CPC_MODE='$(CPC_MODE)', HOSTCC='$(HOSTCC)'))) \
 		  -pragma-define:CRT_ENABLE_EIDI=1 \
 		  -SO2 --max-allocs-per-node200000 -I$(INCLUDE_DIR) \
@@ -773,9 +780,16 @@ cpc-tests:
 	@$(MAKE) cpc-clip-check
 	@echo "== CPC: screen tile regression =="
 	@$(MAKE) cpc-scrtile-check
+	@echo "== CPC: screen base 0x4000 regression =="
+	@$(MAKE) cpc-screenbase-check
 	@echo "CPC tests complete."
 
 ## --- CPC maintenance / measurement targets -----------------------------------
+
+# The artifact, clip and screen tile regressions with the screen at 0x4000 (data block kept below 0xC000), against the same refs
+cpc-screenbase-check:
+	@fail=0; for t in cpc-artifact-check cpc-clip-check cpc-scrtile-check; do \
+		$(MAKE) $$t CPC_SCREEN_BASE=0x4000 CPC_DATA_TOP=0xC000 || fail=1; done; exit $$fail
 
 CPC_ARTIFACT_PAIRS = $(foreach m,$(CPC_ARTIFACT_MODES),$(m):$(m_artname_$(m)))
 # Build the 4 artifact disks, screenshot, compare to committed refs (AE; 0 = pass, any diff fails)

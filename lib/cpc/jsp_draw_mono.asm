@@ -466,7 +466,7 @@ dc_single:
 	ld b,0
 	add hl,bc			; HL = cell = row * COLS + col (1999 at most)
 	ld a,h
-	or 0xC0
+	or JSP_CPC_SCREEN_BASE / 256
 	ld b,a
 	ld c,l				; BC = the cell's screen line 0
 	bit 7,(ix+4)			; kind: LOAD1 does not read the background
@@ -502,7 +502,7 @@ dc_top:
 	ld b,0
 	add hl,bc			; HL = cell
 	ld a,h
-	or 0xC0
+	or JSP_CPC_SCREEN_BASE / 256
 	ld b,a
 	ld c,l				; BC = the cell's screen line 0
 	ld iy,cc_scratch		; IY = the background
@@ -566,7 +566,7 @@ dc_single:
 	pop hl
 	add hl,hl			; cell << 1 = row * 80 + B0
 	ld a,h
-	or 0xC0
+	or JSP_CPC_SCREEN_BASE / 256
 	ld b,a
 	ld c,l				; BC = the screen line 0 of byte column B0
 	inc e
@@ -613,7 +613,7 @@ dc_single_bg:
 	ld e,a				; E = j0 = B0 - c0, or 0xFF
 	add hl,hl			; cell << 1 = row * 80 + B0
 	ld a,h
-	or 0xC0
+	or JSP_CPC_SCREEN_BASE / 256
 	ld b,a
 	ld c,l				; BC = the screen line 0 of byte column B0
 	ld iy,cc_scratch		; IY = slot 0

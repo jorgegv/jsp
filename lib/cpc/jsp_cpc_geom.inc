@@ -97,3 +97,13 @@
 ;; 3rd DTT byte has 4 dead bits, so the redraw tracks the linear cell base
 ;; incrementally (+8 within a row, +COLS-(ROWBYTES-1)*8 at the row wrap).
 	defc JSP_GEOM_DTT_ROWPAD   = JSP_GEOM_DTT_ROWBYTES * 8 - JSP_GEOM_COLS
+
+;; --- Screen base (must mirror include/jsp_config.h) -------------------------
+;; The screen's address: 0xC000 unless the build sets another one with
+;; -Ca-DJSP_CPC_SCREEN_BASE=<addr> (and the same -D for the C side).  It must be
+;; 16 KB aligned: a cell's screen offset is below 0x800, so the kernels form its
+;; address by OR-ing the base's high byte into the offset's.
+	IFNDEF JSP_CPC_SCREEN_BASE
+	defc JSP_CPC_SCREEN_BASE = 0xC000
+	ENDIF
+	ASSERT ( JSP_CPC_SCREEN_BASE & 0x3FFF ) = 0

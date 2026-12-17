@@ -13,6 +13,7 @@
 
 #include <stdint.h>
 #include "jsp.h"
+#include "cpc_screen_base.h"
 
 // The sprite is 16x16 px in every mode (DEFINE_SPRITE derives rows/cols); only
 // the LOAD asset encoding differs per mode.
@@ -107,6 +108,7 @@ void main( void ) {
     uint8_t r, c;
 
     cpc_setup();
+    cpc_screen_base_setup();
     for ( r = 0; r < 32; r++ )
         lit_tile[ r ] = 0xFF;
     jsp_init( lit_tile, 0 );

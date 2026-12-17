@@ -132,9 +132,14 @@
 #define JSP_CELL_INDEX( row, col ) ( (uint16_t)( row ) * JSP_GRID_COLS + ( col ) )
 
 // -------------------------------------------------------------------------
+// CPC screen base: 0xC000 unless the build sets JSP_CPC_SCREEN_BASE (16 KB
+// aligned; pass the same value to the assembler: -Ca-DJSP_CPC_SCREEN_BASE=<addr>,
+// lib/cpc/jsp_cpc_geom.inc).
+//
 // CPC data block (lib/jsp_data.c), packed for the built mode and cell model
-// just below the 0xC000 screen, from the top down:
-//   rotation tables, then the _IMASK mask table: 256-aligned, end at 0xBFFF
+// just below JSP_CPC_DATA_TOP (256-aligned; default: the screen base), from
+// the top down:
+//   rotation tables, then the _IMASK mask table: 256-aligned, end at TOP - 1
 //   DTT: ends where the rotation tables start, so it lies in one page
 //   FTT: one page below the DTT (same low byte, as lib/cpc/jsp_redraw.asm needs)
 //   BTT: ends where the FTT starts
@@ -144,16 +149,31 @@
 // JSP_CPC_DATA_START with the host preprocessor and shell arithmetic.
 // -------------------------------------------------------------------------
 #ifdef JSP_TARGET_CPC
+  #ifndef JSP_CPC_SCREEN_BASE
+    #define JSP_CPC_SCREEN_BASE 0xC000
+  #endif
+  #if ( JSP_CPC_SCREEN_BASE ) & 0x3FFF
+    #error "JSP_CPC_SCREEN_BASE must be 16 KB aligned"
+  #endif
+  #ifndef JSP_CPC_DATA_TOP
+    #define JSP_CPC_DATA_TOP JSP_CPC_SCREEN_BASE
+  #endif
+  #if ( JSP_CPC_DATA_TOP ) & 0xFF
+    #error "JSP_CPC_DATA_TOP must be 256-aligned"
+  #endif
   #if defined( CPC_MODE0_IMASK ) || defined( CPC_MODE1_IMASK )
     #define JSP_CPC_IMASK_BYTES 256
   #else
     #define JSP_CPC_IMASK_BYTES 0
   #endif
-  #define JSP_CPC_ROTTBL_ADDR ( 0xC000 - JSP_SHIFT_PHASES * 2 * 256 - JSP_CPC_IMASK_BYTES )
+  #define JSP_CPC_ROTTBL_ADDR ( JSP_CPC_DATA_TOP - JSP_SHIFT_PHASES * 2 * 256 - JSP_CPC_IMASK_BYTES )
   #define JSP_CPC_DTT_ADDR    ( JSP_CPC_ROTTBL_ADDR - JSP_DTT_BYTES )
   #define JSP_CPC_FTT_ADDR    ( JSP_CPC_DTT_ADDR - 0x100 )
   #define JSP_CPC_BTT_ADDR    ( JSP_CPC_FTT_ADDR - JSP_GRID_CELLS * 2 )
   #define JSP_CPC_DATA_START  JSP_CPC_BTT_ADDR
+  #if JSP_CPC_DATA_TOP > JSP_CPC_SCREEN_BASE && JSP_CPC_DATA_START < JSP_CPC_SCREEN_BASE + 0x4000
+    #error "the JSP data block overlaps the screen (JSP_CPC_DATA_TOP / JSP_CPC_SCREEN_BASE)"
+  #endif
 #endif
 
 // -------------------------------------------------------------------------
