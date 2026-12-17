@@ -54,7 +54,7 @@ jsp_rowcolindex:
 ;; input:  D = row, E = col
 ;; return: HL = (row*COLS + col) / 8
 ;;           Model A: row*10 + col/8 (0..249)
-;; trashes A,DE,HL
+;; trashes A,C,HL (Model B) / A,DE,HL (Model A)
 ;; NOTE: Model B's Mode-0 row-aligned DTT (Phase 4) overrides this; for the flat
 ;; packed DTT (Model A, and Model-B M1/M2) the cell index >> 3 is the byte index.
 jsp_rowcolindex_dtt:
@@ -67,20 +67,23 @@ jsp_rowcolindex_dtt:
 	srl a
 	srl a
 	srl a			; A = col / 8
-	ld c,a			; C = col/8 (saved across the row-multiply)
-	ld hl,0			; HL = row * ROWBYTES (repeated add; row <= 24)
-	ld a,d
-	or a
-	jr z,rcd_norow
-	ld b,a
-	ld de,JSP_GEOM_DTT_ROWBYTES
-rcd_addrow:
-	add hl,de
-	djnz rcd_addrow
-rcd_norow:
-	ld e,c			; DE = col/8
-	ld d,0
-	add hl,de		; HL = row*ROWBYTES + col/8
+	ld c,a			; C = col/8
+	ld a,d			; A = row (0-24); row * ROWBYTES is 240 at most
+	ASSERT JSP_GEOM_DTT_ROWBYTES = 3 || JSP_GEOM_DTT_ROWBYTES = 5 || JSP_GEOM_DTT_ROWBYTES = 10
+  IF JSP_GEOM_DTT_ROWBYTES = 3
+	add a,a
+	add a,d			; A = 3 * row
+  ELSE
+	add a,a
+	add a,a
+	add a,d			; A = 5 * row
+   IF JSP_GEOM_DTT_ROWBYTES = 10
+	add a,a			; A = 10 * row
+   ENDIF
+  ENDIF
+	add a,c			; + col/8 (249 at most)
+	ld l,a
+	ld h,0			; HL = row*ROWBYTES + col/8
 	ret
   ELSE
 	ld a,e
