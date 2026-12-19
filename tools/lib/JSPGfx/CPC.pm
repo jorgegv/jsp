@@ -129,11 +129,13 @@ sub nearest_cpc_ink {
 }
 
 # Graphic + mask byte for cell (col,row), sub-column $sub, scanline $line, built
-# from the per-pixel pen grid.  Plane q of cell-pixel cp sits at bit (7-cp)-q*ppc
-# (matches the engine's m0_cell / the rotating kernels); a transparent pixel sets
+# from the per-pixel pen grid.  Plane q of cell-pixel cp sits at bit
+# (7-cp)-$plane_off[q] (the Gate Array layout: Mode 1 pixel 0 pen bits 0,1 at
+# 7,3; Mode 0 pixel 0 pen bits 0,1,2,3 at 7,3,5,1); a transparent pixel sets
 # every plane in the mask so the AND keeps the background.  For 2-colour input
 # (pen 1 = foreground) only plane 0 is ever set, so the bytes are identical to
 # the previous graph_sub/mask_sub output.
+my @plane_off = (0, 4, 2, 6);
 sub cell_bytes {
     my ($col, $row, $sub, $line) = @_;
     my $y  = $row * 8 + $line;
@@ -142,11 +144,11 @@ sub cell_bytes {
     foreach my $cp (0 .. $ppc - 1) {
         my $x = $xb + $cp;
         if ($TRANSP[$y][$x]) {
-            foreach my $q (0 .. $nplanes - 1) { $m |= 1 << ((7 - $cp) - $q * $ppc); }
+            foreach my $q (0 .. $nplanes - 1) { $m |= 1 << ((7 - $cp) - $plane_off[$q]); }
         } else {
             my $pen = $PEN[$y][$x];
             foreach my $q (0 .. $nplanes - 1) {
-                $g |= 1 << ((7 - $cp) - $q * $ppc) if ($pen >> $q) & 1;
+                $g |= 1 << ((7 - $cp) - $plane_off[$q]) if ($pen >> $q) & 1;
             }
         }
     }
@@ -247,7 +249,7 @@ sub run {
     # Each 8-px ZX source column splits into $subcols Mode-N cells of $ppc pixels:
     #   Mode 1 = 4 px/byte -> 2 cells;  Mode 0 = 2 px/byte -> 4 cells.
     # The CPC byte interleaves $nplanes planes; cell-pixel cp's plane q bit sits at
-    # (7-cp) - q*$ppc.  For 2-colour (pen 0/1) art only plane 0 (pen 1) is set;
+    # (7-cp) - $plane_off[q] (see cell_bytes).  For 2-colour (pen 0/1) art only plane 0 (pen 1) is set;
     # a transparent mask pixel sets ALL planes (so the AND keeps the background).
     $ppc     = ($opt_mode == 1) ? 4 : 2;
     $subcols = 8 / $ppc;                  # cells per 8-px source column (2 or 4)

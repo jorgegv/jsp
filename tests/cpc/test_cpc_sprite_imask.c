@@ -34,12 +34,12 @@
   extern uint8_t test_sprite_imask_m0_pixels[];
   #define BALL      test_sprite_imask_m0_pixels
   #define BALLTYPE  JSP_TYPE_IMASK
-  #define BG_BYTE   0x30             // pen 2 (plane1 across 2 px = bits 5,4)
+  #define BG_BYTE   0x0c             // pen 2 (pen bit 1 of both px = bits 3,2)
 #elif defined( CPC_MODE0 )          // reference build (MASK2, same art)
   extern uint8_t test_sprite_mask2_m0_pixels[];
   #define BALL      test_sprite_mask2_m0_pixels
   #define BALLTYPE  JSP_TYPE_MASK2
-  #define BG_BYTE   0x30
+  #define BG_BYTE   0x0c
 #else
   #error "test_cpc_sprite_imask: build with CPC_MODE0/1 or CPC_MODE0/1_IMASK"
 #endif

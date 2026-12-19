@@ -74,15 +74,13 @@ static uint8_t corner_tile[16][8];
 static uint8_t tile_black[8] = { 0,0,0,0,0,0,0,0 };
 #endif
 
-// Mode-0 byte with pixel 0 = pen p0, pixel 1 = pen p1.  Plane q of cell-pixel cp
-// sits at bit (7-cp) - 2q: px0 -> bits 7,5,3,1 ; px1 -> bits 6,4,2,0.
+// Mode-0 byte with pixel 0 = pen p0, pixel 1 = pen p1.  Gate Array layout: pen
+// bits 0,1,2,3 of px0 -> bits 7,3,5,1 ; of px1 -> bits 6,2,4,0.
+static uint8_t m0_px0( uint8_t p ) __z88dk_fastcall {
+    return ( ( p & 1 ) << 7 ) | ( ( p & 2 ) << 2 ) | ( ( p & 4 ) << 3 ) | ( ( p & 8 ) >> 2 );
+}
 static uint8_t m0_cell( uint8_t p0, uint8_t p1 ) {
-    uint8_t b = 0, q;
-    for ( q = 0; q < 4; q++ ) {
-        if ( p0 & ( 1 << q ) ) b |= ( 1 << ( 7 - 2 * q ) );
-        if ( p1 & ( 1 << q ) ) b |= ( 1 << ( 6 - 2 * q ) );
-    }
-    return b;
+    return m0_px0( p0 ) | ( m0_px0( p1 ) >> 1 );
 }
 
 // Set Mode 0 + program all 16 pens straight from the multicolour ball's emitted
