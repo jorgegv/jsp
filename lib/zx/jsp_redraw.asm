@@ -115,6 +115,8 @@
 	public rd_smc_scr_hi
 	public rd_smc_attr_hi
 	public rd_smc_bat_hi
+	;; and, declared at their labels, the hot internal entry points: map-based
+	;; profilers book an address under the public label at or below it
 
 	defc ZXF_SIZE = 16		; sizeof( struct jsp_zx_frame ), asserted in lib/jsp_composite.c
 
@@ -175,6 +177,7 @@ rd_walk_mode:
 ;; last row wraps L to 0, which ends the walk.
 ;; (Section smc_user: the jump to a dirty row is patched by jsp_redraw.)
 	section smc_user
+	public rd_walk
 rd_walk:
 	ld a,(hl)
 	inc l
@@ -202,6 +205,7 @@ rd_walk_next:
 ;; high bytes (the cell with one sprite is not used in such a frame), then
 ;; the row's bytes, all through the background loop (rd_byte_mode and
 ;; rd_bg_tail are set to it for the whole redraw).
+	public rd_walk_bg
 rd_walk_bg:
 	ld a,l
 	and 0xF8			; the row pair, as in rd_walk_dirty
@@ -263,6 +267,7 @@ rd_smc_pair_bg:
 ;; is the operand of rd_smc_pair, which jsp_redraw clears.
 ;;
 ;;     if ( ( row & ~1 ) != pair ) { pair = row & ~1; ...set the four... }
+	public rd_walk_dirty
 rd_walk_dirty:
 	ld a,l
 	and 0xF8			; the row pair: 8 DTT bytes
@@ -315,6 +320,7 @@ rd_smc_next:
 					; listed one (0: none)
 rd_smc_map:
 	jp z,rd_map_build		; patched: rd_map_build, then rd_map_look
+	public rd_list_build
 rd_list_build:
 	ld a,(_jsp_frame_count)
 	exx
@@ -446,6 +452,7 @@ rd_list_end:
 	ld de,rd_spr1_bits
 	ld (rd_bg_tail+1),de
 	jp rd_row_bytes
+	public rd_list_moden
 rd_list_moden:
 	;; more than RD_DJ_MAX records: the loop of a list where two records
 	;; share a column, without the test (it costs about 100 T per pair of
@@ -564,6 +571,7 @@ rd_row_bytes:
 ;;         e->rowgraph += ( e->kind & 0x80 ) ? 16 : 8;
 ;;     }
 ;;     if ( --left ) next = L + 4; else next = 0;
+	public rd_list_reuse
 rd_list_reuse:
 	exx
 	ld hl,_jsp_zx_row_list
@@ -622,6 +630,7 @@ rd_reuse_end:
 ;; and for every dirty row r right below a listed or reused one:
 ;;
 ;;     if ( rd_chg[ r ] == gen ) build the list; else reuse it;
+	public rd_map_build
 rd_map_build:
 	exx
 	ld hl,rd_smc_gen+1
@@ -693,6 +702,7 @@ rd_smc_gen:
 ;;   - rd_bg_tail: the loop a finished background cell goes back to
 ;;     (as rd_byte_mode, and by rd_split_fg around its foreground cells)
 	section smc_user
+	public rd_byte
 rd_byte:
 	ld (hl),0			; consumed: the DTT is cleared as it is walked
 	push hl				; DTT pointer: the cell code uses HL
@@ -705,6 +715,7 @@ rd_byte:
 rd_byte_mode:
 	jp rd_bg_bits			; patched: rd_bg_bits, rd_split1 or rd_splitn
 
+	public rd_bg_next
 rd_bg_next:
 	inc b
 rd_bg_bits:
@@ -772,6 +783,7 @@ rd_bg_tail:
 ;; for 0 before its loop, and B restarts from the first cell for the second
 ;; one.  Two entries, one per sprite loop: rd_split1 for a row with one
 ;; record in its list, rd_splitn for a row with more.
+	public rd_split1
 rd_split1:
 	ld a,l
 	sub _jsp_dtt - _jsp_ftt
@@ -781,6 +793,7 @@ rd_split1:
 	jp z,rd_spr1_bits		; none: the whole byte through the sprite loop
 	ld hl,rd_spr1_bits
 	jp rd_split_fg
+	public rd_splitn
 rd_splitn:
 	ld a,l
 	sub _jsp_dtt - _jsp_ftt
@@ -841,6 +854,7 @@ rd_split_fgloop:
 ;;     else single_sprite_cell( row, col, rec[ 2 ] << 8 | rec[ 3 ], L0 - rec[ 0 ] );
 rd_sprd_next:
 	inc b
+	public rd_sprd_bits
 rd_sprd_bits:
 	srl c				; CY = dirty?
 	jp nc,rd_sprd_next
