@@ -58,6 +58,8 @@ make zx-tests                     # Build + run every ZX test headless in JNEXT,
 make build/test_NAME.tap          # Build a single ZX test
 make zx-run-test TEST=test_NAME   # Build and launch a single ZX test in FUSE
 make zx-stress                    # Stress scenario: hash the display after every redraw, diff vs tests/refs/zx/test_stress.trail
+make zx-rect-equiv                # jsp_clear_rect / jsp_tile_put / jsp_draw_background_tile vs the former per-cell C (tables + screen)
+make zx-bench-enter               # exact T-states of a full-screen enter (clear_rect, tile_put per cell, redraw)
 ```
 
 Available ZX tests: `test_dtt`, `test_btt_contents`, `test_btt_redraw`, `test_sprite_draw`, `test_sprite_move`, `test_pool_and_colour`, `test_tiles_and_print`, `test_foreground_tiles`, `test_redraw_bench`, `test_clear_rect_tiles`, `test_artifact`, `test_registry_limit`, `test_aligned_attr`, `test_sprite_clip`, `test_attr_bounds`, `test_stress`.
@@ -92,7 +94,9 @@ selects the byte-cell model (default `pixel`). `SHOT=0` skips the screenshot
   `CPC_SCREEN_BASE=` / `CPC_DATA_TOP=`, doc/CPC-USAGE.md §8);
 - headless under `z88dk-ticks`: `cpc-stress` (PRNG scenario, per-step screen
   hashes vs `tests/refs/cpc/stress/*.trail`, every configuration),
-  `cpc-stress-layouts` (the same at other link layouts), `cpc-oracle` (redraw
+  `cpc-stress-layouts` (the same at other link layouts), `cpc-rect-equiv`
+  (`jsp_clear_rect` / `jsp_tile_put` vs the former per-cell C), `cpc-bench-enter`
+  (T-states of a full-screen enter), `cpc-oracle` (redraw
   and deferred ops vs an older `lib/cpc`), `cpc-oracle-mutants` (the oracle
   catches every planted bug), `cpc-bench-profile` (T-state profile of the
   benchmark), `cpc-bench-all` (the benchmark in every configuration);
@@ -182,6 +186,7 @@ the startup on (`CRT_ENABLE_EIDI=1`: the stack is in the firmware's RAM). See th
 - `lib/zx/jsp_sprite_defer.asm` — Deferred draw/move/park and DTT rectangle marking (assembly)
 - `lib/jsp_sprite_c.c` — Sprite registry, type and frame wrappers of the deferred ops, clip rectangle
 - `lib/jsp_tile.c` — Background/foreground tile placement (deferred)
+- `lib/jsp_bgtile.asm` — `jsp_draw_background_tile` / `jsp_tile_put` (a cell's BTT entry, FTT and DTT bits in one pass) and `jsp_clear_rect` (a rect by row runs and byte masks) (assembly)
 - `lib/jsp_color.c` — `jsp_apply_sprite_color()`: writes sprite attributes, skipping FTT-protected cells
 - `lib/jsp_pool.c` — Dynamic sprite allocation
 - `lib/jsp_init.c` — Engine initialization

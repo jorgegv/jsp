@@ -12,12 +12,8 @@
 //   - foreground cells: painted from BTT, never composited over
 ///////////////////////////////////////////////////////////
 
-// draw 8x8 tile to BTT (clears foreground flag, marks cell dirty)
-void jsp_draw_background_tile( uint8_t row, uint8_t col, uint8_t *pix ) {
-    jsp_btt[ JSP_CELL_INDEX( row, col ) ] = pix;
-    jsp_ftt_mark_bg( row, col );
-    jsp_dtt_mark_dirty( row, col );
-}
+// jsp_draw_background_tile(): draw 8x8 tile to BTT (clears foreground flag,
+// marks cell dirty) is in lib/jsp_bgtile.asm
 
 // restores default background (clears foreground flag, marks cell dirty)
 void jsp_delete_background_tile( uint8_t row, uint8_t col ) {
