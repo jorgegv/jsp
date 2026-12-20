@@ -14,12 +14,14 @@
 #   zx-bench[-mask2]         JSP redraw benchmarks (headless JNEXT)
 #   zx-bench-sp1[-mask2]     SP1 comparison benchmarks
 #   zx-bench[-sp1]-profile   T-state profile of a benchmark's sprite phase
+#   zx-bench-enter           exact T-states of a full-screen enter (clear_rect, tile_put, redraw)
 #   zx-demos                 build the four showcase demos (most sprites at 50/25 fps)
 #   zx-run-demo  DEMO=…      build + launch one showcase demo in FUSE
 #   zx-demos-max[-sp1]       measure the sprite counts the showcase demos can hold (JSP / SP1)
 #   cpc-tests                build every CPC test + run the CPC regressions
 #   cpc-run-test TEST=… [MODE=…]   build + screenshot ONE CPC test
 #   cpc-bench-profile / cpc-bench-all   CPC benchmark T-states + profile under z88dk-ticks
+#   cpc-bench-enter          CPC full-screen enter T-states under z88dk-ticks
 #   cpc-stress[-layouts]     CPC stress scenario under z88dk-ticks, per-step hashes vs the baseline trails
 #   cpc-oracle[-mutants]     CPC differential old-vs-new oracle under z88dk-ticks (+ its planted-bug check)
 #
@@ -85,9 +87,9 @@ MAKEFLAGS 	+= --no-print-directory -j4
 
 .PHONY: help default build build-zx clean zx-run zx-run-jnext zx-profile zx-stress zx-stress-layouts \
 	zx-tests zx-run-test zx-bench zx-bench-mask2 zx-bench-sp1 zx-bench-sp1-mask2 \
-	zx-bench-profile zx-bench-sp1-profile zx-demos zx-run-demo zx-demos-max zx-demos-max-sp1 \
+	zx-bench-profile zx-bench-sp1-profile zx-bench-enter zx-rect-equiv zx-demos zx-run-demo zx-demos-max zx-demos-max-sp1 \
 	cpc-tests cpc-run-test cpc-artifact-check cpc-clip-check cpc-scrtile-check cpc-perf-matrix cpc-cell-model-archive \
-	cpc-bench-profile cpc-bench-all cpc-stress cpc-stress-one cpc-stress-layouts \
+	cpc-bench-profile cpc-bench-all cpc-bench-enter cpc-rect-equiv cpc-rect-equiv-one cpc-stress cpc-stress-one cpc-stress-layouts \
 	cpc-oracle cpc-oracle-mutants
 
 ## Self-documenting help — `make` with no target lists every target that has a
@@ -252,6 +254,8 @@ zx-tests: $(ZX_REGRESSION_TAPS)
 	done; \
 	if [ $$fail -eq 0 ]; then echo "ZX regression: all pass"; \
 	else echo "ZX regression: FAILURES"; exit 1; fi
+	@echo "== ZX: jsp_clear_rect / jsp_tile_put equivalence =="
+	@$(MAKE) zx-rect-equiv
 
 ## Pattern rule: compile test + all lib sources in one zcc invocation
 $(BUILD_DIR)/%.tap: $(ZXTEST_DIR)/%.c $(LIB_SRCS) | $(BUILD_STAMP)
@@ -463,6 +467,26 @@ zx-bench-profile: $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM) | $(BUILD_STAMP)
 		$(ZXTEST_DIR)/test_redraw_bench.c $(LIB_SRCS) $(SPRITE_MASK2_ASM) $(SPRITE_LOAD1_ASM) \
 		-o $(BUILD_DIR)/prof_jsp.bin -create-app
 	$(call prof_run,prof_jsp)
+
+# jsp_clear_rect / jsp_tile_put / jsp_draw_background_tile vs the former per-cell C (tables + screen), headless JNEXT
+zx-rect-equiv: $(BUILD_DIR)/test_rect_equiv.tap
+	r=$$($(JNEXT) --headless --machine $(JNEXT_MACHINE) $(JNEXT_SDARG) \
+		--load $< --map $(BUILD_DIR)/test_rect_equiv.map --script tools/zx-rect-equiv.jds \
+		--magic-port 0x00FF --magic-port-mode ascii \
+		--delayed-automatic-exit-frames 30000 2>&1 | grep -a '^RECTEQ'); \
+	echo "  ZX: $${r:-RECTEQ FAIL no result}"; \
+	case "$$r" in "RECTEQ PASS"*) ;; *) exit 1;; esac
+
+$(BUILD_DIR)/test_rect_equiv.tap: $(TESTS_DIR)/test_rect_equiv.c $(LIB_SRCS) | $(BUILD_STAMP)
+	echo Building $@...
+	$(ZCC) $(CFLAGS) $(LDFLAGS) $^ -o $(@:.tap=.bin) -create-app
+
+# Exact T-states of a full-screen enter: jsp_clear_rect, jsp_tile_put per cell, jsp_redraw
+zx-bench-enter: $(BUILD_DIR)/bench_enter.tap
+	$(JNEXT) --headless --machine $(JNEXT_MACHINE) $(JNEXT_SDARG) \
+		--load $< --map $(BUILD_DIR)/bench_enter.map \
+		--script tools/zx-bench-enter.jds \
+		--delayed-automatic-exit-frames 3000 2>&1 | grep -o 'ENTER .*'
 
 # T-state profile of the SP1 benchmark's sprite phase (MASK2=1: all-MASK2 sprites)
 zx-bench-sp1-profile: | $(BUILD_STAMP)
@@ -787,6 +811,8 @@ cpc-tests:
 	@$(MAKE) cpc-scrtile-check
 	@echo "== CPC: screen base 0x4000 regression =="
 	@$(MAKE) cpc-screenbase-check
+	@echo "== CPC: jsp_clear_rect / jsp_tile_put equivalence =="
+	@$(MAKE) cpc-rect-equiv
 	@echo "CPC tests complete."
 
 ## --- CPC maintenance / measurement targets -----------------------------------
@@ -903,6 +929,41 @@ cpc-bench-profile: $(ALL_CPC_ASSETS) | $(BUILD_STAMP)
 		$(CPCTEST_DIR)/bench_cpc.c $(m_mask_$(MODE)) $(m_load_$(MODE)) $(CPC_LIB_SRCS) \
 		-o $(CPC_TICKS_DIR)/$(CPC_BENCH_NAME).bin -m
 	tools/cpc-bench-profile.sh $(CPC_TICKS_DIR)/$(CPC_BENCH_NAME) $(if $(SUMMARY),-s) $(PROF_OPTS)
+
+# Exact T-states of a full-screen enter under z88dk-ticks (MODE=<token>, JSP_CELL_MODEL=pixel|byte): jsp_clear_rect, jsp_tile_put per cell, jsp_redraw
+cpc-bench-enter: CPC_MODE := $(m_def_$(MODE))
+cpc-bench-enter: | $(BUILD_STAMP)
+	[ -n "$(CPC_MODE)" ] || { echo "invalid MODE='$(MODE)'; pick: $(CPC_SPRITE_MODES)"; exit 1; }
+	mkdir -p $(CPC_TICKS_DIR)
+	zcc +cpc -compiler=sdcc $(CPC_CFLAGS) -crt0=$(CPC_TICKS_CRT0) \
+		$(CPCTEST_DIR)/bench_cpc_enter.c $(CPC_LIB_SRCS) \
+		-o $(CPC_TICKS_DIR)/enter_$(MODE)_$(JSP_CELL_MODEL).bin -m
+	b=$(CPC_TICKS_DIR)/enter_$(MODE)_$(JSP_CELL_MODEL); t() { z88dk-ticks -x $$b.map -l 0x1200 \
+		-start $$1 -end $$2 -counter 4000000000 $$b.bin </dev/null | tail -n1; }; \
+	c=$$(t _enter_m0 _enter_m1); p=$$(t _enter_m1 _enter_m2); r=$$(t _enter_m2 _enter_m3); \
+	echo "CPCENTER MODE=$(MODE) $(JSP_CELL_MODEL) clear_rect=$$c tile_put=$$p redraw=$$r total=$$((c + p + r))"
+
+## tests/test_rect_equiv.c: one configuration per DTT/FTT row geometry (Mode 0 /
+## 1 / 2 pixel-cell, the byte-cell model) plus MONO and IMASK
+RECT_EQUIV_CONFIGS ?= 0:pixel 1:pixel 2:pixel 1_mono:pixel 1_imask:pixel 1:byte
+
+# jsp_clear_rect / jsp_tile_put / jsp_draw_background_tile vs the former per-cell C (tables + screen), under z88dk-ticks (RECT_EQUIV_CONFIGS="<mode>:<cell model> ...")
+cpc-rect-equiv:
+	@fail=0; for c in $(RECT_EQUIV_CONFIGS); do m=$${c%%:*}; cm=$${c##*:}; \
+		$(MAKE) cpc-rect-equiv-one MODE=$$m JSP_CELL_MODEL=$$cm || fail=1; \
+	done; exit $$fail
+
+cpc-rect-equiv-one: CPC_MODE := $(m_def_$(MODE))
+cpc-rect-equiv-one: | $(BUILD_STAMP)
+	[ -n "$(CPC_MODE)" ] || { echo "invalid MODE='$(MODE)'; pick: $(CPC_SPRITE_MODES)"; exit 1; }
+	mkdir -p $(CPC_TICKS_DIR)
+	zcc +cpc -compiler=sdcc $(CPC_CFLAGS) -crt0=$(CPC_TICKS_CRT0) \
+		$(TESTS_DIR)/test_rect_equiv.c $(CPC_LIB_SRCS) \
+		-o $(CPC_TICKS_DIR)/rect_equiv_$(MODE)_$(JSP_CELL_MODEL).bin -m
+	b=$(CPC_TICKS_DIR)/rect_equiv_$(MODE)_$(JSP_CELL_MODEL); \
+	r=$$(z88dk-ticks -x $$b.map -l 0x1200 -iochar 35 -end ticks_exit -counter 4000000000 $$b.bin </dev/null | grep -a '^RECTEQ'); \
+	echo "  MODE=$(MODE) $(JSP_CELL_MODEL): $${r:-RECTEQ FAIL no result}"; \
+	case "$$r" in "RECTEQ PASS"*) ;; *) exit 1;; esac
 
 # The CPC benchmark in every configuration, both workloads: one summary line each (T per iteration, NOPs, full redraw, image size)
 cpc-bench-all:
