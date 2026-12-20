@@ -735,6 +735,9 @@ cpc-run-test: $(ALL_CPC_ASSETS) | $(BUILD_STAMP)
 			-o $(BUILD_DIR)/imask_test_$(MODE) $(CPCTEST_DIR)/imask_test.c; \
 		$(BUILD_DIR)/imask_test_$(MODE); \
 		exit 0 ;; \
+	gfxgen) \
+		perl $(CPCTEST_DIR)/gfxgen_mode0_test.pl $(BUILD_DIR); \
+		exit 0 ;; \
 	tiles) \
 		echo "CPC default tile table unit test [MODE=$(MODE)]..."; \
 		$(HOSTCC) -O2 -Wall -Wno-int-to-pointer-cast -DJSP_TARGET_CPC -DCPC_MODE$(CPC_MODE) \
@@ -774,6 +777,8 @@ cpc-tests:
 	@for m in $(CPC_IMASK_MODES); do $(MAKE) cpc-run-test TEST=imask MODE=$$m || exit 1; done
 	@echo "== CPC: default tile table host unit test =="
 	@$(MAKE) cpc-run-test TEST=tiles
+	@echo "== CPC: gfxgen Mode 0 pen layout host unit test =="
+	@$(MAKE) cpc-run-test TEST=gfxgen
 	@echo "== CPC: bottom-line artifact regression =="
 	@$(MAKE) cpc-artifact-check
 	@echo "== CPC: frame clip regression =="

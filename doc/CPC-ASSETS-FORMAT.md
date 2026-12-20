@@ -359,9 +359,10 @@ two-nibble-plane and need no expansion.)
   `cs = 8/16`, same columns-major + pre-rows + (rows+1) layout as §1.
 - **Pixel encoding:** the CPC Mode-0 byte holds 2 pixels with the four bit-planes
   interleaved.  Pixel 0 (left) occupies the odd bit positions {7,5,3,1}, pixel 1
-  (right) the even {6,4,2,0}; cell-pixel `cp`'s plane `q` bit is `(7-cp) - q*ppc`
-  (plane stride = `ppb` = 2).  Each 8-px ZX source column → **4 Mode-0 cells**
-  (2 px each), so a 16-px-wide sprite is `cols = 8`.  For 2-colour art only
+  (right) the even {6,4,2,0}; in the Gate Array's order, pixel 0's pen bits
+  0,1,2,3 are at bits 7,3,5,1 and pixel 1's at bits 6,2,4,0 (cell-pixel `cp`'s
+  plane `q` bit is `(7-cp) - {0,4,2,6}[q]`).  Each 8-px ZX source column →
+  **4 Mode-0 cells** (2 px each), so a 16-px-wide sprite is `cols = 8`.  For 2-colour art only
   plane 0 (pen 1) is set; `--multicolor` uses all 16 pens (the 4 planes carry the
   per-pixel pen bits) and can emit the matching palette.
 - **Shift (single phase):** `in = (src & 0xAA) >> 1`, `carry = (src & 0x55) << 1`
