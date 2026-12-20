@@ -1,0 +1,34 @@
+; zx-bench-enter.jds - exact T-states of a screen enter (make zx-bench-enter).
+;
+; Hooks the phase markers of tests/zx/bench_enter.c (interrupts disabled) and
+; prints the T-states of the last enter's three phases: jsp_clear_rect, the
+; jsp_tile_put of every cell, jsp_redraw.
+; CYCLE counts 28 MHz master cycles: 8 per T-state on the 3.5 MHz machines.
+
+var t0 = 0
+var clr = 0
+var put = 0
+var red = 0
+
+on execute @_enter_m0 do
+    set t0 = CYCLE
+end
+
+on execute @_enter_m1 do
+    set clr = (CYCLE - t0) / 8
+    set t0 = CYCLE
+end
+
+on execute @_enter_m2 do
+    set put = (CYCLE - t0) / 8
+    set t0 = CYCLE
+end
+
+on execute @_enter_m3 do
+    set red = (CYCLE - t0) / 8
+end
+
+on execute @_enter_end do
+    log "ENTER clear_rect=${clr} tile_put=${put} redraw=${red} total=${clr + put + red}"
+    exit 0
+end

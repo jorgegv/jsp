@@ -1,0 +1,6 @@
+; zx-rect-equiv.jds - ends the run of tests/test_rect_equiv.c (make zx-rect-equiv)
+; when the program has printed its result line on the magic port.
+
+on execute @_rect_equiv_end do
+    exit 0
+end
