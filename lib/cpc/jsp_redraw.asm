@@ -102,6 +102,8 @@
 	extern cc_second_go
 	extern dc_single		; (lib/cpc/jsp_draw_direct.asm; MONO: jsp_draw_mono.asm)
 	public rd_list_end
+	;; and, declared at their labels, the hot internal entry points: map-based
+	;; profilers book an address under the public label at or below it
 
 ;; RD_BG_COLUMN: the 8 bytes at DE to the 8 lines of the byte column whose
 ;; line 0 is HL (DE, HL end at line 7).  Pixel model: BC = 0x800.
@@ -195,6 +197,7 @@ rd_chg_done:
 ;; HL -> the row's first DTT byte, B = rows left (25 - row).  A row with no
 ;; dirty cell costs one OR of its bytes.  The DTT lies in one page (asserted
 ;; in lib/jsp_data.c): HL is stepped with INC L.
+	public rd_walk
 rd_walk:
 	ld a,(hl)
 	REPT JSP_GEOM_DTT_ROWBYTES-1
@@ -213,6 +216,7 @@ rd_walk_row:
 ;; ---- dirty row: HL -> its last DTT byte, B = rows left ----
 ;; The row's constants (the rows left, its first cell index) are patched
 ;; into the operands of the code that uses them.
+	public rd_walk_dirty
 rd_walk_dirty:
 	ld a,b
 	ld (rd_smc_rows+1),a		; rows left, to resume the walk
@@ -258,6 +262,7 @@ rd_walk_dirty:
 	;; the same entries, the same rd_smc_one and modes: each listed entry's
 	;; graphic one row down, rowgraph + cs
 	ld hl,(rd_smc_head+1)
+	public rd_reuse
 rd_reuse:				; HL -> an entry's +4, or the end marker
 	inc hl
 	ld a,(hl)
@@ -289,6 +294,7 @@ rd_reuse_next:
 	ex de,hl
 	jr rd_reuse
 
+	public rd_list_new
 rd_list_new:
 	ld a,c
 	ld (rd_last),a			; the row of the last list
@@ -434,6 +440,7 @@ rd_row_go:
 
 	;; the row's DTT bytes, unrolled: byte k calls its own entry of
 	;; rd_byte_k, which sets the column of its first cell
+	public rd_scan
 rd_scan:
 	REPTI k, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9
 	IF k < JSP_GEOM_DTT_ROWBYTES
@@ -474,6 +481,7 @@ rd_smc_rows:
 ;;     rd_byte_mode, and by rd_split around the foreground cells
 ;;   rd_smc_l: HL, restored at the end
 ;;   rd_smc_rest: B and C of the cells left after the foreground ones
+	public rd_byte_k
 rd_byte_k:				; entry k: B = 8 * k
 	REPTI k, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9
 	IF k < JSP_GEOM_DTT_ROWBYTES
@@ -484,6 +492,7 @@ rd_byte_k:				; entry k: B = 8 * k
 	ENDIF
 	ENDR
 	defc RD_BYTE_K_SIZE = 4		; bytes per entry (ld b,n / jr)
+	public rd_byte
 rd_byte:
 	ld (hl),0			; consumed: the DTT is cleared as it is walked
 	ld (rd_smc_l+1),hl		; HL is restored at the end
@@ -497,6 +506,7 @@ rd_byte_mode:
 ;; do and go through the background loop first; the other dirty cells
 ;; (dirty & ~ftt) go through the sprite loop.  Each half is tested for 0
 ;; before its loop.
+	public rd_split
 rd_split:
 	ld h,_jsp_ftt/256		; the FTT byte of the same 8 cells (same low byte)
 	ld a,(hl)
@@ -523,6 +533,7 @@ rd_smc_l:
 	ret
 
 ;; ---- background loop ----
+	public rd_bg_next
 rd_bg_next:
 	inc b
 rd_bg_bits:

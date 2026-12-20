@@ -129,6 +129,8 @@
 	public cc_second_go
 	public cc_scratch		; compositing buffer; the scratch kernels get
 					; it (or a slot of it) in BC
+	;; and, declared at their labels, the hot internal entry points: map-based
+	;; profilers book an address under the public label at or below it
 
 ;; The kernels, at their register entry points (no arguments on the stack):
 ;;   mid       A = rotation page, HL = graph, DE = graph of the column on the
@@ -268,6 +270,7 @@ rd_spr_bits:
 	;; first entry of the row list that holds the cell's column
 rd_smc_head:
 	ld hl,0				; patched: the row's first entry (its +4), or rd_list_end
+	public cc_first
 cc_first:
 	ld a,b
 	sub (hl)			; col - cmin
@@ -300,6 +303,7 @@ cc_second_go:
 	inc hl
 	ld h,(hl)
 	ld l,a				; HL -> the next entry's +4
+	public cc_second
 cc_second:
 	ld a,b
 	sub (hl)			; col - cmin
@@ -341,6 +345,7 @@ cc_second_found:
 	ld (cc_starta),a
 	ld d,0
 	ld c,1				; C = 1: the scratch is seeded with the tile
+	public cc_m_entry
 cc_m_entry:				; HL -> a covering entry's ncols (+5), A = col - cmin
 	push hl
 	pop ix				; IX -> +5: the top one so far
@@ -480,6 +485,7 @@ cc_m_noseed:
 
 ;; ---- one covering entry: composite its sprite's slice into the scratch ----
 ;; In: HL -> the entry's ncols (+5), A = col - cmin; the loop's BC on the stack
+	public cc_record
 cc_record:
 	inc hl
 	ld e,(hl)
@@ -687,6 +693,7 @@ cc_more:
 	jp cc_more
 
 	;; ---- the top sprite, straight to the screen over the scratch ----
+	public cc_top_draw
 cc_top_draw:
 	IF JSP_GEOM_COLBYTES > 1
 	ld hl,(cc_top)

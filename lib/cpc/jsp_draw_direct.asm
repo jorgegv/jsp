@@ -97,6 +97,8 @@
 	public dc_top
 	extern cc_scratch		; (lib/cpc/jsp_covered.asm)
 	ENDIF
+	;; and, declared at their labels, the hot internal entry points: map-based
+	;; profilers book an address under the public label at or below it
 
 	section code_compiler
 
@@ -129,6 +131,7 @@
 ;; ====================================================================
 
 ;; ---- LOAD1, no rotation.  In: HL = graphic ----
+	public dk_load1_n
 dk_load1_n:
 	REPT 7
 	ld a,(hl)
@@ -143,6 +146,7 @@ dk_load1_n:
 	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST
 	ELSE
 ;; ---- LOAD1, left / right border.  In: HL = graphic, D = rotation page ----
+	public dk_load1_b
 dk_load1_b:
 	REPT 7
 	ld e,(hl)
@@ -158,6 +162,7 @@ dk_load1_b:
 
 ;; ---- LOAD1, middle.  In: DE = graphic of this column, IX = graphic of the
 ;; column on its left, H = rotation page ----
+	public dk_load1_m
 dk_load1_m:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6
 	ld a,(de)
@@ -183,6 +188,7 @@ dk_load1_m:
 
 	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
 ;; ---- IMASK, no rotation.  In: DE = graphic, IY = background ----
+	public dk_imask_n
 dk_imask_n:
 	ld h,_jsp_imask_tbl/256		; H = the mask table page
 	REPTI n, 0, 1, 2, 3, 4, 5, 6
@@ -205,6 +211,7 @@ dk_imask_n:
 
 ;; ---- IMASK, left / right border.  In: IX = graphic, H = rotation page
 ;; (right border: the next one), IY = background ----
+	public dk_imask_b
 dk_imask_b:
 	ld d,_jsp_imask_tbl/256		; D = the mask table page
 	REPTI n, 0, 1, 2, 3, 4, 5, 6
@@ -227,6 +234,7 @@ dk_imask_b:
 ;; ---- IMASK, middle.  In: IY = graphic of this column, IX = graphic of the
 ;; column on its left, H = rotation page; alternate set: HL' = background,
 ;; BC' = screen, D' = the mask table page ----
+	public dk_imask_m
 dk_imask_m:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6
 	ld l,(iy+n)
@@ -262,6 +270,7 @@ dk_imask_m:
 	ELSE
 ;; ---- MASK2, no rotation.  In: HL = graphic, (mask, graph) pairs,
 ;; DE = background ----
+	public dk_mask2_n
 dk_mask2_n:
 	REPT 7
 	ld a,(de)
@@ -284,6 +293,7 @@ dk_mask2_n:
 	ELSE
 ;; ---- MASK2, left / right border.  In: HL = graphic, (mask, graph) pairs,
 ;; D = rotation page (right border: the next one), IY = background ----
+	public dk_mask2_b
 dk_mask2_b:
 	ld e,0xFF
 	ld a,(de)
@@ -318,6 +328,7 @@ dk_mask2_b:
 ;; ---- MASK2, middle.  In: DE = graphic of this column, IX = graphic of the
 ;; column on its left, both (mask, graph) pairs, H = rotation page,
 ;; IY = background ----
+	public dk_mask2_m
 dk_mask2_m:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6
 	ld a,(de)
@@ -400,6 +411,7 @@ dc_single:
 
 ;; ---- LOAD1, x-aligned: graphic = rowgraph + j * rowstride ----
 ;; In (all handlers): HL -> rowgraph, IXL = col - cmin, BC = screen
+	public dc_load1_nr
 dc_load1_nr:
 	ld e,(hl)
 	inc hl
@@ -459,6 +471,7 @@ dc_top:
 ;; ---- MASK2 / IMASK: the background tile ----
 ;; In: HL = cell, DE -> rowgraph, BC = screen.  The tile goes to IY (IMASK,
 ;; rotated MASK2) or stays on the stack for dk_mask2_n's DE (MASK2 x-aligned).
+	public dc_mask
 dc_mask:
 	add hl,hl
 	ld a,l
@@ -491,6 +504,7 @@ dc_mask_go:				; DE = the background
 	ENDIF
 
 ;; ---- MASK2 / IMASK, x-aligned: graphic = rowgraph + j * rowstride ----
+	public dc_mask2_nr
 dc_mask2_nr:
 	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
 	ELSE
@@ -531,6 +545,7 @@ dc_mask2_nrn_mul:
 	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST
 	ELSE
 ;; ---- LOAD1, rotated ----
+	public dc_load1_rot
 dc_load1_rot:
 	ld e,(hl)
 	inc hl
@@ -617,6 +632,7 @@ dc_load1_notlb:				; A = j, DE = rowgraph, HL -> w
 
 	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
 ;; ---- IMASK, rotated (IY = the background tile) ----
+	public dc_imask_rot
 dc_imask_rot:
 	ld e,(hl)
 	inc hl
@@ -695,6 +711,7 @@ dc_imask_mid_next:
 
 	ELSE
 ;; ---- MASK2, rotated (IY = the background tile) ----
+	public dc_mask2_rot
 dc_mask2_rot:
 	push de
 	pop iy				; IY = the background
@@ -911,6 +928,7 @@ dcb_no_after:
 ;; C = n, IX -> the entry's +4 ----
 
 ;; ---- LOAD1, x-aligned: G = rowgraph + j * rowstride ----
+	public dcb_l1n
 dcb_l1n:
 	push hl				; the screen
 	ld l,(ix+5)
@@ -940,6 +958,7 @@ dcb_l1n_col:
 
 	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
 ;; ---- IMASK, x-aligned ----
+	public dcb_imn
 dcb_imn:
 	push de
 	pop iy				; IY = the background
@@ -984,6 +1003,7 @@ dcb_imn_done:
 
 	ELSE
 ;; ---- MASK2, x-aligned ----
+	public dcb_m2n
 dcb_m2n:
 	push de				; the background
 	push hl				; the screen
@@ -1060,6 +1080,7 @@ rset_done:
 	ENDM
 
 ;; ---- LOAD1, rotated ----
+	public dcb_l1r
 dcb_l1r:
 	DCB_ROT_SET dcb_l1r_pg, dcb_l1r_rs
 	ld iyl,c			; IYL = the columns before the right border
@@ -1129,6 +1150,7 @@ dcb_l1r_end:
 
 	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
 ;; ---- IMASK, rotated ----
+	public dcb_imr
 dcb_imr:
 	DCB_ROT_SET dcb_imr_pg, dcb_imr_rs
 	ld a,c
@@ -1222,6 +1244,7 @@ dcb_imr_end:
 
 	ELSE
 ;; ---- MASK2, rotated ----
+	public dcb_m2r
 dcb_m2r:
 	DCB_ROT_SET dcb_m2r_pg, dcb_m2r_rs
 	ld a,c
@@ -1301,6 +1324,7 @@ dcb_m2r_end:
 	ENDIF				; not FAST
 
 ;; ---- the tile's columns after the range ----
+	public dcb_range_done
 dcb_range_done:
 	ld a,(dcb_after)
 	or a
@@ -1322,6 +1346,7 @@ dcb_done:
 ;; line 0, IYL = columns (not 0).  Out: DE, HL at the next column.  Uses BC.
 ;; Unrolled per column (X4): the line step is ADD HL,BC, BC = 0x800, and
 ;; line 7 goes back to line 0 of the next column with SUB 0x38 / INC L.
+	public dcb_copy
 dcb_copy:
 	ld bc,0x0800
 dcb_copy_col:
