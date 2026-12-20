@@ -486,8 +486,9 @@ dc_top:
 	jp dc_mask_go
 
 ;; ---- MASK2 / IMASK: the background tile ----
-;; In: HL = cell, DE -> rowgraph, BC = screen.  The tile goes to IY (rotated)
-;; or stays on the stack for dk_mask2_n's / dk_imask_n's DE (x-aligned).
+;; In: HL = cell, DE -> rowgraph, BC = screen.  Out (dc_mask_go): DE = the
+;; tile; dc_mask2_rot / dc_imask_rot move it to IY, dc_mask2_nr keeps it on
+;; the stack for dk_mask2_n's / dk_imask_n's DE.
 	public dc_mask
 dc_mask:
 	add hl,hl
@@ -998,7 +999,7 @@ dcb_imn_col:
 	call dk_imask_n			; DE = background + 7 after it (keeps IX and IY)
 	dec ixl
 	jp z,dcb_range_done
-	inc de				; the tile's next column
+	inc de				; the next column of the background
 	ex de,hl
 dcb_imn_rs:
 	ld de,0				; patched: rowstride
