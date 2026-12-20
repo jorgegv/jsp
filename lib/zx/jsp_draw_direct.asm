@@ -97,6 +97,8 @@
 	public dc_load1_nr
 	public dc_mask2_rot_iy
 	public dk_mask2_n
+	;; and, declared at their labels, the hot internal entry points: map-based
+	;; profilers book an address under the public label at or below it
 
 	extern RD_BAT_LO		; low byte of _jsp_bat (lib/zx/jsp_redraw.asm;
 					; asserted in lib/jsp_data.c)
@@ -147,6 +149,7 @@ rd_spr1_bits:
 ;; C = the dirty bits not yet looked at (the state of the sprite loop).
 ;; Ends in DC_DONE, the tail of the kernels, which goes back to the row's
 ;; sprite loop.
+	public dc_single
 dc_single:
 	ld ixl,a			; col - cmin
 dc_single_ixl:
@@ -214,6 +217,7 @@ dc_load1_lb:				; j == 0: left border
 
 ;; kernel LOAD1 left/right border: 31 T per byte
 ;; In: HL = graphic, D = rotation page, BC = screen
+	public dk_load1_b
 dk_load1_b:
 	REPT 7
 	ld e,(hl)
@@ -299,6 +303,7 @@ dc_load1_mid1:				; middle, j == 1: left = rowgraph
 ;; kernel LOAD1 middle: 69 T per byte
 ;; In: DE = graphic of this column, IX = graphic of the column on its left,
 ;; H = rotation page, BC = screen
+	public dk_load1_m
 dk_load1_m:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6
 	ld a,(de)
@@ -334,6 +339,7 @@ dc_load1_nr:
 
 ;; kernel LOAD1 no rotation: 24 T per byte
 ;; In: HL = graphic, BC = screen
+	public dk_load1_n
 dk_load1_n:
 	REPT 7
 	ld a,(hl)
@@ -362,6 +368,7 @@ dc_load1_nrn_mul:
 	jp dk_load1_n
 
 ;; ---- MASK2.  Sign = rotated ----
+	public dc_mask2
 dc_mask2:
 	jp p,dc_mask2_nr
 
@@ -402,6 +409,7 @@ dc_mask2_border:			; HL = graphic, D = rotation page
 ;; kernel MASK2 left/right border: 86 T per byte
 ;; In: HL = graphic, (mask, graph) pairs, D = rotation page, IXL = border
 ;; mask, IY = background tile, BC = screen
+	public dk_mask2_b
 dk_mask2_b:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6
 	ld e,(hl)
@@ -501,6 +509,7 @@ dc_mask2_mid1:				; middle, j == 1: left = rowgraph
 ;; In: DE = graphic of this column, IX = graphic of the column on its left,
 ;; both (mask, graph) pairs, H = rotation page, IY = background tile,
 ;; BC = screen
+	public dk_mask2_m
 dk_mask2_m:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6
 	ld a,(de)
@@ -541,6 +550,7 @@ dk_mask2_m:
 	DC_DONE
 
 ;; ---- MASK2, x-aligned: graphic = rowgraph + j * rowstride ----
+	public dc_mask2_nr
 dc_mask2_nr:
 	ld e,(hl)
 	inc hl

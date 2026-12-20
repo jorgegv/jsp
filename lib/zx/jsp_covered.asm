@@ -66,6 +66,8 @@
 	extern dk_mask2_n
 
 	public rd_sprn_bits
+	;; and, declared at their labels, the hot internal entry points: map-based
+	;; profilers book an address under the public label at or below it
 
 	extern RD_BAT_LO		; low byte of _jsp_bat (lib/zx/jsp_redraw.asm;
 					; asserted in lib/jsp_data.c)
@@ -118,6 +120,7 @@ cc_second_next:
 	inc hl
 	inc hl
 	jp cc_second_next
+	public cc_second
 cc_second:
 	ld a,(hl)
 	inc a				; 0xFF columns: the end marker
@@ -191,6 +194,7 @@ cc_second:
 ;;                   : IN( f->page, this[ n ] ) | CARRY( f->page, left[ n ] );
 ;;       }
 ;;   }
+	public cc_multi
 cc_multi:
 	push bc				; the loop's B and C
 	dec hl				; HL -> the second record
@@ -335,6 +339,7 @@ cc_hit_top:
 ;; In: A = col - cmin, DE -> the cell part of the record's frame entry; for
 ;; a MASK2 sprite (always rotated here), IY = cc_scratch, its background.
 ;; The attribute is written already.  The loop's B and C on the stack.
+	public cc_top
 cc_top:
 	ld ixl,a
 	pop bc
@@ -358,6 +363,7 @@ cc_top:
 ;; scan position on the stack.  cc_n != 0: composited into cc_scratch by a
 ;; looped kernel, then back to the scan (cc_next).  cc_n == 0: the top
 ;; record, drawn to the screen by the direct kernel, which ends the cell.
+	public cc_record
 cc_record:
 	ex de,hl			; HL -> cm
 	ld c,a				; C = col - cmin
@@ -433,6 +439,7 @@ cc_rot_this:
 ;; kernel LOAD1 rotated, looped: 110 T per byte
 ;; In: DE = this column, IX = left column, H = rotation page, IY = cc_scratch,
 ;; B = 8
+	public cc_k_l1r
 cc_k_l1r:
 	ld a,(de)
 	inc de
@@ -476,6 +483,7 @@ cc_m2r:
 ;; In: DE = graphic of this column, IX = graphic of the column on its left,
 ;; both (mask, graph) pairs, H = rotation page, IY = background,
 ;; BC = cc_scratch
+	public cc_k_m2m
 cc_k_m2m:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7
 	ld a,(de)
@@ -517,6 +525,7 @@ cc_m2r_b:				; HL = graphic, A = rotation page
 ;; kernel MASK2 border, into the scratch: 90 T per byte
 ;; In: HL = graphic, (mask, graph) pairs, D = rotation page, C = border mask,
 ;; IY = background, IX = cc_scratch
+	public cc_k_m2b
 cc_k_m2b:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7
 	ld e,(hl)
@@ -558,6 +567,7 @@ cc_nr_top:
 
 ;; kernel MASK2 no rotation, unrolled: 52 T per byte
 ;; In: HL = graphic, (mask, graph) pairs, DE = cc_scratch
+	public cc_k_m2n
 cc_k_m2n:
 	ld bc,(cc_bg)			; the background
 	REPT 8

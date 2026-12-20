@@ -85,6 +85,8 @@
 	public mc_col			; (lib/cpc/jsp_covered.asm)
 	public mono_dummy_m2
 	public mono_dummy_l1
+	;; and, declared at their labels, the hot internal entry points: map-based
+	;; profilers book an address under the public label at or below it
 
 	defc DC_NOROT = _jsp_rottbl/256 - 2	; the page of an x-aligned sprite
 
@@ -220,17 +222,26 @@
 	DK_END
 	ENDM
 
+	public km_m2_r0_0
 km_m2_r0_0:	KM_M2_R0 0
+	public km_m2_r0_1
 km_m2_r0_1:	KM_M2_R0 1
+	public km_m2_r1_0
 km_m2_r1_0:	KM_M2_R1 0
+	public km_m2_r1_1
 km_m2_r1_1:	KM_M2_R1 1
+	public km_m2_n0_0
 km_m2_n0_0:	KM_M2_N 0, 0
+	public km_m2_n0_1
 km_m2_n0_1:	KM_M2_N 0, 1
+	public km_m2_n1_0
 km_m2_n1_0:	KM_M2_N 1, 0
+	public km_m2_n1_1
 km_m2_n1_1:	KM_M2_N 1, 1
 
 ;; ---- LOAD1, rotated, ps = 0.  In: DE = this column, IX = the column on
 ;; its left, H = rotation page ----
+	public km_l1_r0
 km_l1_r0:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7
 	ld a,(de)
@@ -252,6 +263,7 @@ km_l1_r0:
 	DK_END
 
 ;; ---- LOAD1, rotated, ps = 1.  In: IX = this column, H = rotation page ----
+	public km_l1_r1
 km_l1_r1:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7
 	ld l,(ix+n)
@@ -284,7 +296,9 @@ km_l1_r1:
 	DK_END
 	ENDM
 
+	public km_l1_n0
 km_l1_n0:	KM_L1_N 0
+	public km_l1_n1
 km_l1_n1:	KM_L1_N 1
 
 ;; ====================================================================
@@ -375,6 +389,7 @@ r0_wleft:
 	ENDM
 
 	;; ---- LOAD1 ----
+	public dc_col_l1
 dc_col_l1:
 	ld l,(ix+5)
 	ld h,(ix+6)			; HL = rowgraph
@@ -399,6 +414,7 @@ dc_l1_nr:				; no rotation: HL = this = P
 	jp z,km_l1_n0
 	jp km_l1_n1
 
+	public dc_col
 dc_col:
 	bit 7,(ix+4)			; kind: MASK2?
 	jp z,dc_col_l1
