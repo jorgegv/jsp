@@ -13,7 +13,8 @@
 ;;
 ;; The kernels compute, byte for byte, what the scratch kernels
 ;; (lib/cpc/jsp_draw_*.asm) leave in a scratch seeded with the background.  A screen cell's 8 lines are 0x800 apart: the screen pointer is
-;; BC and the next line is ld a,b / add a,8 / ld b,a.
+;; BC and the next line is ld a,b / add a,8 / ld b,a (the IMASK kernels: SET /
+;; RES of one bit of B where they can, DK_STEPN, dk_imask_b).
 ;;
 ;; Frame entry fields (lib/cpc/jsp_frame.asm), offsets used here:
 ;;   +4 cmin  +5 ncols  +8 kind  +9 rowgraph(w)
@@ -187,62 +188,84 @@ dk_load1_m:
 	ENDIF
 
 	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
-;; ---- IMASK, no rotation.  In: DE = graphic, IY = background ----
+;; ---- the IMASK kernels' line step: line n -> n + 1 of the byte column ----
+;; The screen is 16 KB aligned and a cell's line 0 is below +0x800, so B's
+;; bits 3-5 are the line: from an even line SET 3,B is the + 0x800 (2 NOPs,
+;; not 4; A is kept).
+	MACRO DK_STEPN n
+	IF n & 1
+	ld a,b
+	add a,8
+	ld b,a
+	ELSE
+	set 3,b
+	ENDIF
+	ENDM
+
+;; ---- IMASK, no rotation.  In: IY = graphic, DE = background.  Out: DE =
+;; background + 7 ----
 	public dk_imask_n
 dk_imask_n:
 	ld h,_jsp_imask_tbl/256		; H = the mask table page
 	REPTI n, 0, 1, 2, 3, 4, 5, 6
-	ld a,(de)
-	inc de
-	ld l,a				; L = graph
-	ld a,(hl)			; its mask
-	and (iy+n)
+	ld l,(iy+n)			; L = graph
+	ld a,(de)			; background
+	inc de				; (a tile may straddle a page)
+	and (hl)			; & its mask
 	or l
 	ld (bc),a
-	DK_STEP
+	DK_STEPN n
 	ENDR
+	ld l,(iy+7)
 	ld a,(de)
-	ld l,a
-	ld a,(hl)
-	and (iy+7)
+	and (hl)
 	or l
 	ld (bc),a
 	DK_END
 
 ;; ---- IMASK, left / right border.  In: IX = graphic, H = rotation page
-;; (right border: the next one), IY = background ----
-	public dk_imask_b
-dk_imask_b:
-	ld d,_jsp_imask_tbl/256		; D = the mask table page
-	REPTI n, 0, 1, 2, 3, 4, 5, 6
+;; (right border: the next one), IY = background.  The lines go in Gray-code
+;; order, 0 1 3 2 6 7 5 4: each step sets or resets one bit of B (2 NOPs).
+;; Out: B = the screen line 4 ----
+	MACRO DK_IMB_LINE n
 	ld l,(ix+n)
 	ld e,(hl)			; E = graph, rotated
 	ld a,(de)			; its mask
 	and (iy+n)
 	or e
 	ld (bc),a
-	DK_STEP
-	ENDR
-	ld l,(ix+7)
-	ld e,(hl)
-	ld a,(de)
-	and (iy+7)
-	or e
-	ld (bc),a
+	ENDM
+	public dk_imask_b
+dk_imask_b:
+	ld d,_jsp_imask_tbl/256		; D = the mask table page
+	DK_IMB_LINE 0
+	set 3,b
+	DK_IMB_LINE 1
+	set 4,b
+	DK_IMB_LINE 3
+	res 3,b
+	DK_IMB_LINE 2
+	set 5,b
+	DK_IMB_LINE 6
+	set 3,b
+	DK_IMB_LINE 7
+	res 4,b
+	DK_IMB_LINE 5
+	res 3,b
+	DK_IMB_LINE 4
 	DK_END
 
 ;; ---- IMASK, middle.  In: IY = graphic of this column, IX = graphic of the
-;; column on its left, H = rotation page; alternate set: HL' = background,
-;; BC' = screen, D' = the mask table page ----
+;; column on its left, H = rotation page, D = the next page (what a column
+;; pushes into the next); alternate set: HL' = background, BC' = screen,
+;; D' = the mask table page.  Keeps H, D, IX, IY and main BC ----
 	public dk_imask_m
 dk_imask_m:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6
 	ld l,(iy+n)
-	ld a,(hl)			; this column, rotated right
-	inc h
-	ld l,(ix+n)
-	or (hl)				; | what the left column pushes in: G
-	dec h
+	ld e,(ix+n)
+	ld a,(de)			; what the left column pushes in
+	or (hl)				; | this column, rotated right: G
 	exx
 	ld e,a				; E' = G
 	ld a,(de)			; its mask
@@ -250,13 +273,12 @@ dk_imask_m:
 	inc hl
 	or e
 	ld (bc),a
-	DK_STEP
+	DK_STEPN n
 	exx
 	ENDR
 	ld l,(iy+7)
-	ld a,(hl)
-	inc h
-	ld l,(ix+7)
+	ld e,(ix+7)
+	ld a,(de)
 	or (hl)
 	exx
 	ld e,a
@@ -459,18 +481,14 @@ dc_top:
 	or JSP_CPC_SCREEN_BASE / 256
 	ld b,a
 	ld c,l				; BC = the cell's screen line 0
-	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
-	ld iy,cc_scratch		; IY = the background
-	ex de,hl			; HL -> rowgraph
-	ELSE
 	ex de,hl			; HL -> rowgraph
 	ld de,cc_scratch		; DE = the background
-	ENDIF
 	jp dc_mask_go
 
 ;; ---- MASK2 / IMASK: the background tile ----
-;; In: HL = cell, DE -> rowgraph, BC = screen.  The tile goes to IY (IMASK,
-;; rotated MASK2) or stays on the stack for dk_mask2_n's DE (MASK2 x-aligned).
+;; In: HL = cell, DE -> rowgraph, BC = screen.  Out (dc_mask_go): DE = the
+;; tile; dc_mask2_rot / dc_imask_rot move it to IY, dc_mask2_nr keeps it on
+;; the stack for dk_mask2_n's / dk_imask_n's DE.
 	public dc_mask
 dc_mask:
 	add hl,hl
@@ -485,13 +503,7 @@ dc_mask:
 	ld h,(hl)
 	ld l,a
 	ex de,hl			; DE = the tile, HL -> rowgraph
-	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
-	push de
-	pop iy				; IY = the background
-dc_mask_go:				; IY = the background
-	ELSE
 dc_mask_go:				; DE = the background
-	ENDIF
 	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST
 	ELSE
 	ld a,ixh
@@ -506,10 +518,7 @@ dc_mask_go:				; DE = the background
 ;; ---- MASK2 / IMASK, x-aligned: graphic = rowgraph + j * rowstride ----
 	public dc_mask2_nr
 dc_mask2_nr:
-	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
-	ELSE
 	push de				; the background
-	ENDIF
 	ld e,(hl)
 	inc hl
 	ld d,(hl)			; DE = rowgraph
@@ -519,7 +528,10 @@ dc_mask2_nr:
 	jr nz,dc_mask2_nrn
 dc_mask2_nr_go:				; DE = graphic
 	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
-	jp dk_imask_n			; DE = graphic, IY = background
+	ld iyl,e
+	ld iyh,d			; IY = graphic
+	pop de				; DE = background
+	jp dk_imask_n
 	ELSE
 	ex de,hl			; HL = graphic
 	pop de				; DE = background
@@ -631,9 +643,11 @@ dc_load1_notlb:				; A = j, DE = rowgraph, HL -> w
 	jp dk_load1_m
 
 	IF CPC_MODE0_IMASK || CPC_MODE1_IMASK
-;; ---- IMASK, rotated (IY = the background tile) ----
+;; ---- IMASK, rotated ----
 	public dc_imask_rot
 dc_imask_rot:
+	ld iyl,e
+	ld iyh,d			; IY = the background
 	ld e,(hl)
 	inc hl
 	ld d,(hl)			; DE = rowgraph
@@ -702,6 +716,8 @@ dc_imask_mid_next:
 	push hl
 	pop iy				; IY = this = left + rowstride
 	ld h,a				; H = rotation page
+	ld d,a
+	inc d				; D = the next one
 	exx
 	pop bc				; BC' = the screen
 	pop hl				; HL' = the background
@@ -960,46 +976,40 @@ dcb_l1n_col:
 ;; ---- IMASK, x-aligned ----
 	public dcb_imn
 dcb_imn:
-	push de
-	pop iy				; IY = the background
+	push de				; the background
 	push hl				; the screen
-	ld l,(ix+10)
-	ld h,(ix+11)			; HL = rowstride
-	ld de,-7
-	add hl,de
-	ex (sp),hl			; rowstride - 7 on the stack, HL = the screen
-	push hl
-	ld l,(ix+5)
-	ld h,(ix+6)			; HL = rowgraph
 	ld e,(ix+10)
 	ld d,(ix+11)			; DE = rowstride
+	ld (dcb_imn_rs+1),de
+	ld l,(ix+5)
+	ld h,(ix+6)			; HL = rowgraph
 	inc b
 	jr dcb_imn_g0
 dcb_imn_mul:
 	add hl,de
 dcb_imn_g0:
 	djnz dcb_imn_mul		; HL = G = rowgraph + j0 * rowstride
+	ex de,hl
+	ld iyl,e
+	ld iyh,d			; IY = G
 	ld ixl,c			; IXL = columns left
 	pop bc				; BC = the screen
-	ex de,hl			; DE = G
+	pop de				; DE = the background
 dcb_imn_col:
-	call dk_imask_n			; DE = G + 7 after it (keeps IX and IY)
+	call dk_imask_n			; DE = background + 7 after it (keeps IX and IY)
 	dec ixl
-	jr z,dcb_imn_done
-	pop hl
-	push hl				; HL = rowstride - 7
-	add hl,de			; G + rowstride
-	ld de,8
-	add iy,de			; the tile's next column
-	ex de,hl			; DE = G
+	jp z,dcb_range_done
+	inc de				; the next column of the background
+	ex de,hl
+dcb_imn_rs:
+	ld de,0				; patched: rowstride
+	add iy,de			; G + rowstride
+	ex de,hl			; DE = the background
 	inc c
 	ld a,b
 	sub 0x38
 	ld b,a
 	jr dcb_imn_col
-dcb_imn_done:
-	pop hl				; (rowstride - 7)
-	jp dcb_range_done
 
 	ELSE
 ;; ---- MASK2, x-aligned ----
@@ -1155,8 +1165,8 @@ dcb_imr:
 	DCB_ROT_SET dcb_imr_pg, dcb_imr_rs
 	ld a,c
 	ld (dcb_n),a			; the columns before the right border
-	push de
-	pop iy				; IY = the background
+	ld iyl,e
+	ld iyh,d			; IY = the background
 	push hl				; the screen
 	ld l,(ix+5)
 	ld h,(ix+6)			; HL = rowgraph = G of column 0
@@ -1184,11 +1194,9 @@ dcb_imr_lb:				; j0 = 0: the left border
 	push hl
 	pop ix				; IX = G: the left of the next column
 	ld h,a
-	call dk_imask_b			; (keeps IX and IY)
+	call dk_imask_b			; (keeps IX and IY; B at line 4)
 	inc c
-	ld a,b
-	sub 0x38
-	ld b,a
+	res 5,b				; back to line 0
 	ld de,8
 	add iy,de			; the tile's next column
 	ld hl,dcb_n
@@ -1203,20 +1211,21 @@ dcb_imr_mid:				; the middle columns: IX = left
 	pop bc				; BC' = the screen
 	ld d,_jsp_imask_tbl/256		; D' = the mask table page
 	exx
-dcb_imr_rs:
-	ld de,0				; patched: rowstride
 	push ix
-	pop iy
-	add iy,de			; IY = this = left + rowstride
+	pop iy				; IY = left (+ rowstride: this, in the loop)
 	ld a,(dcb_n)
 	ld c,a				; C = columns
-dcb_imr_col:
 dcb_imr_pg:
-	ld h,0				; patched: rotation page
-	call dk_imask_m			; (keeps BC, DE, IX, IY)
+	ld h,0				; patched: rotation page (the kernel keeps H)
+dcb_imr_col:
+dcb_imr_rs:
+	ld de,0				; patched: rowstride
+	add iy,de			; IY = this = left + rowstride
+	ld d,h
+	inc d				; D = the next rotation page
+	call dk_imask_m			; (keeps BC, H, IX, IY)
 	push iy
 	pop ix				; IX = left = this
-	add iy,de			; IY = this + rowstride
 	exx
 	inc hl				; the tile's next column
 	inc c				; the next screen byte column

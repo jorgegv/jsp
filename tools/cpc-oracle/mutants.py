@@ -321,7 +321,7 @@ MUTANTS = [
     ('dc-m2rot-tile', 'jsp_draw_direct.asm', [(r'(dc_mask2_rot:\n\tpush )de', r'\1hl', 1)], [A, '1:byte']),
     ('dc-l1nr-mul', 'jsp_draw_direct.asm', [(r'(dc_load1_nrn_mul:\n\tadd hl,de\n\tdec ixl\n\t)jr nz,dc_load1_nrn_mul', r'\1nop', 1)], ['2_fast:byte', '0:byte']),
     ('dc-m2nr-mul', 'jsp_draw_direct.asm', [(r'(dc_mask2_nrn_mul:\n\tadd hl,de\n\tdec ixl\n\t)jr nz,dc_mask2_nrn_mul', r'\1nop', 1)], [A, '2_fast:byte', '1_imask:byte']),
-    ('dc-m2nr-j', 'jsp_draw_direct.asm', [(r'(dc_mask2_nr:\n(?:.*\n){4}\tld e,\(hl\)\n\tinc hl\n\tld d,\(hl\)\t+; DE = rowgraph\n\tinc hl\n\tld a,ixl\n)', r'\1\tinc a\n', 1)], [A, '1_fast:byte']),
+    ('dc-m2nr-j', 'jsp_draw_direct.asm', [(r'(dc_mask2_nr:\n\tpush de.*\n\tld e,\(hl\)\n\tinc hl\n\tld d,\(hl\)\t+; DE = rowgraph\n\tinc hl\n\tld a,ixl\n)', r'\1\tinc a\n', 1)], [A, '1_fast:byte']),
     ('dc-l1-rb-page', 'jsp_draw_direct.asm', [(r'(dc_load1_rb:.*\n\tdec a.*\n\tjr z,dc_load1_rb1.*\n\tld ixl,a.*\n\tld a,\(hl\)\n)\tinc a', r'\1\tnop', 1)], [A, '0:byte']),
     ('dc-l1-rb1-page', 'jsp_draw_direct.asm', [(r'(dc_load1_rb1:\n\tld a,\(hl\)\n)\tinc a', r'\1\tnop', 1)], [A, '1:byte']),
     ('dc-l1-mid1-left', 'jsp_draw_direct.asm', [(r'(jr nz,dc_load1_midn\n)\tld ixl,e', r'\1\tld ixl,d', 1)], [A, '0:byte']),
@@ -332,6 +332,12 @@ MUTANTS = [
     ('dc-imask-rb-page', 'jsp_draw_direct.asm', [(r'(dc_imask_rb:.*\n\tdec a.*\n\tld ixl,a.*\n\tld a,\(hl\)\n)\tinc a', r'\1\tnop', 1)], ['1_imask:byte', '0_imask:byte']),
     ('dc-imask-rb-count', 'jsp_draw_direct.asm', [(r'\tinc ixl\n(\tjr dc_imask_rb_next)', r'\1', 1)], ['1_imask:byte', '0_imask:byte']),
     ('dc-imask-mid-left', 'jsp_draw_direct.asm', [(r'(dc_imask_mid_next:\n\tdec ixl\n\t)jr nz,dc_imask_mid_mul', r'\1nop', 1)], ['1_imask:byte', '0_imask:byte']),
+    # (#35: the background reaches dc_mask_go in DE in the IMASK builds too;
+    # dc_imask_rot moves it to IY, dc_mask2_nr hands the graphic to dk_imask_n
+    # in IY; dk_imask_m reads the next rotation page from D)
+    ('dc-imask-rot-bg', 'jsp_draw_direct.asm', [(r'(dc_imask_rot:\n\t)ld iyl,e', r'\1ld iyl,d', 1)], ['1_imask:byte', '0_imask:byte']),
+    ('dc-imask-nr-bg', 'jsp_draw_direct.asm', [(r'\tpop de(\t+; DE = background\n\tjp dk_imask_n)', r'\tpop hl\1', 1)], ['1_imask:byte', '0_imask:byte']),
+    ('dc-imask-mid-page', 'jsp_draw_direct.asm', [(r'(\tld d,a\n\t)inc d(\t+; D = the next one)', r'\1nop\2', 1)], ['1_imask:byte', '0_imask:byte']),
     ('dc-imask-lb-page', 'jsp_draw_direct.asm', [(r'(\tld ixh,d\t+; IX = rowgraph\n)\tld h,a', r'\1\tld h,a\n\tinc h', 1)], ['1_imask:byte', '0_imask:byte']),
     ('dk-step', 'jsp_draw_direct.asm', [(r'(MACRO DK_STEP\n\tld a,b\n\t)add a,8', r'\1add a,9', 1)], [A, P1]),
     ('dk-load1-n-last', 'jsp_draw_direct.asm', [(r'(dk_load1_n:\n(?:.*\n){6}\tld a,\(hl\)\n)\tld \(bc\),a', r'\1\tnop', 1)], ['2_fast:byte', '1_fast:pixel']),
@@ -346,9 +352,14 @@ MUTANTS = [
     ('dk-mask2-m-lg', 'jsp_draw_direct.asm', [(r'ld l,\(ix\+2\*n\+1\)', 'ld l,(ix+2*n)', 1)], [A, P0]),
     ('dk-mask2-m-last', 'jsp_draw_direct.asm', [(r'ld l,\(ix\+15\)', 'ld l,(ix+14)', 1)], [A, P1]),
     ('dk-imask-n-lut', 'jsp_draw_direct.asm', [(r'ld h,_jsp_imask_tbl/256(\t+; H = the mask table page)', r'ld h,_jsp_imask_tbl/256-1\1', 1)], ['1_imask:byte', '0_imask:pixel']),
-    ('dk-imask-n-or', 'jsp_draw_direct.asm', [(r'(\tand \(iy\+n\)\n)\tor l\n', r'\1', 1)], ['1_imask:byte', '0_imask:pixel']),
+    ('dk-imask-n-or', 'jsp_draw_direct.asm', [(r'(\tand \(hl\)\t+; & its mask\n)\tor l\n', r'\1', 1)], ['1_imask:byte', '0_imask:pixel']),
     ('dk-imask-b-or', 'jsp_draw_direct.asm', [(r'(\tld a,\(de\)\t+; its mask\n\tand \(iy\+n\)\n)\tor e\n', r'\1', 1)], ['1_imask:pixel', '0_imask:byte']),
-    ('dk-imask-m-carry', 'jsp_draw_direct.asm', [(r'(\tld l,\(iy\+n\)\n\tld a,\(hl\).*\n)\tinc h', r'\1\tnop', 1)], ['1_imask:byte', '0_imask:pixel']),
+    ('dk-imask-m-carry', 'jsp_draw_direct.asm', [(r'(\tld e,\(ix\+n\)\n\t)ld a,\(de\)(\t+; what the left column pushes in)', r'\1xor a\2', 1)], ['1_imask:byte', '0_imask:pixel']),
+    # (#35: the IMASK kernels' line steps: DK_STEPN's SET 3,B, the Gray-code
+    # order of dk_imask_b)
+    ('dk-stepn-set', 'jsp_draw_direct.asm', [(r'(MACRO DK_STEPN n\n(?:.*\n){4}\tELSE\n\t)set 3,b', r'\1set 4,b', 1)], ['1_imask:byte', '0_imask:pixel']),
+    ('dk-stepn-add', 'jsp_draw_direct.asm', [(r'(MACRO DK_STEPN n\n\tIF n & 1\n\tld a,b\n\t)add a,8', r'\1add a,16', 1)], ['1_imask:pixel', '0_imask:byte']),
+    ('dk-imask-b-gray', 'jsp_draw_direct.asm', [(r'res 4,b\n(\tDK_IMB_LINE 5)', r'res 5,b\n\1', 1)], ['1_imask:pixel', '0_imask:byte']),
     ('dk-imask-m-bg-step', 'jsp_draw_direct.asm', [(r'(\tand \(hl\)\t+; background\n\t)inc hl', r'\1nop', 1)], ['1_imask:byte', '0_imask:pixel']),
     ('dcb-cell-index', 'jsp_draw_direct.asm', [(r'(\tld e,b\n)\tld d,0\n(\tadd hl,de\t+; HL = cell = row \* COLS \+ col\n\tpush hl)', r'\1\tld d,1\n\2', 1)], [P1, P0]),
     ('dcb-bcol', 'jsp_draw_direct.asm', [(r'(\tENDR\t+; A = B0\n)', r'\1\tinc a\n', 1)], [P1, P0]),
@@ -373,9 +384,10 @@ MUTANTS = [
     ('dcb-m2n-bg-inc-e', 'jsp_draw_direct.asm', [(r'\tinc de(\t+; the tile.s next column)', r'\tinc e\1', 1)], [P1, P0, '0_fast:pixel']),
     ('dcb-g-step', 'jsp_draw_direct.asm', [(r'(\tld d,\(ix\+11\)\n)\tadd hl,de(\t+; G \+ rowstride\n\tpop de)', r'\1\tnop\2', 1)], [P1, P0]),
     ('dcb-imn-g0', 'jsp_draw_direct.asm', [(r'(dcb_imn_mul:\n)\tadd hl,de', r'\1\tnop', 1)], ['1_imask:pixel', '0_imask:pixel']),
-    ('dcb-imn-rs', 'jsp_draw_direct.asm', [(r'ld de,-7\n', 'ld de,-8\n', 1)], ['1_imask:pixel', '0_imask:pixel']),
-    ('dcb-imn-bg', 'jsp_draw_direct.asm', [(r'(dcb_imn_col:(?:.*\n){7}\tld de,)8', r'\g<1>7', 1)], ['1_imask:pixel', '0_imask:pixel']),
-    ('dcb-imn-stack', 'jsp_draw_direct.asm', [(r'\tpop hl(\t+; \(rowstride - 7\))', r'\tnop\1', 1)], ['1_imask:pixel', '0_imask:pixel']),
+    # (#35: dcb_imn patches the rowstride, the background steps in DE)
+    ('dcb-imn-rs', 'jsp_draw_direct.asm', [(r'\tld \(dcb_imn_rs\+1\),de\n', r'\tnop\n', 1)], ['1_imask:pixel', '0_imask:pixel']),
+    ('dcb-imn-bg', 'jsp_draw_direct.asm', [(r'\tinc de(\t+; the next column of the background)', r'\tnop\1', 1)], ['1_imask:pixel', '0_imask:pixel']),
+    ('dcb-imn-count', 'jsp_draw_direct.asm', [(r'ld ixl,c(\t+; IXL = columns left\n\tpop bc\t+; BC = the screen\n\tpop de)', r'ld ixl,1\1', 1)], ['1_imask:pixel', '0_imask:pixel']),
     ('dcb-rb-test', 'jsp_draw_direct.asm', [(r'cp \(ix\+8\)\n(\tjr nz,rset_no)', r'cp (ix+7)\n\1', 1)], [P1, P0]),
     ('dcb-rb-count', 'jsp_draw_direct.asm', [(r'\tdec c(\t+; the right border is drawn after)', r'\tnop\1', 1)], [P1, P0]),
     ('dcb-rot-pg-patch', 'jsp_draw_direct.asm', [(r'\tld \(pg\+1\),a(\t+; the rotation page)', r'\tnop\1', 1)], [P1, P0, '0_imask:pixel']),
@@ -394,7 +406,10 @@ MUTANTS = [
     ('dcb-m2r-count', 'jsp_draw_direct.asm', [(r'(DCB_ROT_SET dcb_m2r_pg, dcb_m2r_rs\n\tld a,c\n)', r'\1\tinc a\n', 1)], [P1, P0]),
     ('dcb-m2r-rb-page', 'jsp_draw_direct.asm', [(r'(\tld a,\(dcb_m2r_pg\+1\)\n)\tinc a', r'\1\tnop', 1)], [P1, P0]),
     ('dcb-imr-this', 'jsp_draw_direct.asm', [(r'\tadd iy,de(\t+; IY = this = left \+ rowstride)', r'\tnop\1', 1)], ['1_imask:pixel', '0_imask:pixel']),
-    ('dcb-imr-step', 'jsp_draw_direct.asm', [(r'\tadd iy,de(\t+; IY = this \+ rowstride)', r'\tnop\1', 1)], ['1_imask:pixel', '0_imask:pixel']),
+    # (#35: the rowstride is added at the top of the loop, dcb-imr-this; D =
+    # the next rotation page for dk_imask_m; dk_imask_b ends at line 4)
+    ('dcb-imr-next-page', 'jsp_draw_direct.asm', [(r'(\tld d,h\n\t)inc d(\t+; D = the next rotation page)', r'\1nop\2', 1)], ['1_imask:pixel', '0_imask:pixel']),
+    ('dcb-imr-lb-line0', 'jsp_draw_direct.asm', [(r'res 5,b(\t+; back to line 0)', r'res 4,b\1', 1)], ['1_imask:pixel', '0_imask:pixel']),
     ('dcb-imr-bg-step', 'jsp_draw_direct.asm', [(r'(\texx\n\t)inc hl(\t+; the tile.s next column)', r'\1nop\2', 1)], ['1_imask:pixel', '0_imask:pixel']),
     ('dcb-imask-mid-bg', 'jsp_draw_direct.asm', [(r'(\texx\n\t)pop hl(\t+; HL. = the background\n\t)pop bc', r'\1pop bc\2pop hl', 1)], ['1_imask:pixel', '0_imask:pixel']),
     ('dcb-imr-back', 'jsp_draw_direct.asm', [(r'(\tpop bc\t+; BC = the screen\n\t)pop iy(\t+; IY = the background\ndcb_imr_end)', r'\1pop hl\2', 1)], ['1_imask:pixel', '0_imask:pixel']),
@@ -442,9 +457,9 @@ MUTANTS = [
     ('t11-top-ptr', 'jsp_covered.asm', [(r'ld hl,\(cc_top\)(\t+; HL -> the top entry)', r'ld hl,(cc_start)\1', 1)], [A, '0:byte']),
     ('t11-top-ptr-b', 'jsp_covered.asm', [(r'(cc_top_draw:\n\tIF JSP_GEOM_COLBYTES > 1\n\tld hl,)\(cc_top\)', r'\1(cc_start)', 1)], [P1, P0]),
     ('t11-topa', 'jsp_covered.asm', [(r'ld a,\(cc_topa\)', 'ld a,(cc_starta)', 1)], [A, '1:byte']),
-    # (merged with C6 part 1: the MASK2 builds hand the scratch to dc_mask_go in
-    # DE, the IMASK builds in IY)
-    ('t11-top-bg', 'jsp_draw_direct.asm', [(r'ld iy,cc_scratch(\t+; IY = the background)', r'ld iy,cc_scratch+1\1', 1)], ['1_imask:byte']),
+    # (merged with C6 part 1; #35: every build hands the scratch to dc_mask_go
+    # in DE)
+    ('t11-top-bg', 'jsp_draw_direct.asm', [(r'ld de,cc_scratch(\t+; DE = the background)', r'ld de,cc_scratch+1\1', 1)], ['1_imask:byte']),
     ('t11-top-bg-de', 'jsp_draw_direct.asm', [(r'ld de,cc_scratch(\t+; DE = the background)', r'ld de,cc_scratch+1\1', 1)], [A]),
     ('t11-top-bg-b', 'jsp_covered.asm', [(r'ld de,cc_scratch(\t+; its background)', r'ld de,cc_scratch+8\1', 1)], [P1, P0]),
     ('t11-afx', 'jsp_covered.asm', [(r'(\ncc_m_entry:.*\n)', "\\1\tex af,af'\n", 1)], [A]),
