@@ -81,9 +81,9 @@ struct jsp_sprite_s {
 
     // sprite flags
     struct {
-        int initialized:1;  // bit 0 - slot is in use
-        int active:1;       // bit 1 - sprite is composited each redraw
-        int registered:1;   // bit 2 - sprite is present in the redraw registry
+        unsigned int initialized:1;  // bit 0 - slot is in use
+        unsigned int active:1;       // bit 1 - sprite is composited each redraw
+        unsigned int registered:1;   // bit 2 - sprite is present in the redraw registry
     } flags;		// ofs: ZX +4 / CPC +5
 
     // pointer to pixel data - can be changed at any moment (animation, etc.)
