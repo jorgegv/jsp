@@ -529,7 +529,6 @@ mv_old:					; HL = &sp->oldx
 	ld (hl),b
 	pop hl
 	bit 2,(hl)			; registered?
-	ld a,4
 	jr nz,mv_ret
 	call defer_flush		; no: the redraw would not see it
 	jr defer_tail
@@ -540,9 +539,8 @@ mv_again:
 	ld (hl),d
 	dec hl
 	ld (hl),e
-	ld a,4
 mv_ret:
-	ld l,a				; return sp->flags.registered (bit 2)
+	ld l,4				; return sp->flags.registered (bit 2)
 	ret
 
 ;; the marks of a move that is not drawn yet.  In: HL = &sp->flags.  Keeps

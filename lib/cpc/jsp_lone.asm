@@ -101,21 +101,18 @@ lo_box_dy:
 	ld h,(iy+15)
 	or a
 	sbc hl,de
-	jr nc,lo_box_dx			; HL = the distance
-	ld e,(iy+14)			; oldx is the first one
-	ld d,(iy+15)
-	xor a
-	sub l
-	ld l,a
-	sbc a,a
-	sub h
-	ld h,a
-lo_box_dx:
+	add hl,de
+	jr nc,lo_box_dx
+	ex de,hl			; oldx is the first one
+lo_box_dx:				; DE, HL = first and last xpos
+	push hl
+	or a
+	sbc hl,de
 	ld a,l
 	and 0xF0
 	or h
+	pop hl
 	call nz,lo_not_lone
-	add hl,de			; HL = the last xpos
 lo_box_size:
 	ld (ix+0),b
 	ld a,(iy+0)			; rows
@@ -147,15 +144,10 @@ lo_box_y1:
 	ld a,0xFF
 	jr lo_box_x1
 lo_box_x:
-	ld a,h				; HL = last - 320: + 320, >> 3
-	add a,320 / 256
-	ld h,a
-	ld a,l
-	add a,320 % 256
-	jr nc,lo_box_x0
-	inc h
-lo_box_x0:
+	ld bc,320			; HL = last - 320: + 320, >> 3
+	add hl,bc
 	srl h
+	ld a,l
 	rra
 	srl a
 	srl a
@@ -174,12 +166,8 @@ lo_box_x1:
 	and 0x10
 	ld b,a
 	ld a,(iy+8)
-	cp _JSP_TYPE_MASK2 % 256
-	jr nz,lo_box_solid
-	ld a,(iy+9)
-	cp _JSP_TYPE_MASK2 / 256
+	cp _JSP_TYPE_MASK2 % 256	; (the tags are a few bytes together)
 	jr z,lo_box_mask
-lo_box_solid:
 	set 4,(iy+5)
 	call lo_not_lone
 	inc b
@@ -440,14 +428,12 @@ lo_sprite:
 	inc a
 	sub (ix+0)
 	ld (lo_all),a
-	ld a,(iy+0)			; rowstride = ( rows + 1 ) * 16
-	inc a
+	ld a,(lo_lines)			; rowstride = lines * 2 + 16
 	ld l,a
 	ld h,0
 	add hl,hl
-	add hl,hl
-	add hl,hl
-	add hl,hl
+	ld de,16
+	add hl,de
 	ld (lo_stride),hl
 	ld a,(iy+1)
 	ld (lo_cols),a
