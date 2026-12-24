@@ -368,8 +368,8 @@ static void txt_out( void ) {
 /////////////////////////////////////////////////////////////////////////
 
 #ifdef JSP_LONE_SPRITES         // a longer program, and MONO's data block starts at 0xB0B3
-#define ARENA_START 0x7000
-#define ARENA_END   0xA400
+#define ARENA_START 0x7300
+#define ARENA_END   0xA700
 #else
 #define ARENA_START 0x6700      // the program ends below (tools/cpc-stress.sh checks it, layouts included); a
                                 // whole page up from 0x6200 in C4, three more in C5 (MONO's kernels), one

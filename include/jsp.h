@@ -86,6 +86,7 @@ struct jsp_sprite_s {
         unsigned int registered:1;   // bit 2 - sprite is present in the redraw registry
 #ifdef JSP_LONE_SPRITES
         unsigned int moved:1;        // bit 3 - moved since it was drawn, at ( oldx, oldy )
+        unsigned int solid:1;        // bit 4 - not MASK2 at the last redraw
 #endif
     } flags;		// ofs: ZX +4 / CPC +5
 

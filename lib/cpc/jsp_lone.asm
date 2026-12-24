@@ -4,7 +4,8 @@
 ;; jsp_move_sprite() does not mark cells: it keeps the position the sprite was
 ;; drawn at (oldx, oldy) and sets flags.moved.  lo_pass, at the start of
 ;; jsp_redraw(), takes every moved sprite.  Its box is the lines and the cell
-;; columns of the old and the new position together.  The sprite is lone if
+;; columns of the old and the new position together (whole cells if it is or was
+;; not MASK2: such a sprite writes the padding too).  The sprite is lone if
 ;;   - no cell is dirty when the redraw starts;
 ;;   - the box touches the box of no other active sprite, moved or not;
 ;;   - the box is on the screen and in the clip rectangle, with no foreground
@@ -165,9 +166,38 @@ lo_box_x0:
 lo_box_x1:
 	ld (ix+2),e
 	ld (ix+3),a
+
+	;; a sprite that is not MASK2, or that was not at the last redraw
+	;; (flags.solid): it writes the whole of its cells
+	ld a,(iy+5)
+	res 4,(iy+5)
+	and 0x10
+	ld b,a
+	ld a,(iy+8)
+	cp _JSP_TYPE_MASK2 % 256
+	jr nz,lo_box_solid
+	ld a,(iy+9)
+	cp _JSP_TYPE_MASK2 / 256
+	jr z,lo_box_mask
+lo_box_solid:
+	set 4,(iy+5)
+	call lo_not_lone
+	inc b
+lo_box_mask:
+	inc b
+	djnz lo_box_whole
+	jr lo_box_lines
+lo_box_whole:
+	ld a,(ix+0)
+	and 0xF8
+	ld (ix+0),a
+	ld a,(ix+1)
+	or 7
+	ld (ix+1),a
+lo_box_lines:
 	ld a,(ix+6)
 	dec a
-	call z,lo_test			; the clip rectangle, foreground cells, type
+	call z,lo_test			; the clip rectangle, foreground cells
 	ld de,16
 	add ix,de
 	pop bc
@@ -283,12 +313,6 @@ lo_not_lone:
 ;; ---- lo_test: what a box needs to be drawn here, whatever the others are.
 ;; In: IX -> the box, IY = the sprite ----
 lo_test:
-	ld a,(iy+8)
-	cp _JSP_TYPE_MASK2 % 256
-	jr nz,lo_not_lone
-	ld a,(iy+9)
-	cp _JSP_TYPE_MASK2 / 256
-	jr nz,lo_not_lone
 	ld a,(ix+0)			; lines to rows: B = the first, C = the last
 	rrca
 	rrca
