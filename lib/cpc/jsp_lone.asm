@@ -70,7 +70,14 @@
 	section code_compiler
 
 ;; a box: +0 first line  +1 last line  +2 first cell column  +3 last one
-;; +4 sprite(w)  +6 0: not moved, 1: moved, lone so far, 2: moved, not lone
+;; +4 sprite(w)  +6 flags: bit 0: moved, bit 1: not to be drawn here, bit 2: in a
+;; group  +7 its group: the number of the group's first box
+	defc LG_LINES = 64		; lines of a group's strip, at most
+	IFDEF JSP_MONO_PENS
+	defc LG_PLANES = 2
+	ELSE
+	defc LG_PLANES = 1
+	ENDIF
 
 ;; ====================================================================
 ;; lo_pass.  Out: Z: the redraw is done, NZ: there are cells for the walk.
@@ -97,6 +104,7 @@ lo_box:
 	jp nz,lo_box_next		; not initialized or not active
 	push hl
 	push bc
+	ld (ix+7),c
 	ld (ix+4),e
 	ld (ix+5),d
 	ld b,(iy+4)			; B, C = first and last ypos
@@ -236,15 +244,18 @@ lo_scan_row:
 	ld (lo_dirty),a
 	ld c,a
 
-	;; ---- boxes that touch each other: neither is lone ----
+	;; ---- boxes that touch each other: a group ----
 	ld a,(lo_boxes)
 	or a
 	jp z,lo_end
 	ld b,a				; B = boxes left
-	ld ix,_jsp_frame_sprites
 	ld a,c
 	or a
-	jr nz,lo_draw_all		; a dirty cell: none is lone
+	jp nz,lo_draw_all		; a dirty cell: none is drawn here
+lo_pairs:
+	xor a
+	ld (lg_joined),a
+	ld ix,_jsp_frame_sprites
 	dec b
 	jr z,lo_draw_all
 lo_pair_i:
@@ -254,45 +265,83 @@ lo_pair_i:
 lo_pair_j:
 	ld de,16
 	add iy,de
-	ld a,(iy+1)
-	cp (ix+0)
-	jr c,lo_pair_no
-	ld a,(ix+1)
-	cp (iy+0)
-	jr c,lo_pair_no
 	ld a,(iy+3)
 	cp (ix+2)
 	jr c,lo_pair_no
 	ld a,(ix+3)
 	cp (iy+2)
 	jr c,lo_pair_no
-	call lo_not_lone
-	ld a,(iy+6)
-	or a
+	ld c,(iy+7)
+	ld a,(iy+1)
+	cp (ix+0)
+	jr c,lo_pair_apart
+	ld a,(ix+1)
+	cp (iy+0)
+	jr c,lo_pair_apart
+	set 2,(ix+6)
+	set 2,(iy+6)
+	ld a,(ix+7)
+	cp c
 	jr z,lo_pair_no
-	ld (iy+6),2
+	ld d,a
+	jr c,lo_pair_join
+	ld d,c
+	ld c,a
+lo_pair_join:				; the boxes of group C are of group D now
+	push bc
+	ld a,(lo_boxes)
+	ld (lg_joined),a
+	ld b,a
+	ld hl,_jsp_frame_sprites + 7
+lo_join_box:
+	ld a,(hl)
+	cp c
+	jr nz,lo_join_next
+	ld (hl),d
+lo_join_next:
+	ld a,l
+	add a,16
+	ld l,a
+	jr nc,lo_join_page
+	inc h
+lo_join_page:
+	djnz lo_join_box
+	pop bc
+	jr lo_pair_no
+	;; one above the other and apart: in one group, a strip would have a gap
+	;; that is not theirs to draw
+lo_pair_apart:
+	ld a,(ix+7)
+	cp c
+	call z,lo_not_lone
 lo_pair_no:
 	djnz lo_pair_j
 	pop bc
 	ld de,16
 	add ix,de
 	djnz lo_pair_i
+	ld a,(lg_joined)		; (again, for the pairs apart that were in one
+	ld b,a				; group only later)
+	or a
+	jr nz,lo_pairs
 
-	;; ---- draw the lone ones, mark the others ----
+	;; ---- draw the lone ones and the groups, mark the others ----
 lo_draw_all:
 	ld a,(lo_boxes)
 	ld b,a
 	ld ix,_jsp_frame_sprites
 lo_draw_next:
 	push bc
+	bit 2,(ix+6)
+	call nz,lg_group		; drawn, or its sprites one by one here
 	ld a,(ix+6)
-	or a
-	jr z,lo_draw_skip
+	rra
+	jr nc,lo_draw_skip
 	ld l,(ix+4)
 	ld h,(ix+5)
 	push ix
-	dec a
-	jr nz,lo_draw_flush		; not lone
+	rra
+	jr c,lo_draw_flush		; not lone
 	ld a,(lo_dirty)
 	or a
 	jr nz,lo_draw_flush
@@ -314,12 +363,9 @@ lo_end:
 	or a
 	ret
 
-;; a moved sprite is not lone.  In: IX -> its box.  Keeps all but A
+;; a sprite is not to be drawn here.  In: IX -> its box.  Keeps all
 lo_not_lone:
-	ld a,(ix+6)
-	or a
-	ret z
-	ld (ix+6),2
+	set 1,(ix+6)
 	ret
 
 ;; ---- lo_test: what a box needs to be drawn here, whatever the others are.
@@ -551,54 +597,15 @@ lo_phase:
 
 	;; the first strip: the offset of its row and column, its line
 	ld a,(ix+0)
-	and 0xF8
-	ld l,a
-	ld h,0
-	add hl,hl			; row * 16
-	ld e,l
-	ld d,h
-	add hl,hl
-	add hl,hl
-	add hl,de			; row * 80
-	ld a,(ix+2)
-	add a,a
-	ld e,a
-	ld d,0
-	add hl,de
-	ld (lo_ofs),hl
-	ld a,(ix+0)
-	and 7
-	ld (lo_line),a
+	ld c,(ix+2)
+	call lo_start
 	ld a,(ix+3)
 	sub (ix+2)
 	inc a
 	ld b,a				; B = strips
 lo_strip:
 	push bc
-	ld hl,(lo_ofs)			; the screen address: DE' (its tile: HL')
-	ld a,(lo_line)
-	ld c,a
-	add a,a
-	add a,a
-	add a,a
-	or h
-	or JSP_CPC_SCREEN_BASE / 256
-	ld d,a
-	ld e,l
-	push de
-	ld de,_jsp_btt			; a row of the BTT is 80 bytes too
-	add hl,de
-	ld e,(hl)
-	inc hl
-	ld d,(hl)
-	ld l,c
-	ld h,0
-	add hl,de
-	push hl
-	exx
-	pop hl
-	pop de
-	exx
+	call lo_address
 	ld hl,(lo_ofs)
 	inc hl
 	inc hl
@@ -670,6 +677,55 @@ lo_strip_end:
 	pop bc
 	dec b
 	jp nz,lo_strip
+	ret
+
+;; ---- the strip that starts at line A, cell column C: lo_ofs, lo_line ----
+lo_start:
+	ld b,a
+	and 7
+	ld (lo_line),a
+	ld a,b
+	and 0xF8
+	ld l,a
+	ld h,0
+	add hl,hl			; row * 16
+	ld e,l
+	ld d,h
+	add hl,hl
+	add hl,hl
+	add hl,de			; row * 80
+	ld b,0
+	add hl,bc
+	add hl,bc
+	ld (lo_ofs),hl
+	ret
+
+;; ---- ... its screen address: DE', and its tile: HL' ----
+lo_address:
+	ld hl,(lo_ofs)
+	ld a,(lo_line)
+	ld c,a
+	add a,a
+	add a,a
+	add a,a
+	or h
+	or JSP_CPC_SCREEN_BASE / 256
+	ld d,a
+	ld e,l
+	push de
+	ld de,_jsp_btt			; a row of the BTT is 80 bytes too
+	add hl,de
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	ld l,c
+	ld h,0
+	add hl,de
+	push hl
+	exx
+	pop hl
+	pop de
+	exx
 	ret
 
 	section smc_user
@@ -744,7 +800,6 @@ lo_kernels_5:	defw lk_o1, lk_o2, lk_o3
 	ld a,c
 	LO_LEFT_BYTE ( odd = n )
 	ld (de),a
-	LO_STEP
 	ENDM
 
 	IFDEF JSP_MONO_PENS
@@ -780,7 +835,6 @@ lo_kernels_5:	defw lk_o1, lk_o2, lk_o3
 	xor c
 	ENDIF
 	ld (de),a
-	LO_STEP
 	ENDM
 	ENDIF
 
@@ -868,9 +922,11 @@ op:
 	defb LO_PEN_3, 0		; patched: LO_PEN
 	ld c,a
 	LO_OUT_PENS odd, n
+	LO_STEP
 	ELSE
 	or c
 	LO_OUT odd, n
+	LO_STEP
 	ENDIF
 	IF lines = 1
 	dec e
@@ -925,6 +981,7 @@ lo_bg_line:
 	ld a,(hl)
 	inc hl
 	LO_OUT 0, 0
+	LO_STEP
 	dec e
 	dec iyl
 	jp nz,lo_bg_line
@@ -953,7 +1010,395 @@ lo_row:
 	ld l,a
 	ret
 
+
+;; ====================================================================
+;; A group: sprites that touch, moved or not.  Its strips are composited in
+;; lg_buf, the tiles and then the sprites in registry order, and copied to the
+;; screen: the lines of its boxes in that cell column, each byte written once.
+;; lg_buf holds a line's bit planes, P0 and with JSP_MONO_PENS P1, together.
+;; ====================================================================
+
+;; ---- lg_group: draw a group whose first box is IX and mark its sprites as
+;; not moved; or, if one of them cannot be drawn here, none is and they are no
+;; group any more.  Keeps IX ----
+lg_group:
+	push ix
+	ld a,(ix+7)
+	ld (lg_label),a
+	ld hl,0x00FF
+	ld (lg_rows),hl
+	ld (lg_cols),hl
+	xor a
+	ld (lg_flags),a
+	ld hl,lg_check
+	call lg_each
+	ld hl,(lg_rows)
+	ld a,h
+	sub l
+	cp LG_LINES
+	ld hl,lg_undo
+	jr nc,lg_group_end
+	ld a,(lg_flags)
+	bit 1,a
+	jr nz,lg_group_end
+	rra
+	ld hl,lg_drawn
+	jr nc,lg_group_end		; nothing moved
+lg_strip:
+	ld hl,0x00FF
+	ld (lg_rows),hl
+	ld hl,lg_extent
+	call lg_each
+	ld hl,(lg_rows)
+	ld a,h
+	sub l
+	inc a
+	ld (lo_all),a
+	ld iyl,a
+	ld a,(lg_cols)
+	ld c,a
+	ld a,l
+	call lo_start
+	call lo_address
+	ld hl,lg_buf
+	exx
+	push de
+lg_tile:
+	ld a,(hl)
+	inc hl
+	exx
+	ld (hl),a
+	inc hl
+	IFDEF JSP_MONO_PENS
+	ld (hl),0
+	inc hl
+	ENDIF
+	exx
+	LO_STEP
+	dec iyl
+	jr nz,lg_tile
+	exx
+	ld hl,lg_sprite
+	call lg_each
+	pop de
+	ld hl,lg_buf
+	ld a,(lo_all)
+	ld iyl,a
+lg_out:
+	IFDEF JSP_MONO_PENS
+	ld c,(hl)
+	inc hl
+	ld b,(hl)
+	inc hl
+	LO_OUT_PENS 0, 0
+	ELSE
+	ld a,(hl)
+	inc hl
+	LO_OUT 0, 0
+	ENDIF
+	dec e
+	ld a,d
+	add a,8
+	ld d,a
+	IF JSP_CPC_SCREEN_BASE = 0xC000
+	jr nc,lg_out_next
+	ELSE
+	and 0x38
+	jr nz,lg_out_next
+	ENDIF
+	ld a,e				; the next row
+	add a,80
+	ld e,a
+	ld a,d
+	adc a,0xC0
+	ld d,a
+lg_out_next:
+	dec iyl
+	jr nz,lg_out
+	ld hl,(lg_cols)
+	inc l
+	ld (lg_cols),hl
+	ld a,h
+	cp l
+	jp nc,lg_strip
+	ld hl,lg_drawn
+lg_group_end:
+	call lg_each
+	pop ix
+	ret
+
+lg_drawn:
+	ld (ix+6),0
+	call lg_iy
+	res 3,(iy+5)
+	ret
+
+lg_undo:
+	ld a,(ix+6)
+	and 1
+	or 2
+	ld (ix+6),a
+	ret
+
+lg_iy:					; IY = the sprite of box IX
+	ld l,(ix+4)
+	ld h,(ix+5)
+	push hl
+	pop iy
+	ret
+
+;; what the group is: the flags of its boxes together, its lines and columns
+lg_check:
+	call lg_iy
+	ld a,(ix+6)
+	and 3
+	call z,lo_test			; (the moved ones have been tested)
+	ld hl,lg_flags
+	ld a,(ix+6)
+	or (hl)
+	ld (hl),a
+	ld hl,lg_cols
+	ld a,(ix+2)
+	ld c,(ix+3)
+	call lg_minmax
+lg_lines:
+	ld hl,lg_rows
+	ld a,(ix+0)
+	ld c,(ix+1)
+lg_minmax:				; (HL) = min( (HL), A ), the next byte = max( , C )
+	cp (hl)
+	jr nc,lg_minmax_2
+	ld (hl),a
+lg_minmax_2:
+	inc hl
+	ld a,c
+	cp (hl)
+	ret c
+	ld (hl),a
+	ret
+
+;; the lines of the strip
+lg_extent:
+	call lg_holds
+	jr nc,lg_lines
+	ret
+
+;; CY: the box has not the strip's column
+lg_holds:
+	ld a,(lg_cols)
+	ld c,a
+	cp (ix+2)
+	ret c
+	ld a,(ix+3)
+	cp c
+	ret
+
+;; ---- a sprite of the group in the strip ----
+lg_sprite:
+	call lg_holds
+	ret c
+	push ix
+	call lg_iy
+	ld l,(iy+2)
+	ld h,(iy+3)
+	ld b,l				; B = xpos, for s
+	srl h
+	rr l
+	srl l
+	srl l
+	ld a,c
+	sub l				; p, the source column
+	jr c,lg_sprite_no
+	ld c,a
+	ld a,(iy+1)
+	sub c
+	jr c,lg_sprite_no
+	push af				; Z: p = cols
+
+	;; R's opcodes by s: with the table or not, nibbles exchanged or not
+	ld a,b
+	and 3
+	ld hl,0x007D			; LD A,L; NOP
+	ld de,0x00AD			; XOR L
+	jr z,lg_rot
+	ld hl,0xB67E			; LD A,(HL); OR (HL)
+	ld e,0xAE			; XOR (HL)
+lg_rot:
+	add a,a
+	add a,_jsp_rottbl / 256 - 2
+	ld (lg_smc_page+1),a
+	ld a,l
+	ld (lg_a0),a
+	ld (lg_a1),a
+	ld a,h
+	ld (lg_b0),a
+	ld (lg_b1),a
+	ld a,e
+	ld (lg_d0),a
+	ld (lg_d1),a
+	ld d,0xE6			; XOR, AND n
+	bit 2,b
+	jr nz,lg_half
+	ld de,0x0618			; JR over the exchange
+lg_half:
+	ld (lg_c0),de
+	ld (lg_c1),de
+
+	IFDEF JSP_MONO_PENS
+	ld a,(iy+10)			; the pen
+	and 3
+	ld hl,0xB1A9			; pen 2: XOR C, OR C
+	cp 2
+	jr z,lg_pen
+	ld l,0				; pen 3: NOP, OR C
+	jr nc,lg_pen
+	ld h,l				; pen 1: NOP, NOP
+lg_pen:
+	ld a,l
+	ld (lg_p0),a
+	ld a,h
+	ld (lg_p1),a
+	ENDIF
+
+	;; its first line in lg_buf, its lines
+	ld hl,lg_rows
+	ld a,(iy+4)
+	sub (hl)
+	IFDEF JSP_MONO_PENS
+	add a,a
+	ENDIF
+	ld l,a
+	ld h,0
+	ld de,lg_buf
+	add hl,de
+	ld a,(iy+0)
+	add a,a
+	add a,a
+	add a,a
+	push hl
+	exx
+	pop hl
+	ld e,a
+	exx
+
+	;; the source columns: this (IY) and left (IX), lines * 2 + 16 bytes each;
+	;; outside the sprite a line that is transparent, again and again
+	ld l,(iy+0)
+	inc l
+	ld h,0
+	add hl,hl
+	add hl,hl
+	add hl,hl
+	add hl,hl
+	ex de,hl
+	ld l,(iy+6)
+	ld h,(iy+7)
+	ld b,c
+	inc b
+	or a
+	sbc hl,de
+	jr lg_col_go
+lg_col:
+	add hl,de
+lg_col_go:
+	djnz lg_col
+	ld a,c
+	ld bc,2
+	or a
+	push hl
+	pop ix
+	jr nz,lg_left
+	ld ix,lg_clear
+	ld c,b
+lg_left:
+	add hl,de
+	ld de,2
+	pop af
+	jr nz,lg_this
+	ld hl,lg_clear
+	ld e,d
+lg_this:
+	push hl
+	pop iy
+	call lg_smc_page
+lg_sprite_no:
+	pop ix
+	ret
+
+lg_clear:	defb 0xFF, 0
+
+	section smc_user
+;; ---- call HL for each box of the group.  It gets it in IX and may use the rest
+;; ----
+lg_each:
+	ld (lg_smc_each+1),hl
+	ld a,(lo_boxes)
+	ld b,a
+	ld ix,_jsp_frame_sprites
+lg_each_box:
+	push bc
+	ld a,(lg_label)
+	cp (ix+7)
+lg_smc_each:
+	call z,0			; patched
+	ld de,16
+	add ix,de
+	pop bc
+	djnz lg_each_box
+	ret
+
+;; ---- the kernel: R of a line's mask (n = 0) or graph, as LO_FETCH; its opcodes
+;; are patched ----
+	MACRO LG_FETCH n, opa, opb, opc, opd
+	ld l,(iy+n)
+opa:	ld a,(hl)
+	inc h
+	ld l,(ix+n)
+opb:	or (hl)
+	dec h
+opc:	xor (hl)
+	and 0xF0
+opd:	xor (hl)
+	LO_SWAP
+	ENDM
+
+lg_smc_page:
+	ld h,0				; patched
+lg_line:
+	LG_FETCH 0, lg_a0, lg_b0, lg_c0, lg_d0
+	exx
+	ld b,a
+	exx
+	LG_FETCH 1, lg_a1, lg_b1, lg_c1, lg_d1
+	add ix,bc
+	add iy,de
+	exx
+	ld c,a
+	ld a,(hl)
+	and b
+	or c
+	IFDEF JSP_MONO_PENS
+lg_p0:	xor c				; patched: the pen
+	ld (hl),a
+	inc hl
+	ld a,(hl)
+	and b
+lg_p1:	or c				; patched
+	ENDIF
+	ld (hl),a
+	inc hl
+	dec e
+	exx
+	jp nz,lg_line
+	ret
+
 	section bss_compiler
+lg_buf:		ds LG_LINES * LG_PLANES
+lg_label:	ds 1			; the group
+lg_flags:	ds 1			; of its boxes, together
+lg_joined:	ds 1			; not 0: two groups were joined
+lg_rows:	ds 2			; first and last line
+lg_cols:	ds 2			; first cell column (then the strip's), last one
 lo_boxes:	ds 1
 lo_walk:	ds 1			; not 0: cells for the walk
 lo_dirty:	ds 1			; not 0: a cell was dirty at the start
