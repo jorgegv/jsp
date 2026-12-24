@@ -468,12 +468,15 @@ _jsp_draw_sprite:
 	jr nc,dr_flags
 	inc h
 dr_flags:				; HL = &sp->flags
+	bit 0,(hl)			; if ( !sp->flags.initialized )
 	IFDEF JSP_LONE_SPRITES
+	jr z,defer_uninit		;     return sp->flags.registered;
 	bit 3,(hl)
 	call nz,defer_flush		; a move not drawn yet: its marks first
-	ENDIF
-	bit 0,(hl)			; if ( !sp->flags.initialized )
+	jp defer_place
+	ELSE
 	jp nz,defer_place		;     return sp->flags.registered;
+	ENDIF
 defer_uninit:				; HL = &sp->flags
 	ld a,(hl)			; return sp->flags.registered (bit 2)
 	and 4
@@ -767,13 +770,13 @@ _jsp_sprite_park:
 	inc hl
 	ld a,(hl)			; A = ypos
 	inc hl				; HL = &sp->flags
-	IFDEF JSP_LONE_SPRITES
-	bit 3,(hl)
-	call nz,defer_flush		; a move not drawn yet: its marks first
-	ENDIF
 	bit 1,(hl)			; active?
 	ret z
 	res 1,(hl)			; sp->flags.active = 0
+	IFDEF JSP_LONE_SPRITES
+	bit 3,(hl)			; a move not drawn yet: its marks (it is not
+	jp nz,defer_flush		; on the screen anywhere else)
+	ENDIF
 	REPT JSP_PPB_SHIFT
 	srl d
 	rr e
