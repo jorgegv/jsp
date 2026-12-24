@@ -1,5 +1,6 @@
 ;; CPC jsp_lone — JSP_LONE_SPRITES (CPC_MODE1_MONO, pixel cells): a sprite that
-;; moved and that nothing else touches is drawn in one go, only its own lines.
+;; moved is drawn in one go, only its own lines; sprites that touch each other,
+;; together.
 ;;
 ;; jsp_move_sprite() does not mark cells: it keeps the position the sprite was
 ;; drawn at (oldx, oldy) and sets flags.moved.  lo_pass, at the start of
@@ -13,9 +14,17 @@
 ;;   - it is MASK2 and moved less than 16 pixels in x and in y.
 ;; A lone sprite is composited over the tiles straight to the screen, a strip
 ;; one cell wide at a time: the lines of the box, each byte written once with
-;; its final value.  For any other moved sprite jsp_sprite_flush marks the old
-;; and the new footprint, as jsp_move_sprite() does without the option, and the
-;; walk draws it.  The walk is left out if there is nothing for it.
+;; its final value.
+;;
+;; The sprites whose boxes touch another one, moved or not, are the group; all of
+;; them together, if there are several knots.  Its strips are composited in a
+;; buffer (lg_group).  Each of its sprites has to be as a lone one but for the
+;; touching; two of them in the same column must touch, or a strip would have a
+;; gap that is not theirs to draw; and a strip is LG_LINES lines at most.
+;;
+;; For any other moved sprite, and for all the group's if one fails, jsp_sprite_flush
+;; marks the old and the new footprint, as jsp_move_sprite() does without the
+;; option, and the walk draws it.  The walk is left out if there is nothing for it.
 ;;
 ;; The pass never clears a dirty bit: a cell that an interrupt routine marks
 ;; meanwhile stays dirty, for the walk or for the next redraw.

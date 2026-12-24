@@ -320,7 +320,7 @@ struct jsp_sprite_frame {
 };
 
 // With JSP_LONE_SPRITES these do not say what the last jsp_redraw() drew: it keeps
-// its own boxes in the table, and does not fill it when every sprite was lone.
+// its own boxes in the table, and does not fill it when it had no cells to draw.
 // The sprites do: each was drawn at ( oldx, oldy ) if flags.moved, else at ( xpos, ypos ).
 extern struct jsp_sprite_frame jsp_frame_sprites[ JSP_SPRITE_REGISTRY_SIZE ];
 extern uint8_t                 jsp_frame_count;
