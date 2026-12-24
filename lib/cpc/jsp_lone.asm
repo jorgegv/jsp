@@ -60,10 +60,11 @@
 	ld (op2),hl
 	ENDIF
 	ENDM
-;; lines a turn of the kernels for s = 0 and s = 4: the rare ones, shorter
-	defc LO_LINES_4 = 1
+;; lines a turn of the kernels that gain little from two (one column) or are
+;; rare (s = 0, s = 4)
+	defc LO_LINES_1 = 1
 	ELSE
-	defc LO_LINES_4 = 2
+	defc LO_LINES_1 = 2
 	ENDIF
 
 	section code_compiler
@@ -478,14 +479,14 @@ lo_pen:
 	ld a,(lp_n)
 	cp l
 	jr z,lo_pen_done
-	LO_PATCH lp_n, lp_n2, LO_LINES_4
-	LO_PATCH lp_e1, lp_e12, 2
+	LO_PATCH lp_n, lp_n2, LO_LINES_1
+	LO_PATCH lp_e1, lp_e12, LO_LINES_1
 	LO_PATCH lp_e2, lp_e22, 2
-	LO_PATCH lp_h1, lp_h12, LO_LINES_4
-	LO_PATCH lp_h2, lp_h22, LO_LINES_4
-	LO_PATCH lp_o1, lp_o12, 2
+	LO_PATCH lp_h1, lp_h12, LO_LINES_1
+	LO_PATCH lp_h2, lp_h22, LO_LINES_1
+	LO_PATCH lp_o1, lp_o12, LO_LINES_1
 	LO_PATCH lp_o2, lp_o22, 2
-	LO_PATCH lp_o3, lp_o32, 2
+	LO_PATCH lp_o3, lp_o32, LO_LINES_1
 lo_pen_done:
 	ENDIF
 
@@ -895,24 +896,24 @@ op:
 	section smc_user
 	ENDIF
 	public lk_n
-lk_n:	LO_KERNEL 0, 0, LO_LINES_4, lp_n, lp_n2
+lk_n:	LO_KERNEL 0, 0, LO_LINES_1, lp_n, lp_n2
 	public lk_e1
-lk_e1:	LO_KERNEL 1, 0, 2, lp_e1, lp_e12
+lk_e1:	LO_KERNEL 1, 0, LO_LINES_1, lp_e1, lp_e12
 	public lk_e2
 lk_e2:	LO_KERNEL 2, 0, 2, lp_e2, lp_e22
 	public lk_h1
 lk_h1:	ld a,b
 	cpl
 	ld ixl,a			; the pixels that are the sprite's
-	LO_KERNEL 3, 1, LO_LINES_4, lp_h1, lp_h12
+	LO_KERNEL 3, 1, LO_LINES_1, lp_h1, lp_h12
 	public lk_h2
-lk_h2:	LO_KERNEL 5, 1, LO_LINES_4, lp_h2, lp_h22
+lk_h2:	LO_KERNEL 5, 1, LO_LINES_1, lp_h2, lp_h22
 	public lk_o1
-lk_o1:	LO_KERNEL 6, 1, 2, lp_o1, lp_o12
+lk_o1:	LO_KERNEL 6, 1, LO_LINES_1, lp_o1, lp_o12
 	public lk_o2
 lk_o2:	LO_KERNEL 7, 1, 2, lp_o2, lp_o22
 	public lk_o3
-lk_o3:	LO_KERNEL 8, 1, 2, lp_o3, lp_o32
+lk_o3:	LO_KERNEL 8, 1, LO_LINES_1, lp_o3, lp_o32
 
 	section code_compiler
 ;; ---- A lines of the strip without the sprite ----
