@@ -161,7 +161,10 @@ void jsp_sprite_pool_init( struct jsp_sprite_s *pool, uint8_t pool_size );
 struct jsp_sprite_s *jsp_sprite_alloc( uint8_t rows, uint8_t cols );
 void jsp_sprite_free( struct jsp_sprite_s *sp ) __z88dk_fastcall;
 
-// Set the colour applied to all sprite cells each frame.
+// Set the colour applied to all sprite cells each frame.  On the CPC it does
+// nothing, except in CPC_MODE1_MONO built with JSP_MONO_PENS: the low 2 bits of
+// color are the pen the sprite is drawn in from the next redraw of its cells on
+// (0 means 1); color_mask is not used.
 void jsp_sprite_set_color( struct jsp_sprite_s *sp, uint8_t color, uint8_t color_mask );
 // Write colour to attribute memory for the sprite's current cell positions
 // (ZX; a no-op on the CPC, which has no attribute RAM).

@@ -63,6 +63,8 @@
 ;; not preserved); the alternate set is not.  Stack: the loop's B and C, the
 ;; rotation page and the left column in DC_R0; the pixel model also saves IX
 ;; and DE around the cell's first byte column.
+;;
+;; With JSP_MONO_PENS all of this is replaced by lib/cpc/jsp_mono_pens.inc.
 
 	IFDEF JSP_TARGET_CPC
 	IFDEF CPC_MODE1_MONO
@@ -75,6 +77,15 @@
 	extern rd_byte_done
 	extern rd_spr_bits		; lib/cpc/jsp_covered.asm
 	extern cc_scratch
+
+;; the rotation tables of a MONO build are the 1bpp ones (the oracle,
+;; tools/cpc-oracle/cpco.py, gives this library those)
+	public JSP_MONO_ROTTBL_1BPP
+	defc JSP_MONO_ROTTBL_1BPP = 1
+
+	IFDEF JSP_MONO_PENS
+	INCLUDE "jsp_mono_pens.inc"	; sprites in pens 1-3: its own kernels
+	ELSE
 
 	public dc_single
 	IF JSP_GEOM_COLBYTES > 1
@@ -89,11 +100,6 @@
 	;; profilers book an address under the public label at or below it
 
 	defc DC_NOROT = _jsp_rottbl/256 - 2	; the page of an x-aligned sprite
-
-;; the rotation tables of a MONO build are the 1bpp ones (the oracle,
-;; tools/cpc-oracle/cpco.py, gives this library those)
-	public JSP_MONO_ROTTBL_1BPP
-	defc JSP_MONO_ROTTBL_1BPP = 1
 
 	section code_compiler
 
@@ -814,6 +820,8 @@ mc_col_dummy:
 	ret nz
 	ld hl,mono_dummy_l1
 	ret
+
+	ENDIF				; JSP_MONO_PENS
 
 	section code_compiler
 ;; the dummy columns of a border (read only)

@@ -102,6 +102,11 @@
 	;; MONO: a sprite's byte column composited into a Mode-1 scratch slot
 	;; (lib/cpc/jsp_draw_mono.asm)
 	extern mc_col
+	IFDEF JSP_MONO_PENS
+	extern mp_cell			; (lib/cpc/jsp_mono_pens.inc)
+	public cc_start
+	public cc_cnt
+	ENDIF
 	ELSE
 	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST
 	; FAST (byte-aligned): only the no-rotate kernels exist; the rotating
@@ -127,8 +132,10 @@
 	public rd_smc_head
 	public rd_smc_one
 	public cc_second_go
+	IFNDEF JSP_MONO_PENS
 	public cc_scratch		; compositing buffer; the scratch kernels get
 					; it (or a slot of it) in BC
+	ENDIF
 	;; and, declared at their labels, the hot internal entry points: map-based
 	;; profilers book an address under the public label at or below it
 
@@ -407,6 +414,9 @@ cc_m_found:
 	;; scratch; the top one is then drawn straight to the screen with the
 	;; scratch as its background (cc_top_draw)
 cc_m_below:
+	IFDEF JSP_MONO_PENS
+	jp mp_cell			; (lib/cpc/jsp_mono_pens.inc)
+	ELSE
 	ld (cc_top),ix
 	ld a,iyl
 	ld (cc_topa),a
@@ -711,6 +721,7 @@ cc_top_draw:
 	ld a,(cc_topa)			; A = its col - cmin
 	jp dc_top
 	ENDIF
+	ENDIF				; JSP_MONO_PENS
 
 	IF CPC_MODE0_FAST || CPC_MODE1_FAST || CPC_MODE2_FAST || CPC_MODE1_MONO
 	ELSE
@@ -727,11 +738,16 @@ cc_dummy_m2:		defb 0xFF, 0, 0xFF, 0, 0xFF, 0, 0xFF, 0	; MASK2: transparent
 	section data_compiler
 cc_start:		dw 0		; start: the first entry composited (its +5)
 cc_starta:		db 0		; its col - cmin
+	IFNDEF JSP_MONO_PENS
 cc_top:			dw 0		; the top entry (its +5)
 cc_topa:		db 0		; its col - cmin
+	ENDIF
 cc_cnt:			db 0		; entries below the top one left to composite
 	IF JSP_GEOM_COLBYTES > 1
 cc_bcol:		db 0		; B0 = first screen byte-column of the cell
+	ENDIF
+	IFNDEF JSP_MONO_PENS
+	IF JSP_GEOM_COLBYTES > 1
 cb_j:			db 0		; sprite column of the byte column
 cb_n:			db 0		; byte columns left in the range
 cb_g:			dw 0		; G: graph of sprite column j for the row
@@ -740,5 +756,6 @@ cc_dst:			dw 0		; the byte column's scratch slot (kernel dst)
 	ENDIF
 ;; Wide enough for the cell: COLBYTES*8 = 8 (Model A/M2) or 16/32 (Model B M1/M0).
 cc_scratch:		ds JSP_GEOM_COLBYTES*8
+	ENDIF				; JSP_MONO_PENS
 
 	ENDIF			; JSP_TARGET_CPC
