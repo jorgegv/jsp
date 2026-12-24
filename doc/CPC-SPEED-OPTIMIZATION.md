@@ -2754,3 +2754,40 @@ wall clock than in the NOPs in `0` and `0_imask`.  Across modes the
 seconds per thousand benchmark NOPs differ (0.091-0.172): the two workloads
 are not the same, so the wall clock checks the NOP model's ordering, not its
 scale.
+
+### Coloured MONO sprites (`JSP_MONO_PENS`)
+
+After the campaign (jorgegv/rage1#514): `CPC_MODE1_MONO` with sprites in pens 1
+to 3.  The default build keeps its kernels, and its library is byte-identical.
+With the option, one general set of kernels (`lib/cpc/jsp_mono_pens.inc`) draws
+every pen.  It is smaller and slower than the kernels it replaces.
+
+NOPs per step (move every sprite + redraw), 16x16 sprites, phase B of
+`make cpc-bench-profile MODE=<1_mono|1_mono_pens> JSP_CELL_MODEL=<pixel|byte>
+SUMMARY=1 CPC_EXTRA_CFLAGS="..."`, with `MASK2=1` or `-DBENCH_ALL_LOAD1`, and
+`-DBENCH_SPRITES=n`; "pair" (`-DBENCH_PAIR`): two of them always overlap.  Pens
+2 and 3 (`-DBENCH_PENS`) take 0.0 to 0.4 % less than pen 1, which is the one shown.
+
+| Sprites       | pixel, `1_mono` | pixel, pens |  | byte, `1_mono` | byte, pens |  |
+|---------------|----------------:|------------:|-------:|---------------:|-----------:|-------:|
+| 2 MASK2       |          18,156 |      19,793 |  +9.0 % |         18,870 |     27,675 |   +47 % |
+| 3 MASK2       |          28,334 |      30,604 |  +8.0 % |         29,169 |     43,359 |   +49 % |
+| 3 MASK2, pair |          33,541 |      36,914 | +10.1 % |         33,704 |     53,484 |   +59 % |
+| 4 MASK2       |          37,789 |      40,784 |  +7.9 % |         38,820 |     57,850 |   +49 % |
+| 4 MASK2, pair |          42,965 |      47,026 |  +9.5 % |         43,335 |     67,891 |   +57 % |
+| 2 LOAD1       |          14,218 |      30,994 |  +118 % |         14,186 |     46,364 |  +227 % |
+| 4 LOAD1       |          28,986 |      62,881 |  +117 % |         28,461 |     94,766 |  +233 % |
+| 4 LOAD1, pair |          28,017 |      56,600 |  +102 % |         26,882 |     84,563 |  +215 % |
+| `lib/cpc`     |     5,087 bytes | 3,065 bytes |  -2,022 |    4,866 bytes | 2,950 bytes |  -1,916 |
+
+- A frame is 19,968 NOPs.  The full-screen redraw does not change.
+- LOAD1 has no kernel of its own: its cells take the path of the cells under
+  several sprites (composited in memory, then copied).
+- `MP_LINES`, the lines unrolled in the kernels, is 2.  With 1, 3 MASK2 sprites
+  take 31,563 NOPs and the library 2,845 bytes; with 4, 30,268 and 3,505.
+- `lib/cpc` was measured with the oracle's build (`tools/cpc-oracle/build.sh`),
+  its harness included in both columns.
+
+Checks: `make cpc-pens-check` (every pixel against a model in Python;
+`PENS_OPTS=--mutants`, planted bugs) and `cpc-stress` / `cpc-stress-layouts` with
+`1_mono_pens`.

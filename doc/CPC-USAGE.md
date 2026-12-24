@@ -65,6 +65,21 @@ sprites graph-only (no explicit mask), so masked sprites are **half the size**
 (M1 = ZX size). Use `JSP_TYPE_IMASK` + `-g sprite_imask` assets (§7); pen 0 is no
 longer available as an opaque sprite colour. See `doc/CPC-IMASK-DESIGN.md`.
 
+**Coloured MONO sprites.** Add `-DJSP_MONO_PENS -Ca-DJSP_MONO_PENS` to
+`CPC_MODE1_MONO` to draw each sprite in pen 1, 2 or 3 of the Mode-1 screen, from
+the same 1bpp assets. `jsp_sprite_set_color( sp, pen, 0 )` chooses it: the low 2
+bits are the pen, and 0, the value of a new sprite, is pen 1. A changed pen shows
+when the sprite's cells are next redrawn. Tiles and text stay in pen 1 on pen 0.
+Set the inks of pens 2 and 3 yourself, as those of pens 0 and 1. Without the
+option the library is the one it was, byte for byte.
+
+All the sprites pay for it, those in pen 1 too. With pixel cells a redraw of moving
+MASK2 sprites takes 8 to 10 % longer than without the option, but one of LOAD1
+sprites about twice as long, so use MASK2. With byte cells
+(`-DJSP_CELL_MODEL_BYTE`) MASK2 takes about 50 % longer and LOAD1 three times as
+long. The library is about 2 KB smaller. Figures: `CPC-SPEED-OPTIMIZATION.md`,
+"Coloured MONO sprites".
+
 ---
 
 ## 4. Build your own program
@@ -258,7 +273,8 @@ font/tiles first, with `jsp_tile_register( ch, pix )` (`JSP_CELL_BYTES` bytes ea
 
 - **No attribute RAM.** Colour is baked into the pixel bits and read through the
   gate-array palette. `jsp_init`'s `default_attr` and the `jsp_*_color` API are
-  ZX-only and are no-ops on CPC — set colour via the palette + the pixel data.
+  ZX-only and are no-ops on CPC — set colour via the palette + the pixel data
+  (except the pen of a MONO sprite with `JSP_MONO_PENS`, §3).
 - **Mode 2 is monochrome** per screen (ink/paper from two palette registers).
   **Mode 1/0 carry a real per-pixel palette index** (4 / 16 pens).
 - **X is 16-bit, Y is 8-bit** on CPC, both **pixel** coordinates — the engine

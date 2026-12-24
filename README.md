@@ -248,7 +248,7 @@ Nine CPC configs are supported, selected by exactly one compile guard:
 | `CPC_MODE2`      | 8       | 2       | 640 px   | 1 px                   | closest to ZX; mono ink/paper  |
 | `CPC_MODE1`      | 4       | 4       | 320 px   | 1 px                   | per-pixel colour (4 pens)      |
 | `CPC_MODE0`      | 2       | 16      | 160 px   | 1 px                   | per-pixel colour (16 pens)     |
-| `CPC_MODE1_MONO` | 4       | 2       | 320 px   | 1 px                   | 1bpp assets on a Mode-1 screen |
+| `CPC_MODE1_MONO` | 4       | 2       | 320 px   | 1 px                   | 1bpp assets on a Mode-1 screen; with `JSP_MONO_PENS`, each sprite in pen 1, 2 or 3 |
 | `CPC_MODE2_FAST` | 8       | 2       | 640 px   | **8 px** (byte-aligned)| no shift table — smallest/fastest |
 | `CPC_MODE0_FAST` | 2       | 16      | 160 px   | **2 px** (byte-aligned)| no shift table                 |
 | `CPC_MODE1_FAST` | 4       | 4       | 320 px   | **4 px** (byte-aligned)| no shift table                 |
@@ -314,7 +314,7 @@ maintenance targets:
 
 ```bash
 make cpc-run-test TEST=sprite              # build + screenshot Mode 2 in cap32
-make cpc-run-test TEST=sprite MODE=2_fast  # MODE ∈ 2 1 1_mono 0 2_fast 0_fast 1_fast 1_imask 0_imask
+make cpc-run-test TEST=sprite MODE=2_fast  # MODE ∈ 2 1 1_mono 1_mono_pens 0 2_fast 0_fast 1_fast 1_imask 0_imask
 make cpc-run-test TEST=demo                # Mode 2 sprite demo (bounces continuously)
 make cpc-tests                             # build every CPC config + run the regressions
 ```
@@ -340,7 +340,9 @@ Under `z88dk-ticks` (a headless Z80 simulator, no emulator):
 - `cpc-bench-profile` / `cpc-bench-all` — the CPC benchmark's T-states per
   iteration and where they go;
 - `cpc-oracle` / `cpc-oracle-mutants` — the redraw of `lib/cpc` against an older
-  revision's, and the check that the oracle catches planted bugs.
+  revision's, and the check that the oracle catches planted bugs;
+- `cpc-pens-check` — MONO sprites in pens 1 to 3 (`JSP_MONO_PENS`), every pixel
+  against a model in Python (`cpc-tests` runs it too).
 
 Further measurement targets: `cpc-perf-matrix` (wall-clock redraw timing) and
 `cpc-cell-model-archive` (rebuild the committed cell-model `.dsk` archive).

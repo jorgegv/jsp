@@ -300,7 +300,9 @@ The **1bpp → Mode-1 planar conversion happens in the Mode-1 MONO blitting
 kernels at draw time** (each source pixel bit becomes a 2-colour Mode-1 pixel,
 pen 1 = set / pen 0 = clear; one 8-pixel source byte writes two Mode-1 screen
 bytes, since Mode 1 = 4 px/byte). The conversion lives in the kernel, never in
-the stored asset.
+the stored asset.  With `JSP_MONO_PENS` a sprite's set pixels are drawn in its
+own pen, 1, 2 or 3 (`jsp_sprite_set_color()`), from the same assets; a set tile
+pixel is always pen 1.
 
 **DECIDED (Phase 6.1), superseded by stage C5 (X5,
 `doc/CPC-SPEED-OPTIMIZATION.md`).**  Phase 6.1 reused the Mode-1 nibble
