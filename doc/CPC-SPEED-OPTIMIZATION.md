@@ -2825,11 +2825,15 @@ NOPs per step, as in the table above (`LONE=1` turns the option on):
 | 5, MASK2 and LOAD1      |  39,620 | 39,101 |   -1 % |
 | 4 LOAD1                 |  28,986 | 34,681 |  +20 % |
 | Full screen (T-states)  | 813,562 | 987,431 | +21 % |
-| `lib/cpc`, bytes        |   5,087 |  6,020 |   +933 |
+| `lib/cpc`, bytes        |   5,087 |  6,001 |   +914 |
 
 - To make room, the kernels of the cells and of the background tiles are looped
   with the option: that is what LOAD1 sprites and the full screen pay.
 - Three bytes more in each sprite, `oldx` and `oldy`.
+- The pass writes the whole box of the two positions, so a corner of it that
+  neither position covers gets its tile again.
+- A sprite moved twice between two redraws is erased only where it was last
+  drawn.  A clip rectangle changed in place applies to a move already made.
 - The graphics need the blank lines above and below that the format asks for
   (`doc/CPC-ASSETS-FORMAT.md`).
 - Not with `JSP_MONO_PENS` yet.
