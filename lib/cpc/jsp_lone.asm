@@ -1037,13 +1037,13 @@ lg_group:
 	sub l
 	cp LG_LINES
 	ld hl,lg_undo
-	jr nc,lg_group_end
+	jp nc,lg_group_end
 	ld a,(lg_flags)
 	bit 1,a
-	jr nz,lg_group_end
+	jp nz,lg_group_end
 	rra
 	ld hl,lg_drawn
-	jr nc,lg_group_end		; nothing moved
+	jp nc,lg_group_end		; nothing moved
 lg_strip:
 	ld hl,0x00FF
 	ld (lg_rows),hl
@@ -1208,11 +1208,11 @@ lg_sprite:
 	srl l
 	ld a,c
 	sub l				; p, the source column
-	jr c,lg_sprite_no
+	jp c,lg_sprite_no
 	ld c,a
 	ld a,(iy+1)
 	sub c
-	jr c,lg_sprite_no
+	jp c,lg_sprite_no
 	push af				; Z: p = cols
 
 	;; R's opcodes by s: with the table or not, nibbles exchanged or not
