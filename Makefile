@@ -24,6 +24,7 @@
 #   cpc-bench-enter          CPC full-screen enter T-states under z88dk-ticks
 #   cpc-stress[-layouts]     CPC stress scenario under z88dk-ticks, per-step hashes vs the baseline trails
 #   cpc-oracle[-mutants]     CPC differential old-vs-new oracle under z88dk-ticks (+ its planted-bug check)
+#   cpc-pens-check           CPC MONO sprites in pens 1-3, every pixel vs a model, under z88dk-ticks
 #
 # The whole CPC mode matrix is collapsed into cpc-run-test (parametrised by
 # TEST + MODE) and cpc-tests; per-mode lookup tables drive it (see "CPC matrix"
@@ -90,7 +91,7 @@ MAKEFLAGS 	+= --no-print-directory -j4
 	zx-bench-profile zx-bench-sp1-profile zx-bench-enter zx-rect-equiv zx-demos zx-run-demo zx-demos-max zx-demos-max-sp1 \
 	cpc-tests cpc-run-test cpc-artifact-check cpc-clip-check cpc-scrtile-check cpc-perf-matrix cpc-cell-model-archive \
 	cpc-bench-profile cpc-bench-all cpc-bench-enter cpc-rect-equiv cpc-rect-equiv-one cpc-stress cpc-stress-one cpc-stress-layouts \
-	cpc-oracle cpc-oracle-mutants
+	cpc-oracle cpc-oracle-mutants cpc-pens-check
 
 ## Self-documenting help — `make` with no target lists every target that has a
 ## `#` comment on the line immediately above it (names print in bold red).
@@ -619,6 +620,9 @@ CPC_CFLAGS	= -DJSP_TARGET_CPC -Ca-DJSP_TARGET_CPC \
 # Appended to CPC_CFLAGS for ad-hoc/perf builds (e.g. CPC_EXTRA_CFLAGS=-DTIME_LIMITED=1000).
 CPC_EXTRA_CFLAGS ?=
 
+# MODE=1_mono_pens: 1_mono with sprites in pen 1, 2 or 3 (JSP_MONO_PENS).
+CPC_CFLAGS	+= $(if $(filter 1_mono_pens,$(MODE)),-DJSP_MONO_PENS -Ca-DJSP_MONO_PENS)
+
 # Cell model (CPC): "pixel" (DEFAULT) or "byte"; see doc/CPC-TILE-SIZE-DESIGN.md.
 JSP_CELL_MODEL ?= pixel
 ifeq ($(JSP_CELL_MODEL),pixel)
@@ -649,18 +653,19 @@ CPC_SPRD_NAME	= CPCSPRD
 ## --- CPC matrix: per-mode lookup tables --------------------------------------
 ## cpc-run-test / cpc-tests turn a mode token into the things a CPC build needs
 ## (the -DCPC_MODE guard, the test .c, the sprite asset, the disk name).
-## Mode tokens (also accepted as MODE=…): sprite uses all seven; artifact and
+## Mode tokens (also accepted as MODE=…): sprite uses all of them; artifact and
 ## shift-test use a subset.
 MODE			?= 2
-CPC_SPRITE_MODES	= 2 1 1_mono 0 2_fast 0_fast 1_fast 1_imask 0_imask
-CPC_ARTIFACT_MODES	= 2 1 0 1_mono
-CPC_CLIP_MODES		= 0 1_mono
+CPC_SPRITE_MODES	= 2 1 1_mono 1_mono_pens 0 2_fast 0_fast 1_fast 1_imask 0_imask
+CPC_ARTIFACT_MODES	= 2 1 0 1_mono 1_mono_pens
+CPC_CLIP_MODES		= 0 1_mono 1_mono_pens
 CPC_SHIFT_MODES		= 2 1 1_mono 0
 CPC_IMASK_MODES		= 1_imask 0_imask
 
 m_def_2 = 2
 m_def_1 = 1
 m_def_1_mono = 1_MONO
+m_def_1_mono_pens = 1_MONO
 m_def_0 = 0
 m_def_2_fast = 2_FAST
 m_def_0_fast = 0_FAST
@@ -671,6 +676,7 @@ m_def_0_imask = 0_IMASK
 m_src_2 = test_cpc_sprite.c
 m_src_1 = test_cpc_sprite_mode1.c
 m_src_1_mono = test_cpc_sprite_mode1_mono.c
+m_src_1_mono_pens = test_cpc_sprite_mode1_mono.c
 m_src_0 = test_cpc_sprite_mode0.c
 m_src_2_fast = test_cpc_sprite.c
 m_src_0_fast = test_cpc_sprite_mode0.c
@@ -681,6 +687,7 @@ m_src_0_imask = test_cpc_sprite_imask.c
 m_mask_2 = $(SPRITE_MASK2_ASM)
 m_mask_1 = $(SPRITE_MASK2_M1_ASM) $(BALL_M1_ASM)
 m_mask_1_mono = $(SPRITE_MASK2_ASM)
+m_mask_1_mono_pens = $(SPRITE_MASK2_ASM)
 m_mask_0 = $(SPRITE_MASK2_M0_ASM) $(BALL_M0_ASM)
 m_mask_2_fast = $(SPRITE_MASK2_ASM)
 m_mask_0_fast = $(SPRITE_MASK2_M0_ASM) $(BALL_M0_ASM)
@@ -691,6 +698,7 @@ m_mask_0_imask = $(SPRITE_IMASK_M0_ASM)
 m_load_2 = $(SPRITE_LOAD1_ASM)
 m_load_1 = $(SPRITE_LOAD1_M1_ASM)
 m_load_1_mono = $(SPRITE_LOAD1_ASM)
+m_load_1_mono_pens = $(SPRITE_LOAD1_ASM)
 m_load_0 = $(SPRITE_LOAD1_M0_ASM)
 m_load_2_fast = $(SPRITE_LOAD1_ASM)
 m_load_0_fast = $(SPRITE_LOAD1_M0_ASM)
@@ -701,6 +709,7 @@ m_load_0_imask = $(SPRITE_LOAD1_M0_ASM)
 m_name_2 = CPCSPR2
 m_name_1 = CPCSPR1
 m_name_1_mono = CPCSPR1M
+m_name_1_mono_pens = CPCSPR1P
 m_name_0 = CPCSPR0
 m_name_2_fast = CPCSPR2F
 m_name_0_fast = CPCSPR0F
@@ -712,9 +721,12 @@ m_artname_2 = CPCART
 m_artname_1 = CPCART1
 m_artname_0 = CPCART0
 m_artname_1_mono = CPCARTM
+## sprites with no colour set are in pen 1: the images of 1_mono
+m_artname_1_mono_pens = CPCARTM
 
 m_clipname_0 = CPCCLIP0
 m_clipname_1_mono = CPCCLIPM
+m_clipname_1_mono_pens = CPCCLIPM
 
 ## screen-tile test (jsp_draw_screen_tile): disk CPCST<mode><P|B> per cell
 ## model (<mode token>:<cell model>:<disk> in cpc-scrtile-check)
@@ -813,6 +825,8 @@ cpc-tests:
 	@$(MAKE) cpc-screenbase-check
 	@echo "== CPC: jsp_clear_rect / jsp_tile_put equivalence =="
 	@$(MAKE) cpc-rect-equiv
+	@echo "== CPC: MONO sprites in pens 1 to 3 =="
+	@$(MAKE) cpc-pens-check
 	@echo "CPC tests complete."
 
 ## --- CPC maintenance / measurement targets -----------------------------------
@@ -944,8 +958,8 @@ cpc-bench-enter: | $(BUILD_STAMP)
 	echo "CPCENTER MODE=$(MODE) $(JSP_CELL_MODEL) clear_rect=$$c tile_put=$$p redraw=$$r total=$$((c + p + r))"
 
 ## tests/test_rect_equiv.c: one configuration per DTT/FTT row geometry (Mode 0 /
-## 1 / 2 pixel-cell, the byte-cell model) plus MONO and IMASK
-RECT_EQUIV_CONFIGS ?= 0:pixel 1:pixel 2:pixel 1_mono:pixel 1_imask:pixel 1:byte
+## 1 / 2 pixel-cell, the byte-cell model) plus MONO, with and without pens, and IMASK
+RECT_EQUIV_CONFIGS ?= 0:pixel 1:pixel 2:pixel 1_mono:pixel 1_mono_pens:pixel 1_imask:pixel 1:byte
 
 # jsp_clear_rect / jsp_tile_put / jsp_draw_background_tile vs the former per-cell C (tables + screen), under z88dk-ticks (RECT_EQUIV_CONFIGS="<mode>:<cell model> ...")
 cpc-rect-equiv:
@@ -974,7 +988,7 @@ cpc-bench-all:
 
 ## The CPC stress scenario (tests/cpc/test_cpc_stress.c) under z88dk-ticks: one
 ## trail per configuration in tests/refs/cpc/stress/<mode>_<cell model>.trail.
-## CONFIGS="<mode>:<cell model> ..." restricts a run (default: all 18).  The
+## CONFIGS="<mode>:<cell model> ..." restricts a run (default: all 20).  The
 ## scenario is compiled without --max-allocs-per-node, as on the ZX.
 CONFIGS		?= $(CPC_CONFIGS)
 STRESS_UPDATE	?=
@@ -1007,7 +1021,8 @@ cpc-stress-layouts:
 
 ## The CPC differential oracle (tools/cpc-oracle): OLD = lib/cpc of git
 ## revision $(OLD) (default: the C0 baseline), exported into build/oracle;
-## NEW = the working tree's lib/cpc.  CONFIGS restricts the configurations,
+## NEW = the working tree's lib/cpc.  CONFIGS restricts the configurations
+## (not 1_mono_pens, which OLD does not have: cpc-pens-check is its check),
 ## ORACLE_OPTS goes to oracle.py (e.g. --n 20 --regsizes 16).
 OLD		?= 467b30b
 ORACLE_OPTS	?=
@@ -1017,11 +1032,15 @@ cpc-oracle:
 	@rm -rf build/oracle/old-src && mkdir -p build/oracle/old-src
 	git archive $(OLD) lib/cpc | tar -x -C build/oracle/old-src
 	python3 -B tools/cpc-oracle/oracle.py --old-src build/oracle/old-src/lib/cpc --new-src lib/cpc \
-		--out build/oracle --configs "$(CONFIGS)" --quiet $(ORACLE_OPTS)
+		--out build/oracle --configs "$(filter-out 1_mono_pens:%,$(CONFIGS))" --quiet $(ORACLE_OPTS)
 
 # Prove the CPC oracle's sensitivity: plant each bug of tools/cpc-oracle/mutants.py in a copy of lib/cpc; every one must be caught
 cpc-oracle-mutants:
 	python3 -B tools/cpc-oracle/mutants.py --src lib/cpc --out build/oracle/mutants
+
+# CPC MONO sprites in pens 1-3 (JSP_MONO_PENS) under z88dk-ticks: every pixel vs a model in Python (PENS_OPTS=, e.g. --mutants)
+cpc-pens-check:
+	python3 -B tools/cpc-oracle/pens.py $(PENS_OPTS)
 
 ## ============================================================================
 ## Sprite assets (generated from assets/*.png via the unified vendored

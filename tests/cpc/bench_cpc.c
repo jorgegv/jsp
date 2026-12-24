@@ -23,6 +23,11 @@
 // x * width / 256 and bounce inside 4 .. width - 32; Y as on the ZX (4 .. 160).
 // In the _IMASK modes the transparent sprites are IMASK (the MASK2 role);
 // CPC_MODE1_MONO draws the 1bpp (Mode 2 format) assets on its Mode 1 screen.
+//
+// Variants of phase B (CPC_EXTRA_CFLAGS): -DBENCH_ALL_LOAD1: every sprite
+// LOAD1; -DBENCH_SPRITES=n: the first n sprites only; -DBENCH_PAIR: sprite 1
+// stays 6 pixels right of sprite 0 and 4 below it, so the two always overlap;
+// -DBENCH_PENS (JSP_MONO_PENS): sprite 0 in pen 2, the others in pen 3.
 
 #include <stdint.h>
 
@@ -75,7 +80,11 @@
 
 #define BENCH_FULL_REDRAWS  20      // phase A / A0 iterations
 #define BENCH_SPRITE_FRAMES 1000    // phase B iterations
+#ifdef BENCH_SPRITES
+#define NUM_SPRITES         BENCH_SPRITES
+#else
 #define NUM_SPRITES         5
+#endif
 #define X_MAX               ( SCREEN_W - 32 )
 #define X0( zx )            ( (uint16_t)( (uint32_t)( zx ) * SCREEN_W / 256 ) )
 
@@ -86,9 +95,16 @@
 #define BENCH_PIX3   PIX_LOAD
 #define BENCH_TYPE3  JSP_TYPE_LOAD1
 #endif
+#ifdef BENCH_ALL_LOAD1
+#define BENCH_PIX1   PIX_LOAD
+#define BENCH_TYPE1  JSP_TYPE_LOAD1
+#else
+#define BENCH_PIX1   PIX_MASK
+#define BENCH_TYPE1  TYPE_MASK
+#endif
 
-DEFINE_SPRITE( bspr0, 16, 16, PIX_MASK, 0, 0, TYPE_MASK );
-DEFINE_SPRITE( bspr1, 16, 16, PIX_MASK, 0, 0, TYPE_MASK );
+DEFINE_SPRITE( bspr0, 16, 16, BENCH_PIX1, 0, 0, BENCH_TYPE1 );
+DEFINE_SPRITE( bspr1, 16, 16, BENCH_PIX1, 0, 0, BENCH_TYPE1 );
 DEFINE_SPRITE( bspr2, 16, 16, BENCH_PIX3, 0, 0, BENCH_TYPE3 );
 DEFINE_SPRITE( bspr3, 16, 16, BENCH_PIX3, 0, 0, BENCH_TYPE3 );
 DEFINE_SPRITE( bspr4, 16, 16, BENCH_PIX3, 0, 0, BENCH_TYPE3 );
@@ -101,9 +117,13 @@ struct bench_sprite_s {
     struct jsp_sprite_s *sp;
 };
 
-struct bench_sprite_s bench_sprites[ NUM_SPRITES ] = {
+struct bench_sprite_s bench_sprites[] = {
     { X0(  20 ),  24,  3,  2, &bspr0 },
+#ifdef BENCH_PAIR
+    { X0(  20 ) + 6, 28, 3, 2, &bspr1 },
+#else
     { X0( 120 ),  40, -2,  3, &bspr1 },
+#endif
     { X0( 180 ),  90,  2, -3, &bspr2 },
     { X0(  70 ), 130, -3, -2, &bspr3 },
     { X0( 200 ),  70,  2,  2, &bspr4 },
@@ -134,6 +154,12 @@ static void bench_step_sprite( struct bench_sprite_s *s ) __z88dk_fastcall {
     jsp_move_sprite( s->sp, s->x, s->y );
 }
 
+#ifdef BENCH_PAIR
+static void bench_ride_sprite( void ) {
+    jsp_move_sprite( &bspr1, bench_sprites[ 0 ].x + 6, bench_sprites[ 0 ].y + 4 );
+}
+#endif
+
 void main( void ) {
     jsp_init( 0, 0 );
 
@@ -150,6 +176,10 @@ void main( void ) {
     bench_m2();
 
     // ---- B: sprite move + redraw ----
+#ifdef BENCH_PENS
+    for ( bench_j = 0; bench_j < NUM_SPRITES; bench_j++ )
+        jsp_sprite_set_color( bench_sprites[ bench_j ].sp, bench_j ? 3 : 2, 0 );
+#endif
     for ( bench_j = 0; bench_j < NUM_SPRITES; bench_j++ )
         jsp_draw_sprite( bench_sprites[ bench_j ].sp,
                          bench_sprites[ bench_j ].x,
@@ -159,6 +189,11 @@ void main( void ) {
     bench_m3();
     for ( bench_k = 0; bench_k < BENCH_SPRITE_FRAMES; bench_k++ ) {
         for ( bench_j = 0; bench_j < NUM_SPRITES; bench_j++ )
+#ifdef BENCH_PAIR
+            if ( bench_j == 1 )
+                bench_ride_sprite();
+            else
+#endif
             bench_step_sprite( &bench_sprites[ bench_j ] );
         jsp_redraw();
     }

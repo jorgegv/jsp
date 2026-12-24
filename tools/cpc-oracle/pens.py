@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""pens.py - per-pixel check of JSP_MONO_PENS (make cpc-pens-check).
+
+CPC_MODE1_MONO with sprites in pens 1, 2 and 3 has no OLD library to compare
+with.  Here the reference is a model in Python, one pixel at a time, written
+from the definition and not from the assembly:
+
+  - a pixel of a dirty cell starts as the tile's (pen 0 / 1); a foreground cell
+    or one no sprite covers stays so
+  - each sprite whose visible rectangle holds the cell, in registry order: a
+    pixel set in its graph takes the sprite's pen; else, clear in its mask, it
+    is pen 0; else it stays (LOAD1: the mask is 0 in the footprint's byte
+    columns).  The pen is color & 3, 0 meaning 1
+  - the other cells of the screen do not change
+
+The scenarios are the oracle's (gen.py: random sprites, phases, overlaps, clip
+rects, foreground cells, dirt), as chains of redraws with the oracle's changes
+in between; the harness checks (registers kept, no stray write) are diff.py's.
+
+  pens.py --src lib/cpc [--out DIR] [--configs "1_mono:pixel ..."] [--n 40]
+          [--seed 1] [--pens random|1] [--no-option] [--layouts 8] [--mutants]
+--pens 1: every color 0 or 1; with --no-option too, the model is checked
+against the library without JSP_MONO_PENS.  --mutants: plant each bug of
+MUTANTS in a copy of the sources instead; every one must be caught.
+"""
+import argparse
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+here = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, here)
+import cpco
+import diff
+import gen
+import oracle
+from cpco import SCREEN, w16
+
+CONFIGS = '1_mono:pixel 1_mono:byte'
+KINDS = [k for k in gen.KINDS if k not in ('nosprites', 'huge')]    # huge: 8-bit wraps, not of the pens
+
+# (name, file, regex, replacement[, the cell model it is in]): the first match is replaced
+MUTANTS = [
+    ('pen-0', 'jsp_frame.asm', r'inc a(\t+; 0: pen 1)', r'nop\1'),
+    ('fetch-left', 'jsp_mono_pens.inc', r'ld l,\(ix\+ofs\)', r'ld l,(ix+0)'),
+    ('fetch-odd-left', 'jsp_mono_pens.inc', r'xor \(hl\)(\t+; the low nibble of IN)', r'nop\1', 'pixel'),
+    ('fetch-norot-odd', 'jsp_mono_pens.inc', r'(xor \(ix\+ofs\)\n\tand )0xF0', r'\g<1>0xE0', 'pixel'),
+    ('out-second', 'jsp_mono_pens.inc', r'xor lo(\t+; the second)', r'xor hi\1', 'pixel'),
+    ('kernel-odd-out', 'jsp_mono_pens.inc', r'MP_OUT l, c, 0xF0', r'MP_OUT l, c, 0xE0'),
+    ('kernel-odd-tile', 'jsp_mono_pens.inc', r'NIB_SWAP(\n\tENDIF\n\tld c,a)', r'nop\1', 'pixel'),
+    ('kernel-step', 'jsp_mono_pens.inc', r'add ix,bc', r'add ix,de'),
+    ('kernel-op2', 'jsp_mono_pens.inc', r'ld \(op \+ n \* \( op2 - op \)\),a', r'ld (op),a'),
+    ('pen-1', 'jsp_mono_pens.inc', r'defc MP_LD_L_B = 0x68', r'defc MP_LD_L_B = 0'),
+    ('pen-2', 'jsp_mono_pens.inc', r'jr nc,mp_go', r'jr c,mp_go'),
+    ('tile-swap', 'jsp_mono_pens.inc', r'call c,mp_tile_swap', r'nop', 'byte'),
+    ('cell-swap', 'jsp_mono_pens.inc', r'call nz,mp_tile_swap', r'nop', 'byte'),
+    ('sprite-p0-op', 'jsp_mono_pens.inc', r'ld a,MP_XOR_L(\t+; pen 2)', r'nop\1'),
+    ('sprite-p1-op', 'jsp_mono_pens.inc', r'ld a,MP_XOR_L(\t+; pen 1)', r'nop\1'),
+    ('sprite-p1-mask', 'jsp_mono_pens.inc', r'and \(iy\+8\)', r'or (iy+8)'),
+    ('sprite-l1-right', 'jsp_mono_pens.inc', r'ld l,0x0F\n', r'ld l,0\n', 'pixel'),
+    ('seed-p1', 'jsp_mono_pens.inc', r'ld \(hl\),b\n', r'nop\n'),
+    ('scan-next', 'jsp_mono_pens.inc', r'jr nc,mp_scan', r'nop'),
+    ('cols-right', 'jsp_mono_pens.inc', r'call z,mp_dummy', r'nop'),
+    ('cols-left', 'jsp_mono_pens.inc', r'call mp_dummy(\t+; left)', r'nop\1'),
+]
+
+
+def s8(v):
+    return v & 0xFF
+
+
+class Model:
+    """the redraw of one memory image, pixel by pixel"""
+    def __init__(self, img):
+        self.c, self.s = img.cfg, img.syms
+
+    def sprites(self, m):
+        """active sprites in registry order, with their visible cells"""
+        c, s, out = self.c, self.s, []
+        for i in range(m[s['_jsp_sprite_registry_count']]):
+            sp = w16(m, s['_jsp_sprite_registry'] + 2 * i)
+            rows, cols, x, y = m[sp], m[sp + 1], w16(m, sp + 2), m[sp + 4]
+            if m[sp + 5] & 3 != 3:
+                continue
+            r0, r1 = y >> 3, (y + 8 * rows - 1) >> 3            # rows of cells it touches
+            b0, b1 = x >> 2, (x + 8 * cols - 1) >> 2            # screen byte columns
+            c0, c1 = b0 // c.colbytes, b1 // c.colbytes
+            clip = w16(m, sp + 12)
+            if clip:
+                row, col, w, h = m[clip:clip + 4]
+                er, ec = s8(row + h), s8(col + w)
+                r0, r1, c0, c1 = max(r0, row), min(r1, er - 1), max(c0, col), min(c1, ec - 1)
+            mask = w16(m, sp + 8) == s['_JSP_TYPE_MASK2']
+            out.append((r0, r1, c0, c1, b0, b1, x, y, rows, cols, w16(m, sp + 6), mask, max(1, m[sp + 10] & 3)))
+        return out
+
+    def pixel(self, m, f, px, py, pen):
+        """screen pixel (px, py) of pen `pen` after sprite f"""
+        _, _, _, _, b0, b1, x, y, rows, cols, gfx, mask, own = f
+        if not b0 <= px >> 2 <= b1:
+            return pen                                          # not a byte column of the sprite
+        sx, sy = px - x, py - y
+        gm, gg = (1 if mask else 0), 0                          # left and right of it: transparent
+        if 0 <= sx < 8 * cols:
+            # columns of 8 * rows lines and an 8-line pad, which a cell row
+            # crossed by the top or the bottom edge shows too
+            a = gfx + ((sx >> 3) * (rows + 1) * 8 + sy) * (2 if mask else 1)
+            bit = 7 - (sx & 7)
+            if mask:
+                gm, gg = m[a & 0xFFFF] >> bit & 1, m[(a + 1) & 0xFFFF] >> bit & 1
+            else:
+                gg = m[a & 0xFFFF] >> bit & 1
+        return own if gg else pen if gm else 0
+
+    def redraw(self, m):
+        """the 16K screen after jsp_redraw"""
+        c = self.c
+        scr = bytearray(m[SCREEN:0x10000])
+        sprites = self.sprites(m)
+        cw = 4 * c.colbytes                                     # cell width in pixels
+        over = {'cells': 0, 'pens': 0}
+        for cell in range(c.cells):
+            row, col = divmod(cell, c.cols)
+            i, bit = row * c.rowbytes + (col >> 3), 1 << (col & 7)
+            if not m[c.dtt_addr + i] & bit:
+                continue
+            tile = w16(m, c.btt_addr + 2 * cell)
+            fs = [] if m[c.ftt_addr + i] & bit else \
+                [f for f in sprites if f[0] <= row <= f[1] and f[2] <= col <= f[3]]
+            if len(fs) > 1:
+                over['cells'] += 1
+                over['pens'] += any(f[12] > 1 for f in fs)
+            for py in range(8 * row, 8 * row + 8):
+                for bc in range(col * c.colbytes, (col + 1) * c.colbytes):
+                    b = 0
+                    for k in range(4):
+                        px = 4 * bc + k
+                        pen = m[tile + (py & 7)] >> (7 - (px & 7)) & 1
+                        for f in fs:
+                            pen = self.pixel(m, f, px, py, pen)
+                        # Mode 1: bit 0 of the pens in bits 7-4, bit 1 in bits 3-0
+                        b |= (pen & 1) << (7 - k) | (pen >> 1) << (3 - k)
+                    scr[(py & 7) * 0x800 + row * 80 + bc] = b
+        self.over = over
+        return scr
+
+
+def set_pens(rng, sc, m, mode):
+    for sp in sc.sprites:
+        m[sp + 10] = rng.randint(0, 1) if mode == '1' else rng.choice([0, 1, 2, 2, 3, 3]) | rng.randint(0, 63) << 2
+
+
+def scenario(pair, kind, seed, it, mode, rounds=3):
+    """a chain of redraws; the reasons of a mismatch, the overlapped cells"""
+    img = pair.new
+    model = Model(img)
+    rng = random.Random('%d/%d/%s/pens/%s' % (seed, it, kind, pair.cfg.token))
+    sc = gen.make(pair.cfg, img, pair.base, rng.getrandbits(32), kind)
+    m = cpco.with_code(sc.mem, img)
+    cells = pens = 0
+    for k in range(rounds):
+        set_pens(rng, sc, m, mode)
+        if rng.random() < 0.5:                                  # more cells under several sprites
+            for i in range(pair.cfg.dtt_bytes):
+                m[pair.cfg.dtt_addr + i] = sc.valid_mask(i)
+        pair.set_regs(rng, (m,))
+        want = model.redraw(m)
+        cells, pens = cells + model.over['cells'], pens + model.over['pens']
+        after, _ = cpco.run(m, img.syms['entry_redraw'], img.syms['entry_halt'], pair.tmp, 'pens', counter=60000000)
+        why = []
+        pair.check_image(img, 'redraw', m, after, why)
+        got = after[SCREEN:]
+        if got != want:
+            a = next(i for i in range(0x4000) if got[i] != want[i])
+            y, bx = (a % 0x800) // 80 * 8 + a // 0x800, a % 0x800 % 80
+            why.append('screen differs: %d bytes, first at x %d y %d (%02X, model %02X)' % (
+                sum(p != q for p, q in zip(got, want)), 4 * bx, y, got[a], want[a]))
+        if any(after[pair.cfg.dtt_addr:pair.cfg.dtt_addr + pair.cfg.dtt_bytes]):
+            why.append('DTT not clean')
+        if why:
+            return ['round %d' % k] + why, cells, pens
+        m = bytearray(after)
+        pair.mutate(rng, sc, (m,))
+    return [], cells, pens
+
+
+def build(out, name, src, cfg, layout, option):
+    mode, cm = cfg.split(':')
+    kr, kf, kc, pad = layout
+    r = subprocess.run([os.path.join(here, 'build.sh'), out, name, src, mode, cm] + (['-DJSP_MONO_PENS'] if option else []) +
+                       ['-DREG_ADDR=0x%04X' % (0x3100 - kr), '-DFS_ADDR=0x%04X' % (0x3200 - kf),
+                        '-DCRA_ADDR=0x%04X' % (0x4300 - kc), '-DCODE_PAD=%d' % pad], capture_output=True, text=True)
+    if r.returncode:
+        sys.exit('BUILD FAILED %s %s:\n%s%s' % (name, cfg, r.stdout, r.stderr))
+
+
+def check(a, src, cfg, tag, stop=False):
+    """(scenarios, failures, first reason, overlapped cells, those with a pen 2 / 3 sprite)"""
+    pairs = []
+    for i in range(a.layouts):
+        name = 'pens_%s_%s_%d' % (tag, cfg.replace(':', '_'), i)
+        build(a.out, name, src, cfg, ((7 * i) % 16 + 1, (5 * i) % 32 + 1, 1, (37 * i) % 256), not a.no_option)
+        pairs.append(diff.Pair(a.out, name, name, cfg, a.seed))
+    n = fails = cells = pens = 0
+    first = ''
+    for it in range(a.n):
+        for kind in KINDS:
+            why, c, p = scenario(pairs[n % len(pairs)], kind, a.seed, it, a.pens)
+            n, cells, pens = n + 1, cells + c, pens + p
+            if why:
+                fails += 1
+                first = first or '%s #%d: %s' % (kind, it, '; '.join(why[:3]))
+                if stop:
+                    return n, fails, first, cells, pens
+    return n, fails, first, cells, pens
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--src', default='lib/cpc')
+    ap.add_argument('--out', default='build/oracle/pens')
+    ap.add_argument('--configs', default=CONFIGS)
+    ap.add_argument('--n', type=int, default=20)
+    ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--pens', default='random', choices=['random', '1'])
+    ap.add_argument('--no-option', action='store_true')
+    ap.add_argument('--layouts', type=int, default=8)
+    ap.add_argument('--mutants', action='store_true')
+    a = ap.parse_args()
+    os.makedirs(a.out, exist_ok=True)
+    t0, bad = time.time(), 0
+    if a.mutants:
+        a.layouts = 1
+        for name, fname, rx, rep, *model in MUTANTS:
+            src = os.path.join(a.out, 'src')
+            shutil.rmtree(src, ignore_errors=True)
+            shutil.copytree(a.src, src)
+            p = os.path.join(src, fname)
+            text, k = re.subn(rx, rep, open(p).read(), count=1)
+            if not k:
+                sys.exit('PENS MUTANT %s: the edit does not apply' % name)
+            open(p, 'w').write(text)
+            for cfg in a.configs.split():
+                if model and not cfg.endswith(model[0]):
+                    continue
+                n, fails, first, _, _ = check(a, src, cfg, 'mut', stop=True)
+                bad += not fails
+                print('PENS MUTANT %-16s %-13s %s' % (name, cfg, 'CAUGHT ' + first[:110] if fails else 'SURVIVED (%d scenarios)' % n))
+                sys.stdout.flush()
+    else:
+        for cfg in a.configs.split():
+            n, fails, first, cells, pens = check(a, a.src, cfg, 'run')
+            bad += fails
+            print('PENS %-13s pens %s%s: %d chains of 3 redraws, %d mismatches; cells under 2+ sprites %d, with a pen 2/3 sprite %d%s' % (
+                cfg, a.pens, ' (option off)' if a.no_option else '', n, fails, cells, pens, '\n  ' + first if fails else ''))
+            sys.stdout.flush()
+    print('PENS: %s (%.0f s)' % ('FAIL' if bad else 'PASS', time.time() - t0))
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == '__main__':
+    main()
