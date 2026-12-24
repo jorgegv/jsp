@@ -25,6 +25,12 @@
 ;; s = xpos & 7, xrot = s & 3 with the rotation table and 4 by exchanging
 ;; nibbles:  R = this >> s | left << ( 8 - s );  screen = ( tile & Rm ) | Rg, a
 ;; column outside the sprite being transparent.
+;;
+;; JSP_MONO_PENS: the sprite's pen (its color & 3, 0: pen 1) decides what goes
+;; to the two bit planes of the pens, as in lib/cpc/jsp_mono_pens.inc:
+;;   P0 = ( tile & Rm ) | Rg, then ^ Rg if the pen is 2;  P1 = Rg, 0 if it is 1
+;; and a screen byte is a nibble of P0 and, below it, the same one of P1.  The
+;; kernels are the same for the three pens: lo_sprite patches their LO_PEN.
 
 	IFDEF JSP_TARGET_CPC
 	IFDEF JSP_LONE_SPRITES
@@ -42,6 +48,23 @@
 	extern _jsp_sprite_flush	; lib/cpc/jsp_sprite_defer.asm
 
 	public lo_pass
+
+	IFDEF JSP_MONO_PENS
+;; the two bytes at a kernel's LO_PEN, by pen (A = P0, B = Rg)
+	defc LO_PEN_1 = 0x06		; LD B,0
+	defc LO_PEN_2 = 0xA8		; XOR B, NOP
+	defc LO_PEN_3 = 0		; NOP, NOP
+	MACRO LO_PATCH op, op2, lines
+	ld (op),hl
+	IF lines = 2
+	ld (op2),hl
+	ENDIF
+	ENDM
+;; lines a turn of the kernels for s = 0 and s = 4: the rare ones, shorter
+	defc LO_LINES_4 = 1
+	ELSE
+	defc LO_LINES_4 = 2
+	ENDIF
 
 	section code_compiler
 
@@ -441,6 +464,31 @@ lo_sprite:
 	ld h,(iy+7)
 	ld (lo_this),hl			; the graphic of its column 0
 
+	IFDEF JSP_MONO_PENS
+	;; the pen, patched in the kernels if it is not the last sprite's
+	ld a,(iy+10)			; color
+	and 3
+	cp 2
+	ld hl,LO_PEN_2
+	jr z,lo_pen
+	ld l,LO_PEN_3
+	jr nc,lo_pen
+	ld l,LO_PEN_1
+lo_pen:
+	ld a,(lp_n)
+	cp l
+	jr z,lo_pen_done
+	LO_PATCH lp_n, lp_n2, LO_LINES_4
+	LO_PATCH lp_e1, lp_e12, 2
+	LO_PATCH lp_e2, lp_e22, 2
+	LO_PATCH lp_h1, lp_h12, LO_LINES_4
+	LO_PATCH lp_h2, lp_h22, LO_LINES_4
+	LO_PATCH lp_o1, lp_o12, 2
+	LO_PATCH lp_o2, lp_o22, 2
+	LO_PATCH lp_o3, lp_o32, 2
+lo_pen_done:
+	ENDIF
+
 	;; the kernels and what they take, by s = xpos & 7
 	ld a,(iy+2)
 	and 7
@@ -698,6 +746,43 @@ lo_kernels_5:	defw lk_o1, lk_o2, lk_o3
 	LO_STEP
 	ENDM
 
+	IFDEF JSP_MONO_PENS
+;; ---- the same in pens.  In: C = P0, A = B = P1; both with their nibbles
+;; exchanged if odd.  Each byte is written once, with its final value ----
+	MACRO LO_OUT_PENS odd, n
+	IF odd = n
+	ld a,b
+	LO_SWAP
+	xor c
+	and 0x0F
+	xor c				; P0's high nibble, P1's
+	ELSE
+	ld a,c
+	LO_SWAP
+	xor b
+	and 0xF0
+	xor b				; P0's low nibble, P1's
+	ENDIF
+	ld (de),a
+	IF n
+	dec e
+	ELSE
+	inc e
+	ENDIF
+	IF odd = n
+	xor c
+	LO_SWAP
+	xor b
+	ELSE
+	xor b
+	LO_SWAP
+	xor c
+	ENDIF
+	ld (de),a
+	LO_STEP
+	ENDM
+	ENDIF
+
 ;; ---- A = M: C' = the tile through it ----
 	MACRO LO_TILE odd
 	exx
@@ -748,10 +833,16 @@ lo_kernels_5:	defw lk_o1, lk_o2, lk_o3
 	ENDIF
 	ENDM
 
-	MACRO LO_KERNEL kind, odd
+	MACRO LO_KERNEL kind, odd, lines, op, op2
 	LOCAL lk_turn
+	IF lines = 1
+	ld a,iyl
+	add a,a
+	ld iyl,a
+	ENDIF
 lk_turn:
 	REPTI n, 0, 1
+	IF n < lines
 	LO_FETCH kind, 2*n
 	IF kind = 1 || kind = 3 || kind = 6 || kind = 8
 	or b
@@ -765,39 +856,65 @@ lk_turn:
 	and 0xF0
 	ENDIF
 	exx
+	IFDEF JSP_MONO_PENS
+	ld b,a
+	or c
+	IF n
+op2:
+	ELSE
+op:
+	ENDIF
+	defb LO_PEN_3, 0		; patched: LO_PEN
+	ld c,a
+	LO_OUT_PENS odd, n
+	ELSE
 	or c
 	LO_OUT odd, n
+	ENDIF
+	IF lines = 1
+	dec e
+	ENDIF
 	exx
+	ENDIF
 	ENDR
 	IF kind = 2 || kind = 5 || kind = 7
+	IF lines = 1
+	inc ix
+	inc ix
+	ELSE
 	ld bc,4
 	add ix,bc
+	ENDIF
 	ENDIF
 	dec iyl
 	jp nz,lk_turn
 	ret
 	ENDM
 
+	IFDEF JSP_MONO_PENS
+	section smc_user
+	ENDIF
 	public lk_n
-lk_n:	LO_KERNEL 0, 0
+lk_n:	LO_KERNEL 0, 0, LO_LINES_4, lp_n, lp_n2
 	public lk_e1
-lk_e1:	LO_KERNEL 1, 0
+lk_e1:	LO_KERNEL 1, 0, 2, lp_e1, lp_e12
 	public lk_e2
-lk_e2:	LO_KERNEL 2, 0
+lk_e2:	LO_KERNEL 2, 0, 2, lp_e2, lp_e22
 	public lk_h1
 lk_h1:	ld a,b
 	cpl
 	ld ixl,a			; the pixels that are the sprite's
-	LO_KERNEL 3, 1
+	LO_KERNEL 3, 1, LO_LINES_4, lp_h1, lp_h12
 	public lk_h2
-lk_h2:	LO_KERNEL 5, 1
+lk_h2:	LO_KERNEL 5, 1, LO_LINES_4, lp_h2, lp_h22
 	public lk_o1
-lk_o1:	LO_KERNEL 6, 1
+lk_o1:	LO_KERNEL 6, 1, 2, lp_o1, lp_o12
 	public lk_o2
-lk_o2:	LO_KERNEL 7, 1
+lk_o2:	LO_KERNEL 7, 1, 2, lp_o2, lp_o22
 	public lk_o3
-lk_o3:	LO_KERNEL 8, 1
+lk_o3:	LO_KERNEL 8, 1, 2, lp_o3, lp_o32
 
+	section code_compiler
 ;; ---- A lines of the strip without the sprite ----
 	public lo_bg
 lo_bg:

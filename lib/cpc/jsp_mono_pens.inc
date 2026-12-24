@@ -41,8 +41,13 @@
 
 	defc MP_PIXEL = JSP_GEOM_COLBYTES - 1	; 1: pixel cell, 0: byte cell
 
-;; lines per turn of a kernel's loop: 1, 2 or 4 (more: faster and longer)
+;; lines per turn of a kernel's loop: 1, 2 or 4 (more: faster and longer).
+;; JSP_LONE_SPRITES: few cells come here
+	IFDEF JSP_LONE_SPRITES
+	defc MP_LINES = 1
+	ELSE
 	defc MP_LINES = 2
+	ENDIF
 
 	defc MP_XOR_L = 0xAD		; opcodes to patch: XOR L ( ^ g ),
 	defc MP_LD_L_B = 0x68		; LD L,B ( B = 0 ), NOP

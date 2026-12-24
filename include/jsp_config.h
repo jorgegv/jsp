@@ -49,9 +49,6 @@
   #if defined( JSP_LONE_SPRITES ) && ( !defined( CPC_MODE1_MONO ) || defined( JSP_CELL_MODEL_BYTE ) )
     #error "JSP_LONE_SPRITES needs CPC_MODE1_MONO and pixel cells"
   #endif
-  #if defined( JSP_LONE_SPRITES ) && defined( JSP_MONO_PENS )
-    #error "JSP_LONE_SPRITES does not draw in pens yet: not with JSP_MONO_PENS"
-  #endif
 
   // ---- CPC cell model: byte-cell (Model A) vs pixel-cell (Model B) ----
   // Select with -DJSP_CELL_MODEL_BYTE or -DJSP_CELL_MODEL_PIXEL.  The DEFAULT is
