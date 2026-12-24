@@ -1099,7 +1099,7 @@ lg_next:
 	ld (lg_cols),hl
 	ld a,h
 	cp l
-	jr nc,lg_strip
+	jp nc,lg_strip
 	ld hl,lg_drawn
 	jp lg_each
 
