@@ -100,6 +100,12 @@ class Pair:
                         break
                 break
 
+        if op == 'redraw' and 'lo_pass' in s:       # JSP_LONE_SPRITES: flags.solid, bit 4
+            for x in range(cpco.STRUCT_LO, cpco.STRUCT_HI):
+                if (after[x] ^ before[x]) & ~0x10:
+                    why.append('%s: stray write at %04X (%02X -> %02X)' % (img.name, x, before[x], after[x]))
+                    break
+
     def stack_depth(self, before, after):
         for a in range(cpco.STACK_LO, STACK_TOP):
             if after[a] != before[a]:

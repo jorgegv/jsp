@@ -8,7 +8,10 @@ operations, and redraws with interrupts on in NEW.  One line per configuration;
 exit status 1 on any mismatch.
 
   oracle.py --old-src DIR --new-src DIR [--out build/oracle] [--configs "2:pixel 0:byte"]
-            [--n 60] [--seed 1] [--regsizes "16 1 20"] [--quiet]
+            [--n 60] [--seed 1] [--regsizes "16 1 20"] [--quiet] [--lone]
+--lone: NEW with JSP_LONE_SPRITES (1_mono:pixel).  Only the redraws: with it a
+move marks no cells, so the deferred operations differ from OLD.  No sprite is
+marked as moved: this checks the cell walk, and cpc-stress the lone sprites.
 --n is the number of scenarios per kind (chains, defer, defer clipall and defer
 samefp get 4n, redraws with interrupts 2n, deferred operations with interrupts
 2n + n);
@@ -74,7 +77,7 @@ def data_objects(path):
     return out
 
 
-def layouts(out, src, cfg, regsize):
+def layouts(out, src, cfg, regsize, lone=False):
     """The harness layouts of a configuration, from the map of a probe build of
     src (NEW): ([(kr, kf, kc, pad)], the probe's first data address).  For every data object of the library and
     every byte offset k inside it (MAX_SWEEP at most), one layout's pad puts
@@ -82,7 +85,7 @@ def layouts(out, src, cfg, regsize):
     MIN_LAYOUTS at least (pads repeat), and kf goes 1 .. 32 round them
     (the boundary inside entry 0 or entry 1 of jsp_frame_sprites)."""
     name = 'probe_%s_r%d' % (cfg.replace(':', '_'), regsize)
-    build(out, name, src, cfg, regsize, (1, 1, 1, 0))
+    build(out, name, src, cfg, regsize, (1, 1, 1, 0), lone)
     objs = data_objects(os.path.join(out, name + '.map'))
     if not objs:
         print('NO LIBRARY DATA in the map of %s' % name)
@@ -107,11 +110,11 @@ def check_layout(out, name, layout, first):
         sys.exit(2)
 
 
-def build(out, name, src, cfg, regsize, layout):
+def build(out, name, src, cfg, regsize, layout, lone=False):
     mode, cm = cfg.split(':')
     kr, kf, kc, pad = layout
     opts = ['-DREGSIZE=%d' % regsize, '-DREG_ADDR=0x%04X' % (0x3100 - kr), '-DFS_ADDR=0x%04X' % (0x3200 - kf),
-            '-DCRA_ADDR=0x%04X' % (0x4300 - kc), '-DCODE_PAD=%d' % pad]
+            '-DCRA_ADDR=0x%04X' % (0x4300 - kc), '-DCODE_PAD=%d' % pad] + (['-DJSP_LONE_SPRITES'] if lone else [])
     r = subprocess.run([os.path.join(here, 'build.sh'), out, name, src, mode, cm] + opts,
                        capture_output=True, text=True)
     if r.returncode != 0:
@@ -128,7 +131,7 @@ def remove_build(out, name):
             pass
 
 
-def plan(n, full):
+def plan(n, full, lone=False):
     kinds = gen.KINDS if full else ['regfull', 'samerow', 'piled']
     p = [('redraw', k, n, False) for k in kinds]
     p += [('chain', 'default', 4 * n, False), ('chain', 'fg', n, False),
@@ -140,6 +143,8 @@ def plan(n, full):
         p += [('redraw', 'default', 2 * n, True), ('redraw', 'piled', n, True),
               ('chain', 'default', n, True),
               ('defer', 'default', 2 * n, True), ('defer', 'clipall', n, True)]
+    if lone:
+        p = [x for x in p if x[0] != 'defer']
     return p
 
 
@@ -153,23 +158,30 @@ def main():
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--regsizes', default='16 1 20')
     ap.add_argument('--quiet', action='store_true')
+    ap.add_argument('--lone', action='store_true')
     a = ap.parse_args()
+    if not a.configs.split():
+        sys.exit('ORACLE: no configuration to check')
+    if a.lone:
+        if a.configs.split() != ['1_mono:pixel']:
+            sys.exit('ORACLE: --lone (LONE=1) is for CONFIGS=1_mono:pixel only')
+        gen.NO_FLAGS = 0x08
     total_fail = total = 0
     t0 = time.time()
     for cfg in a.configs.split():
         for ri, rs in enumerate(int(x) for x in a.regsizes.split()):
             pairs = []
-            lays, first = layouts(a.out, a.new_src, cfg, rs)
+            lays, first = layouts(a.out, a.new_src, cfg, rs, a.lone)
             for lay, layout in enumerate(lays):
                 tag = '%s_r%d_l%d' % (cfg.replace(':', '_'), rs, lay)
                 oldn, newn = 'old_' + tag, 'new_' + tag
                 build(a.out, oldn, a.old_src, cfg, rs, layout)
-                build(a.out, newn, a.new_src, cfg, rs, layout)
+                build(a.out, newn, a.new_src, cfg, rs, layout, a.lone)
                 check_layout(a.out, newn, layout, first)
                 pairs.append(diff.Pair(a.out, oldn, newn, cfg, a.seed))
             fails = depth = cnt = 0
             to = tn = 0.0
-            for op, kind, n, ints in plan(a.n, ri == 0):
+            for op, kind, n, ints in plan(a.n, ri == 0, a.lone):
                 f, d, x, y = diff.run_kind(pairs, op, kind, n, a.seed, ints, start=cnt)
                 fails += f
                 cnt += n
@@ -179,8 +191,8 @@ def main():
                 if not a.quiet or f:
                     print('  %-10s r%-3d %-6s %-9s%s %5d scenarios, %d mismatches' % (
                         cfg, rs, op, kind, ' ints' if ints else '     ', n, f))
-            print('ORACLE %-10s registry %-3d %6d scenarios, %d mismatches, stack %d bytes, redraw T new/old %.3f, %d layouts' % (
-                cfg, rs, cnt, fails, depth, tn / to if to else 0, len(pairs)))
+            print('ORACLE %-10s%s registry %-3d %6d scenarios, %d mismatches, stack %d bytes, redraw T new/old %.3f, %d layouts' % (
+                cfg, ' LONE' if a.lone else '', rs, cnt, fails, depth, tn / to if to else 0, len(pairs)))
             sys.stdout.flush()
             # the builds of this configuration are done with: delete them
             # (a whole run makes tens of thousands of files)

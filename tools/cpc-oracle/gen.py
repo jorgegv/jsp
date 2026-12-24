@@ -18,6 +18,8 @@ import random
 
 from cpco import (Config, STRUCT_LO, STRUCT_HI, DATA_LO, DATA_HI, w16)
 
+NO_FLAGS = 0        # sprite flags never set (JSP_LONE_SPRITES: bit 3, moved)
+
 KINDS = ['default', 'alldirty', 'sparse', 'nosprites', 'regfull', 'clipall', 'fg',
          'piled', 'aligned', 'edges', 'tall', 'wide', 'onecol', 'samerow', 'types',
          'clipdegen', 'huge']
@@ -243,6 +245,7 @@ class Scenario:
             t = self.tmask if mask else self.tload
         flags = 0x07 if r.random() < k.active else r.choice([0x04, 0x05, 0x06])
         flags |= r.randint(0, 31) << 3 if r.random() < 0.2 else 0
+        flags &= ~NO_FLAGS
         clip = 0
         if r.random() < k.clip:
             clip = self.alloc_struct(4)
