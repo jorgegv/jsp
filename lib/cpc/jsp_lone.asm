@@ -146,10 +146,7 @@ lo_box_dx:				; DE, HL = first and last xpos
 	call nz,lo_not_lone
 lo_box_size:
 	ld (ix+0),b
-	ld a,(iy+0)			; rows
-	add a,a
-	add a,a
-	add a,a
+	call lo_height
 	dec a
 	add a,c
 	jr nc,lo_box_y1
@@ -247,11 +244,12 @@ lo_scan_row:
 	ld a,(lo_boxes)
 	or a
 	jp z,lo_end
-	ld b,a				; B = boxes left
 	ld a,c
 	or a
 	jr nz,lo_draw_all		; a dirty cell: none is drawn here
 lo_pairs:
+	ld a,(lo_boxes)
+	ld b,a				; B = boxes left
 	xor a
 	ld (lg_more),a
 	ld ix,_jsp_frame_sprites
@@ -272,27 +270,23 @@ lo_pair_j:
 	jr c,lo_pair_no
 	ld a,(ix+6)
 	and (iy+6)
-	and 4
-	ld c,a				; C: not 0: both are in the group
+	ld c,a				; C, bit 2: both are in the group
 	ld a,(iy+1)
 	cp (ix+0)
 	jr c,lo_pair_apart
 	ld a,(ix+1)
 	cp (iy+0)
 	jr c,lo_pair_apart
-	ld a,c
-	or a
+	bit 2,c
 	jr nz,lo_pair_no
 	set 2,(ix+6)
 	set 2,(iy+6)
-	ld a,(lo_boxes)
-	ld (lg_more),a
+	ld (lg_more),a			; (a last line is not 0)
 	jr lo_pair_no
 	;; one above the other and apart: in the group, a strip would have a gap
 	;; that is not theirs to draw
 lo_pair_apart:
-	ld a,c
-	or a
+	bit 2,c
 	call nz,lo_not_lone
 lo_pair_no:
 	djnz lo_pair_j
@@ -301,8 +295,7 @@ lo_pair_no:
 	add ix,de
 	djnz lo_pair_i
 	ld a,(lg_more)			; (again, for the pairs apart that were in the
-	ld b,a				; group only later)
-	or a
+	or a				; group only later)
 	jr nz,lo_pairs
 	call lg_group
 
@@ -462,10 +455,7 @@ lo_sprite:
 	ld a,b
 	sub (ix+0)
 	ld (lo_top),a			; lines of the box above the sprite
-	ld a,(iy+0)
-	add a,a
-	add a,a
-	add a,a
+	call lo_height
 	ld (lo_lines),a			; its own
 	add a,b
 	ld b,a
@@ -643,6 +633,14 @@ lo_strip_end:
 	pop bc
 	dec b
 	jp nz,lo_strip
+	ret
+
+;; ---- A = the lines of sprite IY ----
+lo_height:
+	ld a,(iy+0)			; rows
+	add a,a
+	add a,a
+	add a,a
 	ret
 
 ;; ---- L = the cell column of sprite IY's first pixel ----
@@ -1017,8 +1015,6 @@ lo_row_screen:				; the screen alone
 lg_group:
 	ld hl,0x00FF
 	ld (lg_cols),hl
-	xor a
-	ld (lg_flags),a
 	ld hl,lg_check
 	call lg_each
 	ld a,(lg_flags)
@@ -1117,7 +1113,7 @@ lg_check:
 	ld a,(ix+6)
 	or (hl)
 	ld (hl),a
-	ld hl,lg_cols
+	inc hl				; lg_cols
 	ld a,(ix+2)
 	ld c,(ix+3)
 lg_minmax:				; (HL) = min( (HL), A ), the next byte = max( , C )
@@ -1170,7 +1166,7 @@ lg_sprite:
 	ld a,b
 	and 3
 	ld hl,0x007D			; LD A,L; NOP
-	ld de,0x00AD			; XOR L
+	ld e,0xAD			; XOR L
 	jr z,lg_rot
 	ld hl,0xB67E			; LD A,(HL); OR (HL)
 	ld e,0xAE			; XOR (HL)
@@ -1211,10 +1207,7 @@ lg_half:
 	ld h,0
 	ld de,lg_buf
 	add hl,de
-	ld a,(iy+0)
-	add a,a
-	add a,a
-	add a,a
+	call lo_height
 	push hl
 	exx
 	pop hl
@@ -1343,10 +1336,10 @@ lg_p:	defb LO_PEN_3, 0		; patched: LO_PEN
 
 	section bss_compiler
 lg_buf:		ds LG_LINES * LG_PLANES
-lg_flags:	ds 1			; of the group's boxes, together
-lg_more:	ds 1			; not 0: a box is in the group since this turn
 lg_rows:	ds 2			; the strip's first and last line
-lg_cols:	ds 2			; first cell column (then the strip's), last one
+lg_more:				; not 0: a box is in the group since this turn;
+lg_flags:	ds 1			; then the flags of the group's boxes, together
+lg_cols:	ds 2			; its first cell column (then the strip's), last one
 lo_boxes:	ds 1
 lo_walk:	ds 1			; not 0: cells for the walk
 lo_dirty:	ds 1			; not 0: a cell was dirty at the start
