@@ -144,6 +144,10 @@ uint8_t jsp_move_sprite_frame( struct jsp_sprite_s *sp, uint8_t *frame,
 ///////////////////////////////////////////////////////////
 
 void jsp_sprite_set_clip( struct jsp_sprite_s *sp, struct jsp_rect *clip ) {
+#ifdef JSP_LONE_SPRITES
+    if ( sp->flags.moved && clip != sp->clip )
+        jsp_sprite_flush( sp );     // marked as it was clipped when it moved
+#endif
     sp->clip = clip;
 }
 
