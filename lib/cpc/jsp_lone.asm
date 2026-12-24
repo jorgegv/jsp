@@ -653,7 +653,7 @@ lo_smc_kernel:
 ;; the kernels for p = 0, 0 < p < cols and p = cols, by s
 lo_kernels_0:	defw lk_n, lk_n, 0
 lo_kernels_1:	defw lk_e1, lk_e2, lk_e1
-lo_kernels_4:	defw lk_h1, lk_h2, lk_h1r
+lo_kernels_4:	defw lk_h1, lk_h2, lk_h1
 lo_kernels_5:	defw lk_o1, lk_o2, lk_o3
 
 ;; ====================================================================
@@ -729,7 +729,7 @@ lo_kernels_5:	defw lk_o1, lk_o2, lk_o3
 	ENDM
 
 ;; ---- A = R of the next byte.  kind 0: s = 0; 1, 2: even, one column, two;
-;; 3, 4: s = 4, one column (this; left), 5: s = 4, two; 6, 7, 8: s > 4, this,
+;; 3: s = 4, one column, 5: s = 4, two; 6, 7, 8: s > 4, this,
 ;; two, left ----
 	MACRO LO_FETCH kind, ofs
 	ld a,(de)
@@ -767,16 +767,16 @@ lo_kernels_5:	defw lk_o1, lk_o2, lk_o3
 lk_turn:
 	REPTI n, 0, 1
 	LO_FETCH kind, 2*n
-	IF kind = 1 || kind = 3 || kind = 4 || kind = 6 || kind = 8
+	IF kind = 1 || kind = 3 || kind = 6 || kind = 8
 	or b
 	ENDIF
 	LO_TILE odd
 	LO_FETCH kind, 2*n+1
-	IF kind = 3 || kind = 6
-	and 0xF0
+	IF kind = 3
+	and ixl
 	ENDIF
-	IF kind = 4
-	and 0x0F
+	IF kind = 6
+	and 0xF0
 	ENDIF
 	exx
 	or c
@@ -799,9 +799,10 @@ lk_e1:	LO_KERNEL 1, 0
 	public lk_e2
 lk_e2:	LO_KERNEL 2, 0
 	public lk_h1
-lk_h1:	LO_KERNEL 3, 1
-	public lk_h1r
-lk_h1r:	LO_KERNEL 4, 1
+lk_h1:	ld a,b
+	cpl
+	ld ixl,a			; the pixels that are the sprite's
+	LO_KERNEL 3, 1
 	public lk_h2
 lk_h2:	LO_KERNEL 5, 1
 	public lk_o1
