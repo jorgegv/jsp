@@ -87,7 +87,10 @@ LONE_MUTANTS = [
     ('left-1', 'jsp_lone.asm', r"(; P0's low nibble, P1's\n\tENDIF\n)\tld \(de\),a\n", r'\1LEFT'),
     ('left-2', 'jsp_lone.asm', r'(xor b\n\tLO_SWAP\n\txor c\n\tENDIF\n)\tld \(de\),a\n', r'\1LEFT'),
     ('pen-kept', 'jsp_lone.asm', r'jr z,lo_pen_done', r'jr lo_pen_done'),
-]
+    # the test of two sprites that touch: left out, or one line or column short
+    ('pair-none', 'jsp_lone.asm', r'lo_pair_i:\n', r'lo_pair_i:\n\tjp lo_draw_all\n')] + [
+    ('pair-' + k, 'jsp_lone.asm', r'cp \(%s\)\n\tjr c,lo_pair_no' % o, 'cp (%s)\n\tjr z,lo_pair_no\n\tjr c,lo_pair_no' % o.replace('\\', ''))
+        for k, o in (('line-1', r'ix\+0'), ('line-2', r'iy\+0'), ('col-1', r'ix\+2'), ('col-2', r'iy\+2'))]
 LEFT = '\n'.join(['\tpush af', '\tex de,hl', '\txor (hl)', '\tand 0xF0', '\txor (hl)', '\tld (hl),a', '\tex de,hl', '\tpop af', ''])
 LONE_MUTANTS = [(n, f, a, b.replace('LEFT', LEFT)) for n, f, a, b in LONE_MUTANTS]
 
@@ -157,6 +160,11 @@ class Model:
             if len(fs) > 1:
                 over['cells'] += 1
                 over['pens'] += any(f[12] > 1 for f in fs)
+            if not fs:                                              # the tile, a nibble a byte, pen 0 / 1
+                for y in range(8):
+                    for bc in range(col * c.colbytes, (col + 1) * c.colbytes):
+                        scr[y * 0x800 + row * 80 + bc] = m[tile + y] & 0xF0 if not bc & 1 else m[tile + y] << 4 & 0xF0
+                continue
             for py in range(8 * row, 8 * row + 8):
                 for bc in range(col * c.colbytes, (col + 1) * c.colbytes):
                     b = 0
@@ -223,17 +231,36 @@ def moved(pair, kind, seed, it, mode, rounds=6):
         sprites = sprites[:rng.randint(1, 2)]
         sc.mem[sc.regcount] = len(sprites)
         sc.mem[c.ftt_addr:c.ftt_addr + c.dtt_bytes] = bytes(c.dtt_bytes)
+    pair_d = 0
+    if len(sprites) == 2 and all(w16(sc.mem, sp + 8) == sc.tmask for sp in sprites):    # two alone, moved so that their boxes share one line or column
+        pair_d, sign = rng.randint(1, 4), rng.choice((1, -1))
+        a, b = rng.sample(sprites, 2)
+        for sp in a, b:
+            sc.mem[sp + 5] = 0x07
+            sc.put16(sp + 12, 0)
+        rows, cols, x, y = sc.mem[a], sc.mem[a + 1], rng.randint(16, 200), rng.randint(4, 100)
+        if rng.random() < 0.5:                                  # a's last new line is b's first old one
+            bx, by = x + rng.randint(-6, 6), y + pair_d + 8 * rows - 1
+        else:                                                   # the same with a cell column
+            bx, by = (x + pair_d + 8 * cols - 1) & ~7, y + rng.randint(-6, 6)
+            if sign < 0:
+                bx = ((x + 8 * cols - 1) & ~7) + pair_d
+        for sp, u, v in (a, x, y), (b, bx, max(4, by)):
+            sc.put16(sp + 2, u)
+            sc.mem[sp + 4] = v
     set_pens(rng, sc, sc.mem, mode)
     m = cpco.with_code(sc.mem, img)
     after_move = no_walk = 0
     for k in range(rounds):
         moves = 0
         for sp in sprites if k else []:
-            if rng.random() < 0.25:
+            together = k == 1 and pair_d
+            if not together and rng.random() < 0.25:
                 continue
             if rng.random() < 0.3 and mode != '1':
                 m[sp + 10] = rng.randint(0, 255)
-            m = pair.run_move(img, m, sp, *pair.lone_move(rng, m, sp))
+            to = (w16(m, sp + 2) + sign * pair_d, m[sp + 4] + sign * pair_d) if together else pair.lone_move(rng, m, sp)
+            m = pair.run_move(img, m, sp, *to)
             moves += m[sp + 5] & 3 == 3
         whole = bytearray(m)
         for i in range(c.dtt_bytes):
