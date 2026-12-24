@@ -9,9 +9,10 @@ exit status 1 on any mismatch.
 
   oracle.py --old-src DIR --new-src DIR [--out build/oracle] [--configs "2:pixel 0:byte"]
             [--n 60] [--seed 1] [--regsizes "16 1 20"] [--quiet] [--lone]
---lone: NEW with JSP_LONE_SPRITES (1_mono:pixel).  Only the redraws: with it a
-move marks no cells, so the deferred operations differ from OLD.  No sprite is
-marked as moved: this checks the cell walk, and cpc-stress the lone sprites.
+--lone: NEW with JSP_LONE_SPRITES (1_mono:pixel).  With it a move marks no cells,
+so the deferred operations differ from OLD and are left out.  The redraws have no
+sprite marked as moved: they check the cell walk.  The 'lone' ones move sprites
+with jsp_move_sprite and compare the screens after each redraw.
 --n is the number of scenarios per kind (chains, defer, defer clipall and defer
 samefp get 4n, redraws with interrupts 2n, deferred operations with interrupts
 2n + n);
@@ -145,6 +146,8 @@ def plan(n, full, lone=False):
               ('defer', 'default', 2 * n, True), ('defer', 'clipall', n, True)]
     if lone:
         p = [x for x in p if x[0] != 'defer']
+        p += [('lone', 'default', 4 * n, False), ('lone', 'clipall', 2 * n, False), ('lone', 'clipdegen', 2 * n, False),
+              ('lone', 'edges', 2 * n, False), ('lone', 'fg', n, False)]
     return p
 
 
@@ -165,7 +168,7 @@ def main():
     if a.lone:
         if a.configs.split() != ['1_mono:pixel']:
             sys.exit('ORACLE: --lone (LONE=1) is for CONFIGS=1_mono:pixel only')
-        gen.NO_FLAGS = 0x08
+        gen.NO_FLAGS, gen.SPRITE_SIZE = 0x08, 17
     total_fail = total = 0
     t0 = time.time()
     for cfg in a.configs.split():
