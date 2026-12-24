@@ -262,6 +262,9 @@ class Pair:
             rows, cols, mask = rng.randint(1, 4), rng.randint(1, 5), rng.random() < 0.85
             m[sp], m[sp + 1], m[sp + 5] = rows, cols, 0x07 if rng.random() < 0.9 else 0x05
             sc.put16(sp + 8, sc.tmask if mask else sc.tload)
+            clip = w16(m, sp + 12)
+            if clip and rng.random() < 0.5:
+                m[clip:clip + 4] = bytes(sc.gen_clip_edges(sc.footprint(w16(m, sp + 2), m[sp + 4], rows, cols)))
             blank, line = (b'\xFF\x00', 2) if mask else (b'\x00', 1)
             m[p:p + 8 * line] = blank * 8
             p += 8 * line
