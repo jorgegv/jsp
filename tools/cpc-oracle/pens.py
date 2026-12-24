@@ -19,6 +19,8 @@ in between; the harness checks (registers kept, no stray write) are diff.py's.
 
   pens.py --src lib/cpc [--out DIR] [--configs "1_mono:pixel ..."] [--n 40]
           [--seed 1] [--pens random|1] [--no-option] [--layouts 8] [--mutants]
+          [--lone]
+--lone: with JSP_LONE_SPRITES; no sprite is marked as moved (the cell walk).
 --pens 1: every color 0 or 1; with --no-option too, the model is checked
 against the library without JSP_MONO_PENS.  --mutants: plant each bug of
 MUTANTS in a copy of the sources instead; every one must be caught.
@@ -192,6 +194,7 @@ def build(out, name, src, cfg, layout, option):
     mode, cm = cfg.split(':')
     kr, kf, kc, pad = layout
     r = subprocess.run([os.path.join(here, 'build.sh'), out, name, src, mode, cm] + (['-DJSP_MONO_PENS'] if option else []) +
+                       (['-DJSP_LONE_SPRITES'] if gen.NO_FLAGS else []) +
                        ['-DREG_ADDR=0x%04X' % (0x3100 - kr), '-DFS_ADDR=0x%04X' % (0x3200 - kf),
                         '-DCRA_ADDR=0x%04X' % (0x4300 - kc), '-DCODE_PAD=%d' % pad], capture_output=True, text=True)
     if r.returncode:
@@ -230,7 +233,11 @@ def main():
     ap.add_argument('--no-option', action='store_true')
     ap.add_argument('--layouts', type=int, default=8)
     ap.add_argument('--mutants', action='store_true')
+    ap.add_argument('--lone', action='store_true')
     a = ap.parse_args()
+    if a.lone:                                                  # (pixel cells only)
+        gen.NO_FLAGS = 0x08
+        a.configs = '1_mono:pixel'
     os.makedirs(a.out, exist_ok=True)
     t0, bad = time.time(), 0
     if a.mutants:
@@ -255,8 +262,8 @@ def main():
         for cfg in a.configs.split():
             n, fails, first, cells, pens = check(a, a.src, cfg, 'run')
             bad += fails
-            print('PENS %-13s pens %s%s: %d chains of 3 redraws, %d mismatches; cells under 2+ sprites %d, with a pen 2/3 sprite %d%s' % (
-                cfg, a.pens, ' (option off)' if a.no_option else '', n, fails, cells, pens, '\n  ' + first if fails else ''))
+            print('PENS %-13s pens %s%s%s: %d chains of 3 redraws, %d mismatches; cells under 2+ sprites %d, with a pen 2/3 sprite %d%s' % (
+                cfg, a.pens, ' (option off)' if a.no_option else '', ' LONE' if a.lone else '', n, fails, cells, pens, '\n  ' + first if fails else ''))
             sys.stdout.flush()
     print('PENS: %s (%.0f s)' % ('FAIL' if bad else 'PASS', time.time() - t0))
     sys.exit(1 if bad else 0)

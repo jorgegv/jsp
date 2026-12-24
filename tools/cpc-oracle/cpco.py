@@ -130,6 +130,8 @@ class Image:
             for sym, (per, extra) in WORK_TABLES.items():
                 if sym in s:
                     a.append((s[sym], s[sym] + per * R + extra))
+            if 'lo_pass' in s:      # JSP_LONE_SPRITES keeps a flag: diff.py checks it
+                a.append((STRUCT_LO, STRUCT_HI))
         else:
             # the sprite struct and the registry (jsp_register_sprite): compared
             a += [(STRUCT_LO, STRUCT_HI),(s['_jsp_sprite_registry'], s['_jsp_sprite_registry'] + 2 * R),

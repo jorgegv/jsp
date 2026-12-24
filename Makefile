@@ -1034,15 +1034,16 @@ cpc-oracle:
 	@rm -rf build/oracle/old-src && mkdir -p build/oracle/old-src
 	git archive $(OLD) lib/cpc | tar -x -C build/oracle/old-src
 	python3 -B tools/cpc-oracle/oracle.py --old-src build/oracle/old-src/lib/cpc --new-src lib/cpc \
-		--out build/oracle --configs "$(filter-out 1_mono_pens:%,$(CONFIGS))" --quiet $(ORACLE_OPTS)
+		--out build/oracle --configs "$(filter-out 1_mono_pens:%,$(CONFIGS))" --quiet $(if $(LONE),--lone) $(ORACLE_OPTS)
 
 # Prove the CPC oracle's sensitivity: plant each bug of tools/cpc-oracle/mutants.py in a copy of lib/cpc; every one must be caught
 cpc-oracle-mutants:
+	$(if $(LONE),$(error cpc-oracle-mutants does not take LONE))
 	python3 -B tools/cpc-oracle/mutants.py --src lib/cpc --out build/oracle/mutants
 
 # CPC MONO sprites in pens 1-3 (JSP_MONO_PENS) under z88dk-ticks: every pixel vs a model in Python (PENS_OPTS=, e.g. --mutants)
 cpc-pens-check:
-	python3 -B tools/cpc-oracle/pens.py $(PENS_OPTS)
+	python3 -B tools/cpc-oracle/pens.py $(if $(LONE),--lone) $(PENS_OPTS)
 
 ## ============================================================================
 ## Sprite assets (generated from assets/*.png via the unified vendored
