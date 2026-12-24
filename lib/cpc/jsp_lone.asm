@@ -1025,7 +1025,7 @@ lg_group:
 	rra
 	ret nc				; none, or none moved
 	rra
-	jr c,lg_undo
+	jp c,lg_undo
 lg_strip:
 	ld hl,0x00FF
 	ld (lg_rows),hl
@@ -1036,7 +1036,7 @@ lg_strip:
 	sub l
 	jr c,lg_next			; no box here
 	cp LG_LINES
-	jr nc,lg_undo			; (the walk draws the first strips again)
+	jp nc,lg_undo			; (the walk draws the first strips again)
 	inc a
 	ld (lo_all),a
 	ld iyl,a
@@ -1101,10 +1101,7 @@ lg_next:
 	cp l
 	jr nc,lg_strip
 	ld hl,lg_drawn
-	jr lg_each
-lg_undo:
-	ld hl,lo_not_lone
-	jr lg_each
+	jp lg_each
 
 lg_drawn:
 	res 0,(ix+6)
@@ -1263,11 +1260,13 @@ lg_left:
 lg_this:
 	push hl
 	pop iy
-	jr lg_smc_page
+	jp lg_smc_page
 
 lg_clear:	defb 0xFF, 0
 
 	section smc_user
+lg_undo:
+	ld hl,lo_not_lone
 ;; ---- call HL for each box of the group: IX -> it, IY = its sprite.  It may use
 ;; everything ----
 lg_each:
