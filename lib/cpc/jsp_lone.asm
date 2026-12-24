@@ -327,10 +327,10 @@ lo_test:
 	inc hl
 	inc hl
 	inc hl
-	add a,(hl)
-	dec a
+	add a,(hl)			; the row after its last one; 0: none is in it
 	cp c
 	jr c,lo_not_lone
+	jr z,lo_not_lone
 	dec hl
 	dec hl
 	ld a,d
@@ -339,9 +339,9 @@ lo_test:
 	ld a,(hl)
 	inc hl
 	add a,(hl)
-	dec a
 	cp e
 	jr c,lo_not_lone
+	jr z,lo_not_lone
 lo_test_fg:
 	ld a,e
 	sub d
