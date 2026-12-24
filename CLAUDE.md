@@ -197,6 +197,7 @@ the startup on (`CRT_ENABLE_EIDI=1`: the stack is in the firmware's RAM). See th
 - `lib/cpc/jsp_draw_direct.asm` — CPC direct-to-screen kernels (`dc_single`, `dc_top` / `dc_single_bg`); not MONO
 - `lib/cpc/jsp_draw_mono.asm` — `CPC_MODE1_MONO` direct kernels (1bpp expanded as they draw) and `mc_col` (scratch compositing)
 - `lib/cpc/jsp_mono_pens.inc` — with `JSP_MONO_PENS`, the MONO kernels for sprites in pens 1 to 3
+- `lib/cpc/jsp_lone.asm` — with `JSP_LONE_SPRITES`, a moved MONO sprite that nothing else touches, drawn in one go
 - `lib/cpc/jsp_sprite_defer.asm` — CPC deferred draw/move/park and DTT rectangle marking
 - `lib/cpc/jsp_cpc_geom.inc` — per-mode CPC geometry constants (pixels per byte, cell width), shared by the CPC asm
 - `lib/cpc/jsp_rowcolindex.asm` — CPC cell / DTT index helpers

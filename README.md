@@ -248,7 +248,7 @@ Nine CPC configs are supported, selected by exactly one compile guard:
 | `CPC_MODE2`      | 8       | 2       | 640 px   | 1 px                   | closest to ZX; mono ink/paper  |
 | `CPC_MODE1`      | 4       | 4       | 320 px   | 1 px                   | per-pixel colour (4 pens)      |
 | `CPC_MODE0`      | 2       | 16      | 160 px   | 1 px                   | per-pixel colour (16 pens)     |
-| `CPC_MODE1_MONO` | 4       | 2       | 320 px   | 1 px                   | 1bpp assets on a Mode-1 screen; with `JSP_MONO_PENS`, each sprite in pen 1, 2 or 3 |
+| `CPC_MODE1_MONO` | 4       | 2       | 320 px   | 1 px                   | 1bpp assets on a Mode-1 screen; with `JSP_MONO_PENS`, each sprite in pen 1, 2 or 3; with `JSP_LONE_SPRITES`, faster redraws |
 | `CPC_MODE2_FAST` | 8       | 2       | 640 px   | **8 px** (byte-aligned)| no shift table — smallest/fastest |
 | `CPC_MODE0_FAST` | 2       | 16      | 160 px   | **2 px** (byte-aligned)| no shift table                 |
 | `CPC_MODE1_FAST` | 4       | 4       | 320 px   | **4 px** (byte-aligned)| no shift table                 |

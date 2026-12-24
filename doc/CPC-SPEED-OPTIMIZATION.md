@@ -2791,3 +2791,48 @@ SUMMARY=1 CPC_EXTRA_CFLAGS="..."`, with `MASK2=1` or `-DBENCH_ALL_LOAD1`, and
 Checks: `make cpc-pens-check` (every pixel against a model in Python;
 `PENS_OPTS=--mutants`, planted bugs) and `cpc-stress` / `cpc-stress-layouts` with
 `1_mono_pens`.
+
+### Lone MONO sprites (`JSP_LONE_SPRITES`)
+
+An option of `CPC_MODE1_MONO` with pixel cells (`lib/cpc/jsp_lone.asm`): a
+sprite that moved and that nothing else touches is drawn in one go, in strips
+one cell wide, only the lines of its old and new positions, each byte written
+once with its final value.  `jsp_move_sprite()` marks no cells: it keeps the
+position the sprite was drawn at, and `jsp_redraw()` decides.  A sprite is lone
+if no cell is dirty when the redraw starts, no other active sprite touches its
+lines and cell columns, and it is MASK2, on the screen, inside its clip
+rectangle, over no foreground cell, 8 cells wide at most, and moved less than 16
+pixels in x and y.  The others are marked and drawn by the walk, as without the
+option.
+
+**Why it pays when T16 did not.**  T16 kept the kernels and the whole cells, and
+saved only the walk's work per row.  A MONO kernel makes two screen bytes from
+one byte of graphics, and the cell kernels do it a byte at a time; a strip makes
+both at once, and leaves out the lines the sprite does not touch.  T16's margin
+ring is not needed: the pass never clears a dirty bit, so a cell marked by an
+interrupt during the redraw stays marked.
+
+NOPs per step, as in the table above (`LONE=1` turns the option on):
+
+| Sprites                 | without | with   |        |
+|-------------------------|--------:|-------:|-------:|
+| 2 MASK2                 |  18,156 | 11,581 |  -36 % |
+| 3 MASK2                 |  28,334 | 18,143 |  -36 % |
+| 3 MASK2, pair           |  33,541 | 33,026 |   -2 % |
+| 4 MASK2                 |  37,789 | 24,815 |  -34 % |
+| 4 MASK2, pair           |  42,965 | 39,630 |   -8 % |
+| 5 MASK2                 |  46,789 | 32,883 |  -30 % |
+| 5, MASK2 and LOAD1      |  39,620 | 39,101 |   -1 % |
+| 4 LOAD1                 |  28,986 | 34,681 |  +20 % |
+| Full screen (T-states)  | 813,562 | 987,431 | +21 % |
+| `lib/cpc`, bytes        |   5,087 |  6,020 |   +933 |
+
+- To make room, the kernels of the cells and of the background tiles are looped
+  with the option: that is what LOAD1 sprites and the full screen pay.
+- Three bytes more in each sprite, `oldx` and `oldy`.
+- The graphics need the blank lines above and below that the format asks for
+  (`doc/CPC-ASSETS-FORMAT.md`).
+- Not with `JSP_MONO_PENS` yet.
+
+Checks: `make cpc-stress CONFIGS=1_mono:pixel LONE=1` (and `cpc-stress-layouts`),
+against a trail of its own, as fewer lines are written.
