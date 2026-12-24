@@ -94,7 +94,7 @@ LONE_MUTANTS = [
         for k, o in (('line-1', r'ix\+0'), ('line-2', r'iy\+0'), ('col-1', r'ix\+2'), ('col-2', r'iy\+2'))] + [
     # the group: what is in it and what it needs
     ('group-gap', 'jsp_lone.asm', r'\tcall nz,lo_not_lone\n(lo_pair_no:)', r'\1'),
-    ('group-again', 'jsp_lone.asm', r'\tjr nz,lo_pairs\n', ''),
+    ('group-again', 'jsp_lone.asm', r'\tjr nz,lo_pairs\n', '\tscf\n'),
     ('group-test', 'jsp_lone.asm', r'\tcall z,lo_test(\t+; \(the moved)', r'\1'),
     ('group-undo', 'jsp_lone.asm', r'\tjp c,lg_undo\n', ''),
     ('group-limit', 'jsp_lone.asm', r'cp LG_LINES\n', r'cp 200\n'),

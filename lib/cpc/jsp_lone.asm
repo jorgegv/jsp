@@ -247,12 +247,12 @@ lo_scan_row:
 	ld a,c
 	or a
 	jr nz,lo_draw_all		; a dirty cell: none is drawn here
+	ld (lg_turn),a
 lo_pairs:
 	ld a,(lo_boxes)
 	ld b,a				; B = boxes left
-	xor a
-	ld (lg_more),a
 	ld ix,_jsp_frame_sprites
+	ld de,16
 	dec b
 	jr z,lo_draw_all
 lo_pair_i:
@@ -260,7 +260,6 @@ lo_pair_i:
 	push ix
 	pop iy
 lo_pair_j:
-	ld de,16
 	add iy,de
 	ld a,(iy+3)
 	cp (ix+2)
@@ -281,7 +280,8 @@ lo_pair_j:
 	jr nz,lo_pair_no
 	set 2,(ix+6)
 	set 2,(iy+6)
-	ld (lg_more),a			; (a last line is not 0)
+	ld a,2
+	ld (lg_turn),a
 	jr lo_pair_no
 	;; one above the other and apart: in the group, a strip would have a gap
 	;; that is not theirs to draw
@@ -291,13 +291,12 @@ lo_pair_apart:
 lo_pair_no:
 	djnz lo_pair_j
 	pop bc
-	ld de,16
 	add ix,de
 	djnz lo_pair_i
-	ld a,(lg_more)			; (again, for the pairs apart that were in the
-	or a				; group only later)
+	ld hl,lg_turn			; a group: one more turn, for the pairs apart that
+	srl (hl)			; were in it only later
 	jr nz,lo_pairs
-	call lg_group
+	call c,lg_group
 
 	;; ---- draw the lone ones, mark the others ----
 lo_draw_all:
@@ -467,12 +466,7 @@ lo_sprite:
 	inc a
 	sub (ix+0)
 	ld (lo_all),a
-	ld a,(lo_lines)			; rowstride = lines * 2 + 16
-	ld l,a
-	ld h,0
-	add hl,hl
-	ld de,16
-	add hl,de
+	call lo_rowstride
 	ld (lo_stride),hl
 	ld a,(iy+1)
 	ld (lo_cols),a
@@ -641,6 +635,16 @@ lo_height:
 	add a,a
 	add a,a
 	add a,a
+	ret
+
+;; ---- HL = the bytes of a column of its graphic: its lines and 8 more ----
+lo_rowstride:
+	ld l,(iy+0)
+	inc l
+	ld h,0
+	REPT 4
+	add hl,hl
+	ENDR
 	ret
 
 ;; ---- L = the cell column of sprite IY's first pixel ----
@@ -1203,26 +1207,18 @@ lg_half:
 	IFDEF JSP_MONO_PENS
 	add a,a
 	ENDIF
+	exx
 	ld l,a
 	ld h,0
 	ld de,lg_buf
 	add hl,de
 	call lo_height
-	push hl
-	exx
-	pop hl
 	ld e,a
 	exx
 
-	;; the source columns: this (IY) and left (IX), lines * 2 + 16 bytes each;
+	;; the source columns: this (IY) and left (IX), lo_rowstride bytes each;
 	;; outside the sprite a line that is transparent, again and again
-	ld l,(iy+0)
-	inc l
-	ld h,0
-	add hl,hl
-	add hl,hl
-	add hl,hl
-	add hl,hl
+	call lo_rowstride
 	ex de,hl
 	ld l,(iy+6)
 	ld h,(iy+7)
@@ -1337,7 +1333,7 @@ lg_p:	defb LO_PEN_3, 0		; patched: LO_PEN
 	section bss_compiler
 lg_buf:		ds LG_LINES * LG_PLANES
 lg_rows:	ds 2			; the strip's first and last line
-lg_more:				; not 0: a box is in the group since this turn;
+lg_turn:				; 2, 1: the group's first turn of lo_pairs, second;
 lg_flags:	ds 1			; then the flags of the group's boxes, together
 lg_cols:	ds 2			; its first cell column (then the strip's), last one
 lo_boxes:	ds 1
