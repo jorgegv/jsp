@@ -249,12 +249,10 @@ class Pair:
             if shorten:
                 m[sc.regcount] = m[sc.regcount] // 2
 
-    def scenario_lone(self, rng, sc):
-        """JSP_LONE_SPRITES: sprites moved by jsp_move_sprite, then a redraw, in
-        both libraries, from a screen wholly drawn: the screens must be equal,
-        though NEW writes fewer lines.  For that the graphics have the blank
-        lines above and below that the format asks for, and lie apart."""
-        c, m, so, sn = self.cfg, sc.mem, self.old.syms, self.new.syms
+    def lone_sprites(self, rng, sc):
+        """a few small sprites, with the blank lines above and below that the
+        format asks for, their graphics apart, and every cell dirty"""
+        c, m = self.cfg, sc.mem
         sprites = sc.sprites[:5]
         m[sc.regcount] = len(sprites)
         p = cpco.DATA_LO + rng.randint(0, 255)
@@ -276,22 +274,36 @@ class Pair:
                 p += 8 * line
         for i in range(c.dtt_bytes):
             m[c.dtt_addr + i] = sc.valid_mask(i)
-        ob, nb = cpco.with_code(m, self.old), cpco.with_code(m, self.new)
+        return sprites
+
+    def lone_move(self, rng, m, sp):
+        """where to move sprite sp from its place in m"""
+        d = rng.choice([1, 4, 4, 4, 15, 40])
+        x, y = w16(m, sp + 2) + rng.randint(-d, d), m[sp + 4] + rng.randint(-d, d)
+        if rng.random() < 0.05:
+            x, y = rng.randint(0, self.cfg.width), rng.randint(0, 200)
+        return max(0, min(x, 0xFFFF)), max(0, min(y, 255))
+
+    def run_move(self, img, m, sp, x, y):
+        s = img.syms
+        m[s['arg_sp']], m[s['arg_sp'] + 1] = sp & 0xFF, sp >> 8
+        m[s['arg_x']], m[s['arg_x'] + 1], m[s['arg_y']] = x & 0xFF, x >> 8, y
+        return cpco.run(m, s['entry_move'], s['entry_halt'], self.tmp, img.name)[0]
+
+    def scenario_lone(self, rng, sc):
+        """JSP_LONE_SPRITES: sprites moved by jsp_move_sprite, then a redraw, in
+        both libraries, from a screen wholly drawn: the screens must be equal,
+        though NEW writes fewer lines."""
+        c, so, sn = self.cfg, self.old.syms, self.new.syms
+        sprites = self.lone_sprites(rng, sc)
+        ob, nb = cpco.with_code(sc.mem, self.old), cpco.with_code(sc.mem, self.new)
         why, depth, t_old, t_new, rounds = [], 0, 0, 0, 5
         for k in range(rounds):
             for sp in sprites if k else []:
                 if rng.random() < 0.25:
                     continue
-                d = rng.choice([1, 4, 4, 4, 15, 40])
-                x, y = w16(ob, sp + 2) + rng.randint(-d, d), ob[sp + 4] + rng.randint(-d, d)
-                if rng.random() < 0.05:
-                    x, y = rng.randint(0, c.width), rng.randint(0, 200)
-                x, y = max(0, min(x, 0xFFFF)), max(0, min(y, 255))
-                for mem in (ob, nb):
-                    mem[so['arg_sp']], mem[so['arg_sp'] + 1] = sp & 0xFF, sp >> 8
-                    mem[so['arg_x']], mem[so['arg_x'] + 1], mem[so['arg_y']] = x & 0xFF, x >> 8, y
-                ob, _ = cpco.run(ob, so['entry_move'], so['entry_halt'], self.tmp, 'old')
-                nb, _ = cpco.run(nb, sn['entry_move'], sn['entry_halt'], self.tmp, 'new')
+                x, y = self.lone_move(rng, ob, sp)
+                ob, nb = self.run_move(self.old, ob, sp, x, y), self.run_move(self.new, nb, sp, x, y)
             if rng.random() < 0.1:
                 i = rng.randrange(c.dtt_bytes)
                 ob[c.dtt_addr + i] = nb[c.dtt_addr + i] = sc.valid_mask(i)

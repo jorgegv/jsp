@@ -2859,5 +2859,5 @@ the kernels of the cells, for size.  `MODE=1_mono_pens`, `-DBENCH_PENS`:
 Checks: `make cpc-stress CONFIGS=1_mono:pixel LONE=1` (and `1_mono_pens:pixel`;
 `cpc-stress-layouts` too), against trails of their own, as fewer lines are
 written; `make cpc-oracle CONFIGS=1_mono:pixel LONE=1`, screens equal to the
-library's without the option.  `make cpc-pens-check LONE=1` checks the walk
-alone: no sprite of its is marked as moved.
+library's without the option; `make cpc-pens-check LONE=1`, every pixel of
+moved sprites in pens against the model (`PENS_OPTS=--mutants`, planted bugs).
