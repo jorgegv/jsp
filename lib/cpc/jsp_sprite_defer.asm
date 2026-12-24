@@ -43,6 +43,9 @@
 	public _jsp_dtt_mark_rect
 	public _jsp_move_sprite
 	public _jsp_draw_sprite
+	IFDEF JSP_LONE_SPRITES
+	public _jsp_sprite_flush
+	ENDIF
 	public _jsp_sprite_park
 
 ;; xpos bits that make the first byte column (low byte of xpos >> PPB_SHIFT)
@@ -465,6 +468,10 @@ _jsp_draw_sprite:
 	jr nc,dr_flags
 	inc h
 dr_flags:				; HL = &sp->flags
+	IFDEF JSP_LONE_SPRITES
+	bit 3,(hl)
+	call nz,defer_flush		; a move not drawn yet: its marks first
+	ENDIF
 	bit 0,(hl)			; if ( !sp->flags.initialized )
 	jp nz,defer_place		;     return sp->flags.registered;
 defer_uninit:				; HL = &sp->flags
@@ -488,6 +495,104 @@ mv_flags:				; HL = &sp->flags
 	jr z,defer_uninit		;     return sp->flags.registered;
 	bit 1,(hl)			; a move of an active sprite ?
 	jp z,defer_place		; no: there is only the new footprint
+	IFDEF JSP_LONE_SPRITES
+	;; no marks now: the position the sprite was drawn at is kept, for
+	;; jsp_redraw (lib/cpc/jsp_lone.asm)
+	bit 3,(hl)			; moved already since it was drawn?
+	jr nz,mv_again
+	set 3,(hl)
+	push hl
+	dec hl
+	ld b,(hl)			; the old position: B, DE; the new one stored
+	ld (hl),c
+	dec hl
+	ld a,(hl)
+	ld (hl),d
+	ld d,a
+	dec hl
+	ld a,(hl)
+	ld (hl),e
+	ld e,a
+	ld a,l
+	add a,12
+	ld l,a
+	jr nc,mv_old
+	inc h
+mv_old:					; HL = &sp->oldx
+	ld (hl),e
+	inc hl
+	ld (hl),d
+	inc hl
+	ld (hl),b
+	pop hl
+	bit 2,(hl)			; registered?
+	ld a,4
+	jr nz,mv_ret
+	call defer_flush		; no: the redraw would not see it
+	jr defer_tail
+mv_again:
+	dec hl
+	ld (hl),c
+	dec hl
+	ld (hl),d
+	dec hl
+	ld (hl),e
+	ld a,4
+mv_ret:
+	ld l,a				; return sp->flags.registered (bit 2)
+	ret
+
+;; the marks of a move that is not drawn yet.  In: HL = &sp->flags.  Keeps
+;; BC, DE, HL
+defer_flush:
+	push hl
+	push de
+	push bc
+	ld de,-5
+	add hl,de
+	call _jsp_sprite_flush
+	pop bc
+	pop de
+	pop hl
+	ret
+
+;; void jsp_sprite_flush( struct jsp_sprite_s *sp ) __z88dk_fastcall {
+;;     if ( !sp->flags.moved ) return;
+;;     sp->flags.moved = 0;
+;;     mark_footprint_dirty( sp at ( oldx, oldy ), 0 );
+;;     mark_footprint_dirty( sp, sp->clip );
+;; }
+_jsp_sprite_flush:
+	push hl
+	ld de,5
+	add hl,de
+	bit 3,(hl)
+	res 3,(hl)
+	ld de,9
+	add hl,de			; HL = &sp->oldx (the flags of BIT: only Z is
+	pop bc				; needed, and ADD HL keeps it)
+	ret z
+	push bc
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	inc hl
+	ld a,(hl)			; A = oldy
+	pop hl
+	push hl
+	ld b,(hl)
+	inc hl
+	ld c,(hl)
+	REPT JSP_PPB_SHIFT
+	srl d
+	rr e
+	ENDR
+	ld d,a
+	ld hl,0
+	call mark_fp
+	pop hl
+	;; falls into defer_new
+	ELSE
 	dec hl				; HL = &sp->ypos
 	ld a,(hl)
 	ld (hl),c			; sp->ypos = ypos
@@ -575,6 +680,7 @@ mv_two:					; B = old ypos, DE = old xpos, HL = &sp->xpos
 	call mark_fp			; mark the OLD footprint
 	pop hl				; HL = sp
 	;; falls into defer_new
+	ENDIF				; JSP_LONE_SPRITES
 
 ;; mark the footprint at the position stored in the sprite, clipped by
 ;; sp->clip; then the tail.  In: HL = sp.
@@ -661,6 +767,10 @@ _jsp_sprite_park:
 	inc hl
 	ld a,(hl)			; A = ypos
 	inc hl				; HL = &sp->flags
+	IFDEF JSP_LONE_SPRITES
+	bit 3,(hl)
+	call nz,defer_flush		; a move not drawn yet: its marks first
+	ENDIF
 	bit 1,(hl)			; active?
 	ret z
 	res 1,(hl)			; sp->flags.active = 0

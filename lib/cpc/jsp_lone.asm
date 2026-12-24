@@ -1,0 +1,847 @@
+;; CPC jsp_lone — JSP_LONE_SPRITES (CPC_MODE1_MONO, pixel cells): a sprite that
+;; moved and that nothing else touches is drawn in one go, only its own lines.
+;;
+;; jsp_move_sprite() does not mark cells: it keeps the position the sprite was
+;; drawn at (oldx, oldy) and sets flags.moved.  lo_pass, at the start of
+;; jsp_redraw(), takes every moved sprite.  Its box is the lines and the cell
+;; columns of the old and the new position together.  The sprite is lone if
+;;   - no cell is dirty when the redraw starts;
+;;   - the box touches the box of no other active sprite, moved or not;
+;;   - the box is on the screen and in the clip rectangle, with no foreground
+;;     cell, 8 cells wide at most;
+;;   - it is MASK2 and moved less than 16 pixels in x and in y.
+;; A lone sprite is composited over the tiles straight to the screen, a strip
+;; one cell wide at a time: the lines of the box, each byte written once with
+;; its final value.  For any other moved sprite jsp_sprite_flush marks the old
+;; and the new footprint, as jsp_move_sprite() does without the option, and the
+;; walk draws it.  The walk is left out if there is nothing for it.
+;;
+;; The pass never clears a dirty bit: a cell that an interrupt routine marks
+;; meanwhile stays dirty, for the walk or for the next redraw.
+;;
+;; The strip at cell column p of the sprite (p = 0: the column of its first
+;; pixel) shows the source columns p (this) and p - 1 (left), shifted right by
+;; s = xpos & 7, xrot = s & 3 with the rotation table and 4 by exchanging
+;; nibbles:  R = this >> s | left << ( 8 - s );  screen = ( tile & Rm ) | Rg, a
+;; column outside the sprite being transparent.
+
+	IFDEF JSP_TARGET_CPC
+	IFDEF JSP_LONE_SPRITES
+
+	INCLUDE "jsp_cpc_geom.inc"
+
+	extern _jsp_sprite_registry
+	extern _jsp_sprite_registry_count
+	extern _jsp_frame_sprites	; (its 16-byte entries hold the boxes here)
+	extern _jsp_dtt
+	extern _jsp_ftt
+	extern _jsp_btt
+	extern _jsp_rottbl
+	extern _JSP_TYPE_MASK2
+	extern _jsp_sprite_flush	; lib/cpc/jsp_sprite_defer.asm
+
+	public lo_pass
+
+	section code_compiler
+
+;; a box: +0 first line  +1 last line  +2 first cell column  +3 last one
+;; +4 sprite(w)  +6 0: not moved, 1: moved, lone so far, 2: moved, not lone
+
+;; ====================================================================
+;; lo_pass.  Out: Z: the redraw is done, NZ: there are cells for the walk.
+;; Uses everything but the alternate AF
+;; ====================================================================
+lo_pass:
+	ld a,(_jsp_sprite_registry_count)
+	or a
+	jp z,lo_scan			; (no boxes)
+	ld b,a				; B = sprites left
+	ld c,0				; C = boxes
+	ld hl,_jsp_sprite_registry
+	ld ix,_jsp_frame_sprites
+lo_box:
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	inc hl
+	ld iyl,e
+	ld iyh,d			; IY = the sprite
+	ld a,(iy+5)
+	and 3
+	cp 3
+	jp nz,lo_box_next		; not initialized or not active
+	push hl
+	push bc
+	ld (ix+4),e
+	ld (ix+5),d
+	ld b,(iy+4)			; B, C = first and last ypos
+	ld c,b
+	ld l,(iy+2)
+	ld h,(iy+3)
+	ld e,l				; DE, HL = first and last xpos
+	ld d,h
+	ld (ix+6),0
+	bit 3,(iy+5)
+	jr z,lo_box_size
+	ld (ix+6),1
+	ld a,(iy+16)			; oldy
+	cp b
+	jr nc,lo_box_y
+	ld b,a
+	jr lo_box_dy
+lo_box_y:
+	ld c,a
+lo_box_dy:
+	ld a,c
+	sub b
+	cp 16
+	call nc,lo_not_lone
+	ld l,(iy+14)			; oldx
+	ld h,(iy+15)
+	or a
+	sbc hl,de
+	jr nc,lo_box_dx			; HL = the distance
+	ld e,(iy+14)			; oldx is the first one
+	ld d,(iy+15)
+	xor a
+	sub l
+	ld l,a
+	sbc a,a
+	sub h
+	ld h,a
+lo_box_dx:
+	ld a,l
+	and 0xF0
+	or h
+	call nz,lo_not_lone
+	add hl,de			; HL = the last xpos
+lo_box_size:
+	ld (ix+0),b
+	ld a,(iy+0)			; rows
+	add a,a
+	add a,a
+	add a,a
+	dec a
+	add a,c
+	jr nc,lo_box_y1
+	ld a,0xFF
+lo_box_y1:
+	ld (ix+1),a
+	cp 200
+	call nc,lo_not_lone
+	ld a,(iy+1)			; cols
+	ld b,0
+	REPT 3
+	add a,a
+	rl b
+	ENDR
+	ld c,a
+	dec bc
+	add hl,bc			; HL = the last pixel column
+	ld bc,-320
+	add hl,bc
+	jr nc,lo_box_x
+	ld e,0				; not all on the screen: any column
+	call lo_not_lone
+	ld a,0xFF
+	jr lo_box_x1
+lo_box_x:
+	ld a,h				; HL = last - 320: + 320, >> 3
+	add a,320 / 256
+	ld h,a
+	ld a,l
+	add a,320 % 256
+	jr nc,lo_box_x0
+	inc h
+lo_box_x0:
+	srl h
+	rra
+	srl a
+	srl a
+	srl d
+	rr e
+	srl e
+	srl e
+lo_box_x1:
+	ld (ix+2),e
+	ld (ix+3),a
+	ld a,(ix+6)
+	dec a
+	call z,lo_test			; the clip rectangle, foreground cells, type
+	ld de,16
+	add ix,de
+	pop bc
+	inc c
+	pop hl
+lo_box_next:
+	dec b
+	jp nz,lo_box
+
+	;; ---- is any cell dirty? ----
+	ld a,c
+lo_scan:
+	ld (lo_boxes),a
+	ld hl,_jsp_dtt
+	ld b,25
+	xor a
+lo_scan_row:
+	REPT JSP_GEOM_DTT_ROWBYTES
+	or (hl)
+	inc l
+	ENDR
+	djnz lo_scan_row
+	ld (lo_walk),a			; not 0: the walk has cells
+	ld (lo_dirty),a
+	ld c,a
+
+	;; ---- boxes that touch each other: neither is lone ----
+	ld a,(lo_boxes)
+	or a
+	jp z,lo_end
+	ld b,a				; B = boxes left
+	ld ix,_jsp_frame_sprites
+	ld a,c
+	or a
+	jr nz,lo_draw_all		; a dirty cell: none is lone
+	dec b
+	jr z,lo_draw_all
+lo_pair_i:
+	push bc
+	push ix
+	pop iy
+lo_pair_j:
+	ld de,16
+	add iy,de
+	ld a,(iy+1)
+	cp (ix+0)
+	jr c,lo_pair_no
+	ld a,(ix+1)
+	cp (iy+0)
+	jr c,lo_pair_no
+	ld a,(iy+3)
+	cp (ix+2)
+	jr c,lo_pair_no
+	ld a,(ix+3)
+	cp (iy+2)
+	jr c,lo_pair_no
+	call lo_not_lone
+	ld a,(iy+6)
+	or a
+	jr z,lo_pair_no
+	ld (iy+6),2
+lo_pair_no:
+	djnz lo_pair_j
+	pop bc
+	ld de,16
+	add ix,de
+	djnz lo_pair_i
+
+	;; ---- draw the lone ones, mark the others ----
+lo_draw_all:
+	ld a,(lo_boxes)
+	ld b,a
+	ld ix,_jsp_frame_sprites
+lo_draw_next:
+	push bc
+	ld a,(ix+6)
+	or a
+	jr z,lo_draw_skip
+	ld l,(ix+4)
+	ld h,(ix+5)
+	push ix
+	dec a
+	jr nz,lo_draw_flush		; not lone
+	ld a,(lo_dirty)
+	or a
+	jr nz,lo_draw_flush
+	call lo_sprite
+	jr lo_draw_done
+lo_draw_flush:
+	ld a,1
+	ld (lo_walk),a
+	call _jsp_sprite_flush
+lo_draw_done:
+	pop ix
+lo_draw_skip:
+	ld de,16
+	add ix,de
+	pop bc
+	djnz lo_draw_next
+lo_end:
+	ld a,(lo_walk)
+	or a
+	ret
+
+;; a moved sprite is not lone.  In: IX -> its box.  Keeps all but A
+lo_not_lone:
+	ld a,(ix+6)
+	or a
+	ret z
+	ld (ix+6),2
+	ret
+
+;; ---- lo_test: what a box needs to be drawn here, whatever the others are.
+;; In: IX -> the box, IY = the sprite ----
+lo_test:
+	ld a,(iy+8)
+	cp _JSP_TYPE_MASK2 % 256
+	jr nz,lo_not_lone
+	ld a,(iy+9)
+	cp _JSP_TYPE_MASK2 / 256
+	jr nz,lo_not_lone
+	ld a,(ix+0)			; lines to rows: B = the first, C = the last
+	rrca
+	rrca
+	rrca
+	and 0x1F
+	ld b,a
+	ld a,(ix+1)
+	rrca
+	rrca
+	rrca
+	and 0x1F
+	ld c,a
+	ld d,(ix+2)			; D, E = the columns
+	ld e,(ix+3)
+	ld l,(iy+12)
+	ld h,(iy+13)
+	ld a,h
+	or l
+	jr z,lo_test_fg			; no clip rectangle
+	ld a,b
+	cp (hl)
+	jr c,lo_not_lone
+	ld a,(hl)
+	inc hl
+	inc hl
+	inc hl
+	add a,(hl)
+	dec a
+	cp c
+	jr c,lo_not_lone
+	dec hl
+	dec hl
+	ld a,d
+	cp (hl)
+	jr c,lo_not_lone
+	ld a,(hl)
+	inc hl
+	add a,(hl)
+	dec a
+	cp e
+	jr c,lo_not_lone
+lo_test_fg:
+	ld a,e
+	sub d
+	cp 8
+	jr nc,lo_not_lone		; more than 8 columns
+	ld l,a
+	ld a,c
+	sub b
+	inc a
+	ld c,a				; C = rows
+	ld a,b
+	add a,a
+	add a,a
+	add a,b				; row * 5
+	ld h,a
+	ld a,d
+	rrca
+	rrca
+	rrca
+	and 0x1F
+	add a,h
+	add a,_jsp_ftt % 256
+	ld h,a				; H = the low byte of the FTT byte
+	ld a,d
+	and 7
+	ld b,l				; the bits of the box in two FTT bytes: DE
+	ld de,1
+	jr lo_test_ones
+lo_test_one:
+	scf
+	rl e
+lo_test_ones:
+	dec b
+	jp p,lo_test_one
+	or a
+	jr z,lo_test_row
+	ld b,a
+lo_test_shift:
+	sla e
+	rl d
+	djnz lo_test_shift
+lo_test_row:
+	ld l,h
+	ld h,_jsp_ftt / 256
+lo_test_rows:
+	ld a,(hl)
+	and e
+	ld b,a
+	inc l
+	ld a,(hl)
+	and d
+	or b
+	jp nz,lo_not_lone
+	ld a,l
+	add a,JSP_GEOM_DTT_ROWBYTES - 1
+	ld l,a
+	dec c
+	jr nz,lo_test_rows
+	ret
+
+;; ====================================================================
+;; lo_sprite: draw a lone sprite.  In: HL = the sprite, IX -> its box
+;; ====================================================================
+lo_sprite:
+	push hl
+	pop iy
+	res 3,(iy+5)			; not moved any more
+	ld b,(iy+4)
+	ld a,b
+	sub (ix+0)
+	ld (lo_top),a			; lines of the box above the sprite
+	ld a,(iy+0)
+	add a,a
+	add a,a
+	add a,a
+	ld (lo_lines),a			; its own
+	add a,b
+	ld b,a
+	ld a,(ix+1)
+	inc a
+	sub b
+	ld (lo_bottom),a		; below it
+	ld a,(ix+1)
+	inc a
+	sub (ix+0)
+	ld (lo_all),a
+	ld a,(iy+0)			; rowstride = ( rows + 1 ) * 16
+	inc a
+	ld l,a
+	ld h,0
+	add hl,hl
+	add hl,hl
+	add hl,hl
+	add hl,hl
+	ld (lo_stride),hl
+	ld a,(iy+1)
+	ld (lo_cols),a
+	ld l,(iy+6)
+	ld h,(iy+7)
+	ld (lo_this),hl			; the graphic of its column 0
+
+	;; the kernels and what they take, by s = xpos & 7
+	ld a,(iy+2)
+	and 7
+	ld c,a				; C = s
+	and 3
+	ld b,a				; B = xrot
+	add a,a
+	add a,_jsp_rottbl / 256 - 2
+	ld d,a				; the table's page, for p = 0 .. cols - 1
+	ld e,a				; ... and for p = cols
+	ld a,0xFF
+	inc b
+	jr lo_fill_go
+lo_fill:
+	srl a
+lo_fill_go:
+	djnz lo_fill
+	ld b,a				; 0xFF >> xrot
+	cpl
+	ld l,a				; L, H = M's fill for p = 0 and for p = cols
+	ld h,b
+	ld a,c
+	ld bc,lo_kernels_0
+	or a
+	jr z,lo_phase
+	ld bc,lo_kernels_4
+	cp 4
+	jr z,lo_phase_4
+	jr nc,lo_phase_5
+	inc e				; s = 1 .. 3: the same kernel for both, with CARRY
+	ld bc,lo_kernels_1
+	jr lo_phase
+lo_phase_4:
+	ld hl,0xF00F
+	jr lo_phase
+lo_phase_5:
+	ld bc,lo_kernels_5
+	ld a,l
+	or 0x0F
+	ld l,a
+	ld a,h
+	and 0xF0
+	ld h,a
+lo_phase:
+	ld (lo_page),de
+	ld (lo_mfill),hl
+	ld (lo_kernels),bc
+
+	;; the column p of the first strip, 0 or less
+	ld l,(iy+2)
+	ld h,(iy+3)
+	srl h
+	rr l
+	srl l
+	srl l
+	ld a,(ix+2)
+	sub l
+	ld (lo_p),a
+
+	;; the first strip: the offset of its row and column, its line
+	ld a,(ix+0)
+	and 0xF8
+	ld l,a
+	ld h,0
+	add hl,hl			; row * 16
+	ld e,l
+	ld d,h
+	add hl,hl
+	add hl,hl
+	add hl,de			; row * 80
+	ld a,(ix+2)
+	add a,a
+	ld e,a
+	ld d,0
+	add hl,de
+	ld (lo_ofs),hl
+	ld a,(ix+0)
+	and 7
+	ld (lo_line),a
+	ld a,(ix+3)
+	sub (ix+2)
+	inc a
+	ld b,a				; B = strips
+lo_strip:
+	push bc
+	ld hl,(lo_ofs)			; the screen address: DE' (its tile: HL')
+	ld a,(lo_line)
+	ld c,a
+	add a,a
+	add a,a
+	add a,a
+	or h
+	or JSP_CPC_SCREEN_BASE / 256
+	ld d,a
+	ld e,l
+	push de
+	ld de,_jsp_btt			; a row of the BTT is 80 bytes too
+	add hl,de
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	ld l,c
+	ld h,0
+	add hl,de
+	push hl
+	exx
+	pop hl
+	pop de
+	exx
+	ld hl,(lo_ofs)
+	inc hl
+	inc hl
+	ld (lo_ofs),hl
+	ld hl,lo_p
+	ld a,(hl)
+	inc (hl)
+	or a
+	jp m,lo_strip_bg		; left of the sprite
+	ld hl,(lo_kernels)		; HL -> the kernel of p = 0
+	ld bc,(lo_mfill)		; C, B: M's fill
+	ld de,(lo_page)			; D, E: the page
+	jr z,lo_strip_first
+	inc hl
+	inc hl				; of the ones in the middle
+	push hl
+	ld hl,lo_cols
+	cp (hl)
+	pop hl
+	jr c,lo_strip_kernel
+	jr nz,lo_strip_bg		; right of it
+	inc hl
+	inc hl				; of p = cols
+	ld c,b
+	ld d,e
+lo_strip_first:
+lo_strip_kernel:
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a
+	ld (lo_smc_kernel+1),hl
+	ld a,h
+	or a
+	jr z,lo_strip_bg		; s = 0: p = cols shows nothing
+	ld a,c
+	ld (lo_smc_fill+1),a
+	ld a,d
+	ld (lo_smc_page+1),a
+	ld a,(lo_top)
+	or a
+	call nz,lo_bg
+	ld de,(lo_this)
+	ld ix,(lo_left)
+	ld a,(lo_p)
+	dec a
+	ld hl,lo_cols
+	cp (hl)
+	jr nz,lo_strip_go
+	ld de,(lo_left)			; p = cols: that column alone
+lo_strip_go:
+	ld a,(lo_lines)
+	srl a
+	ld iyl,a			; two lines a turn
+	jp lo_smc_fill
+lo_strip_bg:
+	ld a,(lo_all)
+	call lo_bg
+lo_strip_next:
+	ld a,(lo_p)
+	dec a
+	jp m,lo_strip_end
+	ld hl,(lo_this)
+	ld (lo_left),hl
+	ld de,(lo_stride)
+	add hl,de
+	ld (lo_this),hl
+lo_strip_end:
+	pop bc
+	dec b
+	jp nz,lo_strip
+	ret
+
+	section smc_user
+lo_smc_fill:
+	ld b,0				; patched
+lo_smc_page:
+	ld h,0				; patched
+lo_smc_kernel:
+	call 0				; patched
+	ld a,(lo_bottom)
+	or a
+	call nz,lo_bg
+	jp lo_strip_next
+
+	section code_compiler
+;; the kernels for p = 0, 0 < p < cols and p = cols, by s
+lo_kernels_0:	defw lk_n, lk_n, 0
+lo_kernels_1:	defw lk_e1, lk_e2, lk_e1
+lo_kernels_4:	defw lk_h1, lk_h2, lk_h1r
+lo_kernels_5:	defw lk_o1, lk_o2, lk_o3
+
+;; ====================================================================
+;; The kernels: a strip of sprite lines, two a turn.  In: DE = the column's
+;; (mask, graph) pairs (this; left if p = cols), IX = left (middle ones), H =
+;; the table's page, B = M's fill, IYL = turns; HL' = the tile's line, DE' =
+;; the screen.  At 4 pixels and more R is worked out with its nibbles
+;; exchanged, so the tile is exchanged too.
+;; ====================================================================
+
+	MACRO LO_SWAP
+	rrca
+	rrca
+	rrca
+	rrca
+	ENDM
+	MACRO LO_LEFT_BYTE odd
+	IF odd
+	add a,a
+	add a,a
+	add a,a
+	add a,a
+	ELSE
+	and 0xF0
+	ENDIF
+	ENDM
+
+;; ---- the next line of the strip; the alternate set is in.  From line 7 it
+;; goes on in the next row (lo_row) ----
+	MACRO LO_STEP
+	ld a,d
+	add a,8
+	ld d,a
+	IF JSP_CPC_SCREEN_BASE = 0xC000
+	call c,lo_row
+	ELSE
+	and 0x38
+	call z,lo_row
+	ENDIF
+	ENDM
+
+;; ---- A = the line's 8 pixels, to the screen: from left to right (n = 0) or
+;; back (n = 1) ----
+	MACRO LO_OUT odd, n
+	ld c,a
+	LO_LEFT_BYTE ( odd <> n )
+	ld (de),a
+	IF n
+	dec e
+	ELSE
+	inc e
+	ENDIF
+	ld a,c
+	LO_LEFT_BYTE ( odd = n )
+	ld (de),a
+	LO_STEP
+	ENDM
+
+;; ---- A = M: C' = the tile through it ----
+	MACRO LO_TILE odd
+	exx
+	IF odd
+	ld b,a
+	ld a,(hl)
+	LO_SWAP
+	and b
+	ELSE
+	and (hl)
+	ENDIF
+	inc hl
+	ld c,a
+	exx
+	ENDM
+
+;; ---- A = R of the next byte.  kind 0: s = 0; 1, 2: even, one column, two;
+;; 3, 4: s = 4, one column (this; left), 5: s = 4, two; 6, 7, 8: s > 4, this,
+;; two, left ----
+	MACRO LO_FETCH kind, ofs
+	ld a,(de)
+	inc de
+	IF kind = 1 || kind = 2 || kind >= 6
+	ld l,a
+	ld a,(hl)
+	ENDIF
+	IF kind = 2 || kind = 7
+	inc h
+	ld l,(ix+ofs)
+	or (hl)
+	dec h
+	ENDIF
+	IF kind = 7
+	xor (hl)
+	and 0xF0
+	xor (hl)
+	ENDIF
+	IF kind = 5
+	xor (ix+ofs)
+	and 0xF0
+	xor (ix+ofs)
+	ENDIF
+	IF kind = 8
+	and 0x0F
+	inc h
+	or (hl)
+	dec h
+	ENDIF
+	ENDM
+
+	MACRO LO_KERNEL kind, odd
+	LOCAL lk_turn
+lk_turn:
+	REPTI n, 0, 1
+	LO_FETCH kind, 2*n
+	IF kind = 1 || kind = 3 || kind = 4 || kind = 6 || kind = 8
+	or b
+	ENDIF
+	LO_TILE odd
+	LO_FETCH kind, 2*n+1
+	IF kind = 3 || kind = 6
+	and 0xF0
+	ENDIF
+	IF kind = 4
+	and 0x0F
+	ENDIF
+	exx
+	or c
+	LO_OUT odd, n
+	exx
+	ENDR
+	IF kind = 2 || kind = 5 || kind = 7
+	ld bc,4
+	add ix,bc
+	ENDIF
+	dec iyl
+	jp nz,lk_turn
+	ret
+	ENDM
+
+	public lk_n
+lk_n:	LO_KERNEL 0, 0
+	public lk_e1
+lk_e1:	LO_KERNEL 1, 0
+	public lk_e2
+lk_e2:	LO_KERNEL 2, 0
+	public lk_h1
+lk_h1:	LO_KERNEL 3, 1
+	public lk_h1r
+lk_h1r:	LO_KERNEL 4, 1
+	public lk_h2
+lk_h2:	LO_KERNEL 5, 1
+	public lk_o1
+lk_o1:	LO_KERNEL 6, 1
+	public lk_o2
+lk_o2:	LO_KERNEL 7, 1
+	public lk_o3
+lk_o3:	LO_KERNEL 8, 1
+
+;; ---- A lines of the strip without the sprite ----
+	public lo_bg
+lo_bg:
+	ld iyl,a
+	exx
+lo_bg_line:
+	ld a,(hl)
+	inc hl
+	LO_OUT 0, 0
+	dec e
+	dec iyl
+	jp nz,lo_bg_line
+	exx
+	ret
+
+;; ---- the first line of the next row: DE = the screen, 0x4000 past the
+;; screen's lines, in either byte of the cell; HL = its tile.  Uses A, BC ----
+	public lo_row
+lo_row:
+	ld a,e
+	add a,80
+	ld e,a
+	ld a,d
+	adc a,0xC0
+	ld d,a
+	ld h,a
+	ld a,e
+	and 0xFE
+	ld l,a
+	ld bc,_jsp_btt - JSP_CPC_SCREEN_BASE
+	add hl,bc
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a
+	ret
+
+	section bss_compiler
+lo_boxes:	ds 1
+lo_walk:	ds 1			; not 0: cells for the walk
+lo_dirty:	ds 1			; not 0: a cell was dirty at the start
+lo_top:		ds 1			; lines of the box: above the sprite,
+lo_lines:	ds 1			; its own,
+lo_bottom:	ds 1			; below it,
+lo_all:		ds 1			; all of them
+lo_line:	ds 1			; the box's first line in its cell
+lo_cols:	ds 1
+lo_p:		ds 1			; the sprite column of the next strip
+lo_stride:	ds 2
+lo_this:	ds 2			; the graphic of the strip's column
+lo_left:	ds 2			; ... and of the one on its left
+lo_ofs:		ds 2			; the next strip: row * 80 + 2 * column
+lo_page:	ds 2			; the table's page: p = cols, the others
+lo_mfill:	ds 2			; M's fill: p = 0, p = cols
+lo_kernels:	ds 2
+
+	ENDIF				; JSP_LONE_SPRITES
+	ENDIF				; JSP_TARGET_CPC

@@ -84,6 +84,9 @@ struct jsp_sprite_s {
         unsigned int initialized:1;  // bit 0 - slot is in use
         unsigned int active:1;       // bit 1 - sprite is composited each redraw
         unsigned int registered:1;   // bit 2 - sprite is present in the redraw registry
+#ifdef JSP_LONE_SPRITES
+        unsigned int moved:1;        // bit 3 - moved since it was drawn, at ( oldx, oldy )
+#endif
     } flags;		// ofs: ZX +4 / CPC +5
 
     // pointer to pixel data - can be changed at any moment (animation, etc.)
@@ -102,6 +105,12 @@ struct jsp_sprite_s {
     // clip rectangle (cell coords); NULL = no clipping.  Sprite cells outside
     // this rect are not composited (per-cell clipping, matches SP1).
     struct jsp_rect *clip;	// ofs: ZX +11 / CPC +12
+
+#ifdef JSP_LONE_SPRITES
+    // the position the sprite was last drawn at, while flags.moved is set
+    jsp_xcoord_t oldx;	// ofs: +14
+    uint8_t      oldy;	// ofs: +16
+#endif
 };
 
 void jsp_init_sprite( struct jsp_sprite_s *sp ) __z88dk_fastcall;
@@ -246,6 +255,10 @@ extern uint8_t              jsp_sprite_registry_count;
 void jsp_register_sprite( struct jsp_sprite_s *sp ) __z88dk_fastcall;
 void jsp_unregister_sprite( struct jsp_sprite_s *sp ) __z88dk_fastcall;
 void jsp_registry_reset( void );
+#ifdef JSP_LONE_SPRITES
+// mark the cells of a move that jsp_redraw has not drawn yet
+void jsp_sprite_flush( struct jsp_sprite_s *sp ) __z88dk_fastcall;
+#endif
 
 #ifdef JSP_TARGET_ZX
 

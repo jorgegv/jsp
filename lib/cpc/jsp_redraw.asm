@@ -89,6 +89,9 @@
 	extern _jsp_ftt
 	extern _jsp_btt
 	extern _jsp_frame_sprites
+	IFDEF JSP_LONE_SPRITES
+	extern lo_pass			; lib/cpc/jsp_lone.asm
+	ENDIF
 	extern rd_spr_bits		; sprite loop of a dirty byte (lib/cpc/jsp_covered.asm)
 
 	public _jsp_redraw
@@ -135,6 +138,13 @@
 ; void jsp_redraw( void );
 _jsp_redraw:
 	ld (rd_saved_ix),ix		; the pixel-cell sprite loop uses IX
+	IFDEF JSP_LONE_SPRITES
+	call lo_pass			; the sprites nothing else touches
+	jr nz,rd_begin
+	ld ix,(rd_saved_ix)		; no cell for the walk
+	ret
+rd_begin:
+	ENDIF
 	call _jsp_redraw_begin		; fill frame data, set _jsp_frame_count
 
 	;; A row without sprites runs the background loop for every dirty cell

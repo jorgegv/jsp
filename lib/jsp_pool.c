@@ -40,6 +40,9 @@ struct jsp_sprite_s *jsp_sprite_alloc( uint8_t rows, uint8_t cols ) {
             sp->flags.initialized = 1;
             sp->flags.active      = 0;
             sp->flags.registered  = 0;
+#ifdef JSP_LONE_SPRITES
+            sp->flags.moved       = 0;
+#endif
             sp->pixels            = 0;
             sp->type_ptr          = JSP_TYPE_MASK2;
             sp->color             = 0;

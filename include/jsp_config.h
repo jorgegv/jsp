@@ -44,6 +44,12 @@
     #error "JSP_MONO_PENS needs CPC_MODE1_MONO"
   #endif
 
+  // ---- JSP_LONE_SPRITES: a moved sprite that nothing else touches is drawn in
+  // one go (lib/cpc/jsp_lone.asm).  Define it for both, as JSP_MONO_PENS. ----
+  #if defined( JSP_LONE_SPRITES ) && ( !defined( CPC_MODE1_MONO ) || defined( JSP_CELL_MODEL_BYTE ) )
+    #error "JSP_LONE_SPRITES needs CPC_MODE1_MONO and pixel cells"
+  #endif
+
   // ---- CPC cell model: byte-cell (Model A) vs pixel-cell (Model B) ----
   // Select with -DJSP_CELL_MODEL_BYTE or -DJSP_CELL_MODEL_PIXEL.  The DEFAULT is
   // PIXEL-cell: the measured-faster model for Modes 0/1 (Mode 2 is identical in
