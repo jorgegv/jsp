@@ -303,7 +303,9 @@ lo_pair_no:
 	add ix,de
 	djnz lo_pair_i
 	ld hl,lg_turn			; a group: one more turn, for the pairs apart that
-	srl (hl)			; were in it only later
+	ld a,(hl)			; were in it only later
+	srl a
+	ld (hl),a
 	jr nz,lo_pairs
 	call c,lg_group
 
