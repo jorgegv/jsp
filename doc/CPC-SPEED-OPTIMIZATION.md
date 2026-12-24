@@ -2836,7 +2836,25 @@ NOPs per step, as in the table above (`LONE=1` turns the option on):
   drawn.  A clip rectangle changed in place applies to a move already made.
 - The graphics need the blank lines above and below that the format asks for
   (`doc/CPC-ASSETS-FORMAT.md`).
-- Not with `JSP_MONO_PENS` yet.
 
-Checks: `make cpc-stress CONFIGS=1_mono:pixel LONE=1` (and `cpc-stress-layouts`),
-against a trail of its own, as fewer lines are written.
+**With `JSP_MONO_PENS`** the strips are the same, and their kernels put the
+graph in the two planes of the sprite's pen, which is patched in them
+(`LO_PEN`).  The one-column kernels and the rare ones do a line a turn, and so do
+the kernels of the cells, for size.  `MODE=1_mono_pens`, `-DBENCH_PENS`:
+
+| Sprites                 | without | with   |        |
+|-------------------------|--------:|-------:|-------:|
+| 2 MASK2                 |  19,731 | 12,977 |  -34 % |
+| 3 MASK2                 |  30,533 | 20,225 |  -34 % |
+| 3 MASK2, pair           |  36,876 | 35,839 |   -3 % |
+| 4 MASK2                 |  40,706 | 27,567 |  -32 % |
+| 4 MASK2, pair           |  46,980 | 43,102 |   -8 % |
+| 5 MASK2                 |  50,603 | 36,335 |  -28 % |
+| 4 LOAD1                 |  62,856 | 66,180 |   +5 % |
+| Full screen (T-states)  | 813,562 | 987,431 | +21 % |
+| `lib/cpc`, bytes        |   3,065 |  4,559 | +1,494 |
+
+Checks: `make cpc-stress CONFIGS=1_mono:pixel LONE=1` (and `1_mono_pens:pixel`;
+`cpc-stress-layouts` too), against trails of their own, as fewer lines are
+written.  `make cpc-oracle CONFIGS=1_mono:pixel LONE=1` and `make cpc-pens-check
+LONE=1` check the walk alone: no sprite of theirs is marked as moved.

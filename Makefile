@@ -622,7 +622,7 @@ CPC_EXTRA_CFLAGS ?=
 
 # MODE=1_mono_pens: 1_mono with sprites in pen 1, 2 or 3 (JSP_MONO_PENS).
 CPC_CFLAGS	+= $(if $(filter 1_mono_pens,$(MODE)),-DJSP_MONO_PENS -Ca-DJSP_MONO_PENS)
-# LONE=1: with JSP_LONE_SPRITES (1_mono, pixel cells).
+# LONE=1: with JSP_LONE_SPRITES (1_mono and 1_mono_pens, pixel cells).
 CPC_CFLAGS	+= $(if $(LONE),-DJSP_LONE_SPRITES -Ca-DJSP_LONE_SPRITES)
 
 # Cell model (CPC): "pixel" (DEFAULT) or "byte"; see doc/CPC-TILE-SIZE-DESIGN.md.
