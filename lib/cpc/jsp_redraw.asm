@@ -587,6 +587,26 @@ rd_bg_cell:
 
 	IFDEF CPC_MODE1_MONO
 	;; unrolled (X5): the line step is + 0x800 (ld a,h / add a,8 / ld h,a)
+	IFDEF JSP_LONE_SPRITES
+rd_bg_line:				; looped, to be shorter
+	ld a,(de)
+	and 0xF0
+	ld (hl),a
+	inc l
+	ld a,(de)
+	inc de
+	add a,a
+	add a,a
+	add a,a
+	add a,a
+	ld (hl),a
+	dec l
+	ld a,h
+	add a,8
+	ld h,a				; next pixel line: + 0x800
+	and 0x38
+	jr nz,rd_bg_line
+	ELSE
 	IFDEF JSP_CELL_MODEL_PIXEL
 	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7	; 2 byte columns: the tile's two halves
 	ld a,(de)
@@ -638,6 +658,7 @@ rd_bg_mono_odd:
 	ENDIF
 	ENDR
 	ENDIF
+	ENDIF				; JSP_LONE_SPRITES
 	ELSE
 	;; unrolled (X4): 8 lines per byte column; in the pixel model the line
 	;; step is ADD HL,BC with BC = 0x800, and line 7 goes back to line 0
