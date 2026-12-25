@@ -80,6 +80,23 @@ sprites about twice as long, so use MASK2. With byte cells
 long. The library is about 2 KB smaller. Figures: `CPC-SPEED-OPTIMIZATION.md`,
 "Coloured MONO sprites".
 
+**Three colours a sprite.** Add `-DJSP_MONO_SECOND_PEN -Ca-DJSP_MONO_SECOND_PEN`
+to `JSP_MONO_PENS` (it is an error without it) to give the MASK2 sprites a second
+pen, one for all of them. A pixel with its mask bit 1 is transparent if its graph
+bit is 0 and, with the option, in the second pen if it is 1; with mask bit 0 it is
+pen 0 or the sprite's pen, as always. So the art rule is: black, the sprite's pen
+and the second pen, in any pixel. LOAD1 sprites do not have it.
+
+`jsp_mono_second_pen`, a byte, is the second pen, 0 to 3; it is 1 at the start.
+The library only reads it when it draws a sprite: a change shows in each sprite
+when its cells are next redrawn. To see it at once, call `jsp_move_sprite()` for
+every active sprite with the place where it is, and then `jsp_redraw()`.
+
+Art made for MASK2 with both bits 1 in some pixels, which are drawn in the sprite's
+pen without the option, changes colour with it: look for them before you turn it on.
+It costs about 100 bytes and 1 to 5 % of the time of a redraw. Figures:
+`CPC-SPEED-OPTIMIZATION.md`, "A second pen".
+
 **Lone MONO sprites.** Add `-DJSP_LONE_SPRITES -Ca-DJSP_LONE_SPRITES` to
 `CPC_MODE1_MONO` with pixel cells to draw a moving MASK2 sprite in one go: about a
 third less time for a redraw, a fifth less for two that touch. It costs about

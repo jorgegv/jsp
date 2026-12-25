@@ -831,6 +831,8 @@ cpc-tests:
 	@$(MAKE) cpc-rect-equiv
 	@echo "== CPC: MONO sprites in pens 1 to 3 =="
 	@$(MAKE) cpc-pens-check
+	@$(MAKE) cpc-pens-check SECOND=1
+	@$(MAKE) cpc-pens-check SECOND=1 LONE=1
 	@echo "CPC tests complete."
 
 ## --- CPC maintenance / measurement targets -----------------------------------

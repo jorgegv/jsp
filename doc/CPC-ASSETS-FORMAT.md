@@ -302,7 +302,8 @@ pen 1 = set / pen 0 = clear; one 8-pixel source byte writes two Mode-1 screen
 bytes, since Mode 1 = 4 px/byte). The conversion lives in the kernel, never in
 the stored asset.  With `JSP_MONO_PENS` a sprite's set pixels are drawn in its
 own pen, 1, 2 or 3 (`jsp_sprite_set_color()`), from the same assets; a set tile
-pixel is always pen 1.
+pixel is always pen 1.  With `JSP_MONO_SECOND_PEN` a MASK2 pixel set in the mask and
+in the graph is in a second pen (`doc/CPC-USAGE.md` §3).
 
 **DECIDED (Phase 6.1), superseded by stage C5 (X5,
 `doc/CPC-SPEED-OPTIMIZATION.md`).**  Phase 6.1 reused the Mode-1 nibble

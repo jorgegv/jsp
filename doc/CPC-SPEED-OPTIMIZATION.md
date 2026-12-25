@@ -2792,6 +2792,31 @@ Checks: `make cpc-pens-check` (every pixel against a model in Python;
 `PENS_OPTS=--mutants`, planted bugs) and `cpc-stress` / `cpc-stress-layouts` with
 `1_mono_pens`.
 
+### A second pen (`JSP_MONO_SECOND_PEN`)
+
+One pen for all the sprites, for the pixels of a MASK2 sprite with mask 1 and graph
+1.  In each plane, with A the bit of the sprite's pen and B that of the second,
+`P = P | g`, and then `& M, | g` (A and B), `& M, ^ g` (only A), `& M` (only B) or
+`^ g, & M` (none).  Every kernel does the same work for all the pens: two
+instructions a plane, patched when the pens are not those of the last sprite drawn.
+Without the option the library is the one it was, byte for byte.
+
+NOPs per step, `MODE=1_mono_pens MASK2=1 SECOND=1`, `-DBENCH_PENS`; the art has no
+pixel in the second pen, which makes no difference to the time:
+
+| Sprites       | pens   | second pen |        | `LONE=1` | `LONE=1`, second pen |        |
+|---------------|-------:|-----------:|-------:|---------:|---------------------:|-------:|
+| 1 MASK2       | 10,143 |     10,544 | +4.0 % |    6,842 |                6,937 | +1.4 % |
+| 4 MASK2       | 40,706 |     42,691 | +4.9 % |   27,539 |               28,119 | +2.1 % |
+| 4 MASK2, pair | 46,980 |     48,892 | +4.1 % |   35,935 |               36,278 | +1.0 % |
+| program, bytes |        |            |    +96 |          |                      |   +121 |
+
+Checks: `make cpc-pens-check SECOND=1` (and `LONE=1`; `PENS_OPTS=--mutants`), every
+pixel against the model, which changes the second pen, 0 to 3, between the redraws.
+`cpc-stress SECOND=1` fails at its first step, and has to: its random MASK2 art has
+pixels with both bits 1. With those cleared, its trails are the same with the option
+and without it.
+
 ### Lone MONO sprites (`JSP_LONE_SPRITES`)
 
 An option of `CPC_MODE1_MONO` with pixel cells (`lib/cpc/jsp_lone.asm`): a

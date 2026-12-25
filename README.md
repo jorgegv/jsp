@@ -342,7 +342,8 @@ Under `z88dk-ticks` (a headless Z80 simulator, no emulator):
 - `cpc-oracle` / `cpc-oracle-mutants` — the redraw of `lib/cpc` against an older
   revision's, and the check that the oracle catches planted bugs;
 - `cpc-pens-check` — MONO sprites in pens 1 to 3 (`JSP_MONO_PENS`), every pixel
-  against a model in Python (`cpc-tests` runs it too).
+  against a model in Python (`cpc-tests` runs it too); `SECOND=1`: with the second
+  pen (`JSP_MONO_SECOND_PEN`).
 
 Further measurement targets: `cpc-perf-matrix` (wall-clock redraw timing) and
 `cpc-cell-model-archive` (rebuild the committed cell-model `.dsk` archive).
