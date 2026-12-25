@@ -248,13 +248,26 @@ def moved(pair, kind, seed, it, mode, rounds=6):
     model = Model(img)
     rng = random.Random('%d/%d/%s/moved/%s' % (seed, it, kind, c.token))
     sc = gen.make(c, img, pair.base, rng.getrandbits(32), kind)
-    sprites = pair.lone_sprites(rng, sc)
-    if rng.random() < 0.8:                                      # few sprites, no foreground: most are drawn without the walk
+    # a tall sprite, two on its side and, between them, a fourth that touches none and stands still
+    ring = rng.sample([(4, 1, 4, 0), (1, 3, 8, 0), (1, 3, 8, 24)], 3) if len(sc.sprites) > 3 and rng.random() < 0.1 else None
+    if ring:
+        ring.insert(rng.randint(0, 3), (1, 1, 16, 12))
+    sprites = pair.lone_sprites(rng, sc, [r[:2] for r in ring] if ring else None)
+    if ring:
+        x, y = 8 * rng.randint(1, 30), rng.randint(1, 160)
+        for sp, r in zip(sprites, ring):
+            sc.put16(sp + 2, x + r[2])
+            sc.mem[sp + 4], sc.mem[sp + 5] = y + r[3], 0x07
+            sc.put16(sp + 12, 0)
+        sc.mem[c.ftt_addr:c.ftt_addr + c.dtt_bytes] = bytes(c.dtt_bytes)
+    elif rng.random() < 0.8:                                      # few sprites, no foreground: most are drawn without the walk
         sprites = sprites[:rng.randint(1, 3)]
         sc.mem[sc.regcount] = len(sprites)
         sc.mem[c.ftt_addr:c.ftt_addr + c.dtt_bytes] = bytes(c.dtt_bytes)
     pair_d = 0
-    if len(sprites) > 1 and rng.random() < 0.7:                 # a group
+    if ring:
+        pass
+    elif len(sprites) > 1 and rng.random() < 0.7:                 # a group
         pair.touch(rng, sc, sprites)
         if rng.random() < 0.2:                                  # a foreground cell in it
             x, y = (w16(sc.mem, sprites[0] + 2) >> 3) + 1, (sc.mem[sprites[0] + 4] >> 3) + 1
@@ -283,11 +296,14 @@ def moved(pair, kind, seed, it, mode, rounds=6):
         moves = 0
         for sp in sprites if k else []:
             together = k == 1 and pair_d
-            if not together and rng.random() < 0.25:
+            inring = k == 1 and ring and ring[sprites.index(sp)]
+            if inring and inring[2] == 16 or not (together or inring) and rng.random() < 0.25:
                 continue
             if rng.random() < 0.3 and mode != '1':
                 m[sp + 10] = rng.randint(0, 255)
             to = (w16(m, sp + 2) + sign * pair_d, m[sp + 4] + sign * pair_d) if together else pair.lone_move(rng, m, sp)
+            if inring:
+                to = w16(m, sp + 2) + rng.randint(-1, 1), m[sp + 4] + rng.randint(-1, 1)
             m = pair.run_move(img, m, sp, *to)
             moves += m[sp + 5] & 3 == 3
         whole = bytearray(m)
