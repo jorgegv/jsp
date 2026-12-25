@@ -2795,15 +2795,24 @@ Checks: `make cpc-pens-check` (every pixel against a model in Python;
 ### Lone MONO sprites (`JSP_LONE_SPRITES`)
 
 An option of `CPC_MODE1_MONO` with pixel cells (`lib/cpc/jsp_lone.asm`): a
-sprite that moved and that nothing else touches is drawn in one go, in strips
-one cell wide, only the lines of its old and new positions, each byte written
-once with its final value.  `jsp_move_sprite()` marks no cells: it keeps the
+sprite that moved is drawn in one go, in strips one cell wide, only the lines of
+its old and new positions, each byte written once with its final value; sprites
+that touch each other are drawn together.  `jsp_move_sprite()` marks no cells: it keeps the
 position the sprite was drawn at, and `jsp_redraw()` decides.  A sprite is lone
 if no cell is dirty when the redraw starts, no other active sprite touches its
 lines and cell columns, and it is MASK2, on the screen, inside its clip
 rectangle, over no foreground cell, 8 cells wide at most, and moved less than 16
 pixels in x and y.  The others are marked and drawn by the walk, as without the
 option.
+
+**Sprites that touch.**  All the sprites whose boxes touch another one are one
+group (`lg_group`).  Each of its strips is composited in a buffer of 64 lines, the
+tiles and then the sprites in registry order, and copied to the screen.  A strip
+where no sprite moved is right as it is and is left out; in the others the sprites
+that did not move are drawn too.  The whole group goes to the walk if one of its
+sprites fails a test above other than the touching, if two of them share a cell
+column but do not touch each other (the gap between may hold another sprite), or
+if a strip is over 64 lines.
 
 **Why it pays when T16 did not.**  T16 kept the kernels and the whole cells, and
 saved only the walk's work per row.  A MONO kernel makes two screen bytes from
@@ -2816,17 +2825,21 @@ NOPs per step, as in the table above (`LONE=1` turns the option on):
 
 | Sprites                 | without | with   |        |
 |-------------------------|--------:|-------:|-------:|
-| 2 MASK2                 |  18,156 | 11,581 |  -36 % |
-| 3 MASK2                 |  28,334 | 18,143 |  -36 % |
-| 3 MASK2, pair           |  33,541 | 33,026 |   -2 % |
-| 4 MASK2                 |  37,789 | 24,815 |  -34 % |
-| 4 MASK2, pair           |  42,965 | 39,630 |   -8 % |
-| 5 MASK2                 |  46,789 | 32,883 |  -30 % |
-| 5, MASK2 and LOAD1      |  39,620 | 39,101 |   -1 % |
-| 4 LOAD1                 |  28,986 | 34,681 |  +20 % |
+| 2 MASK2                 |  18,156 | 11,729 |  -35 % |
+| 2 MASK2, pair           |  23,348 | 18,716 |  -20 % |
+| 3 MASK2                 |  28,334 | 18,116 |  -36 % |
+| 3 MASK2, pair           |  33,541 | 25,168 |  -25 % |
+| 4 MASK2                 |  37,789 | 24,512 |  -35 % |
+| 4 MASK2, pair           |  42,965 | 31,845 |  -26 % |
+| 5 MASK2                 |  46,789 | 32,093 |  -31 % |
+| 5, MASK2 and LOAD1      |  39,620 | 39,666 |    0 % |
+| 4 LOAD1                 |  28,986 | 34,815 |  +20 % |
 | Full screen (T-states)  | 813,562 | 987,431 | +21 % |
-| `lib/cpc`, bytes        |   5,087 |  6,003 |   +916 |
+| `lib/cpc`, bytes        |   5,087 |  6,596 | +1,509 |
 
+- The group is 523 bytes of code (554 with `JSP_MONO_PENS`) and 70 bytes of
+  variables (134), the buffer in them.  Before it, the pairs took 33,026 and
+  39,630 NOPs: a sprite that touched another one was left to the walk.
 - To make room, the kernels of the cells and of the background tiles are looped
   with the option: that is what LOAD1 sprites and the full screen pay.
 - Three bytes more in each sprite, `oldx` and `oldy`.
@@ -2846,18 +2859,20 @@ the kernels of the cells, for size.  `MODE=1_mono_pens`, `-DBENCH_PENS`:
 
 | Sprites                 | without | with   |        |
 |-------------------------|--------:|-------:|-------:|
-| 2 MASK2                 |  19,731 | 12,977 |  -34 % |
-| 3 MASK2                 |  30,533 | 20,225 |  -34 % |
-| 3 MASK2, pair           |  36,876 | 35,839 |   -3 % |
-| 4 MASK2                 |  40,706 | 27,567 |  -32 % |
-| 4 MASK2, pair           |  46,980 | 43,102 |   -8 % |
-| 5 MASK2                 |  50,603 | 36,335 |  -28 % |
-| 4 LOAD1                 |  62,856 | 66,180 |   +5 % |
+| 2 MASK2                 |  19,731 | 13,198 |  -33 % |
+| 2 MASK2, pair           |  26,110 | 21,418 |  -18 % |
+| 3 MASK2                 |  30,533 | 20,345 |  -33 % |
+| 3 MASK2, pair           |  36,876 | 28,560 |  -23 % |
+| 4 MASK2                 |  40,706 | 27,539 |  -32 % |
+| 4 MASK2, pair           |  46,980 | 35,935 |  -24 % |
+| 5 MASK2                 |  50,603 | 36,082 |  -29 % |
+| 4 LOAD1                 |  62,856 | 66,316 |   +6 % |
 | Full screen (T-states)  | 813,562 | 987,431 | +21 % |
-| `lib/cpc`, bytes        |   3,065 |  4,561 | +1,496 |
+| `lib/cpc`, bytes        |   3,065 |  5,249 | +2,184 |
 
 Checks: `make cpc-stress CONFIGS=1_mono:pixel LONE=1` (and `1_mono_pens:pixel`;
 `cpc-stress-layouts` too), against trails of their own, as fewer lines are
 written; `make cpc-oracle CONFIGS=1_mono:pixel LONE=1`, screens equal to the
 library's without the option; `make cpc-pens-check LONE=1`, every pixel of
-moved sprites in pens against the model (`PENS_OPTS=--mutants`, planted bugs).
+moved sprites in pens, alone and in groups, against the model
+(`PENS_OPTS=--mutants`, planted bugs).

@@ -30,6 +30,7 @@ MUTANTS in a copy of the sources instead (LONE_MUTANTS with --lone, by the moved
 sprites); every one must be caught.
 """
 import argparse
+import collections
 import os
 import random
 import re
@@ -89,10 +90,32 @@ LONE_MUTANTS = [
     ('pen-kept', 'jsp_lone.asm', r'jr z,lo_pen_done', r'jr lo_pen_done'),
     # the test of two sprites that touch: left out, or one line or column short
     ('pair-none', 'jsp_lone.asm', r'lo_pair_i:\n', r'lo_pair_i:\n\tjp lo_draw_all\n')] + [
-    ('pair-' + k, 'jsp_lone.asm', r'cp \(%s\)\n\tjr c,lo_pair_no' % o, 'cp (%s)\n\tjr z,lo_pair_no\n\tjr c,lo_pair_no' % o.replace('\\', ''))
-        for k, o in (('line-1', r'ix\+0'), ('line-2', r'iy\+0'), ('col-1', r'ix\+2'), ('col-2', r'iy\+2'))]
+    ('pair-' + k, 'jsp_lone.asm', r'cp \(%s\)\n\tjr c,(lo_pair_\w+)' % o, r'cp (%s)\n\tjr z,\1\n\tjr c,\1' % o.replace('\\', ''))
+        for k, o in (('line-1', r'ix\+0'), ('line-2', r'iy\+0'), ('col-1', r'ix\+2'), ('col-2', r'iy\+2'))] + [
+    # the group: what is in it and what it needs
+    ('group-gap', 'jsp_lone.asm', r'\tcall nz,lo_not_lone\n(lo_pair_no:)', r'\1'),
+    ('group-again', 'jsp_lone.asm', r'\tjr nz,lo_pairs\n', '\tscf\n'),
+    ('group-test', 'jsp_lone.asm', r'\tcall z,lo_test(\t+; \(the moved)', r'\1'),
+    ('group-undo', 'jsp_lone.asm', r'\tjp c,lg_undo\n', ''),
+    ('group-limit', 'jsp_lone.asm', r'cp LG_LINES\n', r'cp 200\n'),
+    ('group-extent', 'jsp_lone.asm', r'(ld hl,lg_moved\n\tld a,\(ix\+0\)\n\tld c,\(ix\+)1', r'\g<1>0'),
+    ('group-cols', 'jsp_lone.asm', r'(ld a,\(ix\+2\)\n\tld c,\(ix\+)3(\)\nlg_add)', r'\g<1>2\2'),
+    ('group-still', 'jsp_lone.asm', r'\tor \(hl\)\n(\tld \(hl\),a\n\tinc hl\n\tld a,b\n)', r'\1'),
+    ('group-order', 'jsp_lone.asm', r'(?s)ld ix,_jsp_frame_sprites\nlg_each_box:(.*?)ld de,16\n', 'ld l,a\n\tld h,0\n' + 4 * '\tadd hl,hl\n' +
+        r'\tld de,_jsp_frame_sprites - 16\n\tadd hl,de\n\tpush hl\n\tpop ix\nlg_each_box:\1ld de,-16\n'),
+    # its strips
+    ('strip-row', 'jsp_lone.asm', r'call c,lo_row_screen', 'nop'),
+    ('strip-plane2', 'jsp_lone.asm', r'\tld \(hl\),0\n', ''),
+    ('strip-left', 'jsp_lone.asm', r'\tld ix,lg_clear\n', ''),
+    ('strip-this', 'jsp_lone.asm', r'jr nz,lg_this', 'jr lg_this'),
+    ('strip-half', 'jsp_lone.asm', r'jr nz,lg_half', 'jr lg_half'),
+    ('strip-rot', 'jsp_lone.asm', r'\tjr z,lg_rot\n', ''),
+    ('strip-pen', 'jsp_lone.asm', r'\tld \(lg_p\),hl\n', ''),
+    ('strip-pen-1', 'jsp_lone.asm', r'\tcpl(\t+; \(a pixel)', r'\tld a,c\1')]
 LEFT = '\n'.join(['\tpush af', '\tex de,hl', '\txor (hl)', '\tand 0xF0', '\txor (hl)', '\tld (hl),a', '\tex de,hl', '\tpop af', ''])
 LONE_MUTANTS = [(n, f, a, b.replace('LEFT', LEFT)) for n, f, a, b in LONE_MUTANTS]
+
+GROUPS = collections.Counter()      # redraws without the cell walk by the number of sprites in the group
 
 
 def s8(v):
@@ -226,13 +249,32 @@ def moved(pair, kind, seed, it, mode, rounds=6):
     model = Model(img)
     rng = random.Random('%d/%d/%s/moved/%s' % (seed, it, kind, c.token))
     sc = gen.make(c, img, pair.base, rng.getrandbits(32), kind)
-    sprites = pair.lone_sprites(rng, sc)
-    if rng.random() < 0.7:                                      # few sprites, no foreground: most are alone
-        sprites = sprites[:rng.randint(1, 2)]
+    # a tall sprite, two on its side and, between them, a fourth that touches none and stands still
+    ring = rng.sample([(4, 1, 4, 0), (1, 3, 8, 0), (1, 3, 8, 24)], 3) if len(sc.sprites) > 3 and rng.random() < 0.1 else None
+    if ring:
+        ring.insert(rng.randint(0, 3), (1, 1, 16, 12))
+    sprites = pair.lone_sprites(rng, sc, [r[:2] for r in ring] if ring else None)
+    if ring:
+        x, y = 8 * rng.randint(1, 30), rng.randint(1, 160)
+        for sp, r in zip(sprites, ring):
+            sc.put16(sp + 2, x + r[2])
+            sc.mem[sp + 4], sc.mem[sp + 5] = y + r[3], 0x07
+            sc.put16(sp + 12, 0)
+        sc.mem[c.ftt_addr:c.ftt_addr + c.dtt_bytes] = bytes(c.dtt_bytes)
+    elif rng.random() < 0.8:                                      # few sprites, no foreground: most are drawn without the walk
+        sprites = sprites[:rng.randint(1, 3)]
         sc.mem[sc.regcount] = len(sprites)
         sc.mem[c.ftt_addr:c.ftt_addr + c.dtt_bytes] = bytes(c.dtt_bytes)
     pair_d = 0
-    if len(sprites) == 2 and all(w16(sc.mem, sp + 8) == sc.tmask for sp in sprites):    # two alone, moved so that their boxes share one line or column
+    if ring:
+        pass
+    elif len(sprites) > 1 and rng.random() < 0.7:                 # a group
+        pair.touch(rng, sc, sprites)
+        if rng.random() < 0.2:                                  # a foreground cell in it
+            x, y = (w16(sc.mem, sprites[0] + 2) >> 3) + 1, (sc.mem[sprites[0] + 4] >> 3) + 1
+            if x < 40 and y < 25:
+                sc.mem[c.ftt_addr + y * c.rowbytes + (x >> 3)] |= 1 << (x & 7)
+    elif len(sprites) == 2 and all(w16(sc.mem, sp + 8) == sc.tmask for sp in sprites):  # two alone, moved so that their boxes share one line or column
         pair_d, sign = rng.randint(1, 4), rng.choice((1, -1))
         a, b = rng.sample(sprites, 2)
         for sp in a, b:
@@ -255,11 +297,14 @@ def moved(pair, kind, seed, it, mode, rounds=6):
         moves = 0
         for sp in sprites if k else []:
             together = k == 1 and pair_d
-            if not together and rng.random() < 0.25:
+            inring = k == 1 and ring and ring[sprites.index(sp)]
+            if inring and inring[2] == 16 or not (together or inring) and rng.random() < 0.25:
                 continue
             if rng.random() < 0.3 and mode != '1':
                 m[sp + 10] = rng.randint(0, 255)
             to = (w16(m, sp + 2) + sign * pair_d, m[sp + 4] + sign * pair_d) if together else pair.lone_move(rng, m, sp)
+            if inring:
+                to = w16(m, sp + 2) + rng.randint(-1, 1), m[sp + 4] + rng.randint(-1, 1)
             m = pair.run_move(img, m, sp, *to)
             moves += m[sp + 5] & 3 == 3
         whole = bytearray(m)
@@ -277,7 +322,10 @@ def moved(pair, kind, seed, it, mode, rounds=6):
                 sum(p != q for p, q in zip(got, want)), SCREEN + a, got[a], want[a]))
         if any(after[c.dtt_addr:c.dtt_addr + c.dtt_bytes]):
             why.append('DTT not clean')
-        after_move, no_walk = after_move + (moves > 0), no_walk + (moves > 0 and not after[s['lo_walk']])
+        alone = moves > 0 and not after[s['lo_walk']]
+        after_move, no_walk = after_move + (moves > 0), no_walk + alone
+        if alone:                                               # the sprites in a group (box + 6, bit 2), if any
+            GROUPS[sum(after[s['_jsp_frame_sprites'] + 16 * i + 6] >> 2 & 1 for i in range(after[s['lo_boxes']]))] += 1
         if why:
             return ['round %d' % k] + why, after_move, no_walk
         m = bytearray(after)
@@ -362,9 +410,9 @@ def main():
                 cfg, a.pens, ' (option off)' if a.no_option else '', ' LONE' if a.lone else '', n, fails, cells, pens, '\n  ' + first if fails else ''))
             if a.lone:
                 n, fails, first, moves, alone = check(a, a.src, cfg, 'run', run=moved, kinds=LONE_KINDS, count=4 * a.n)
-                bad += fails or not alone
-                print('PENS %-13s pens %s%s LONE: %d chains of 5 moves, %d mismatches; redraws after a move %d, without the cell walk %d%s' % (
-                    cfg, a.pens, ' (option off)' if a.no_option else '', n, fails, moves, alone, '\n  ' + first if fails else ''))
+                bad += fails or not (alone and GROUPS[2] and GROUPS[3])
+                print('PENS %-13s pens %s%s LONE: %d chains of 5 moves, %d mismatches; redraws after a move %d, without the cell walk %d (in groups of 2: %d, of 3: %d, of 4 or 5: %d)%s' % (
+                    cfg, a.pens, ' (option off)' if a.no_option else '', n, fails, moves, alone, GROUPS[2], GROUPS[3], GROUPS[4] + GROUPS[5], '\n  ' + first if fails else ''))
             sys.stdout.flush()
     print('PENS: %s (%.0f s)' % ('FAIL' if bad else 'PASS', time.time() - t0))
     sys.exit(1 if bad else 0)

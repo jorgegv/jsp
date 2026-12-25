@@ -81,9 +81,9 @@ long. The library is about 2 KB smaller. Figures: `CPC-SPEED-OPTIMIZATION.md`,
 "Coloured MONO sprites".
 
 **Lone MONO sprites.** Add `-DJSP_LONE_SPRITES -Ca-DJSP_LONE_SPRITES` to
-`CPC_MODE1_MONO` with pixel cells to draw a moving MASK2 sprite that touches
-nothing else in one go: about a third less time for a redraw. It costs about 1 KB,
-1.5 KB with `JSP_MONO_PENS`. LOAD1 sprites take 20 % longer (5 % with
+`CPC_MODE1_MONO` with pixel cells to draw a moving MASK2 sprite in one go: about a
+third less time for a redraw, a fifth less for two that touch. It costs about
+1.5 KB, 2.2 KB with `JSP_MONO_PENS`. LOAD1 sprites take 20 % longer (6 % with
 `JSP_MONO_PENS`), a redraw of the full screen 21 % (43 ms). A move is drawn by
 the next `jsp_redraw()`, as always; only the cells are marked later, so do not
 read the dirty table after a move, nor `jsp_frame_sprites` after a redraw

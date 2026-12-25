@@ -44,8 +44,8 @@
     #error "JSP_MONO_PENS needs CPC_MODE1_MONO"
   #endif
 
-  // ---- JSP_LONE_SPRITES: a moved sprite that nothing else touches is drawn in
-  // one go (lib/cpc/jsp_lone.asm).  Define it for both, as JSP_MONO_PENS. ----
+  // ---- JSP_LONE_SPRITES: a moved sprite is drawn in one go, and so are those that
+  // touch each other (lib/cpc/jsp_lone.asm).  Define it for both, as JSP_MONO_PENS. ----
   #if defined( JSP_LONE_SPRITES ) && ( !defined( CPC_MODE1_MONO ) || defined( JSP_CELL_MODEL_BYTE ) )
     #error "JSP_LONE_SPRITES needs CPC_MODE1_MONO and pixel cells"
   #endif

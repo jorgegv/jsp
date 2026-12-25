@@ -249,15 +249,18 @@ class Pair:
             if shorten:
                 m[sc.regcount] = m[sc.regcount] // 2
 
-    def lone_sprites(self, rng, sc):
+    def lone_sprites(self, rng, sc, sizes=None):
         """a few small sprites, with the blank lines above and below that the
-        format asks for, their graphics apart, and every cell dirty"""
+        format asks for, their graphics apart, and every cell dirty; `sizes`: MASK2,
+        of these rows and columns"""
         c, m = self.cfg, sc.mem
-        sprites = sc.sprites[:5]
+        sprites = sc.sprites[:len(sizes) if sizes else 5]
         m[sc.regcount] = len(sprites)
         p = cpco.DATA_LO + rng.randint(0, 255)
-        for sp in sprites:
+        for i, sp in enumerate(sprites):
             rows, cols, mask = rng.randint(1, 4), rng.randint(1, 5), rng.random() < 0.85
+            if sizes:
+                rows, cols, mask = sizes[i] + (True,)
             m[sp], m[sp + 1], m[sp + 5] = rows, cols, 0x07 if rng.random() < 0.9 else 0x05
             sc.put16(sp + 8, sc.tmask if mask else sc.tload)
             clip = w16(m, sp + 12)
@@ -275,6 +278,27 @@ class Pair:
         for i in range(c.dtt_bytes):
             m[c.dtt_addr + i] = sc.valid_mask(i)
         return sprites
+
+    def touch(self, rng, sc, sprites):
+        """the sprites in a group: each one on, beside, above or below one before it"""
+        m, put = sc.mem, []
+        for sp in sprites:
+            rows, cols = m[sp], m[sp + 1]
+            if put:
+                x, y, r, c = rng.choice(put)
+                x += rng.randint(-8 * cols - 1, 8 * c + 1) if rng.random() < 0.6 else rng.randint(-4, 4)
+                y += rng.randint(-8 * rows - 1, 8 * r + 1)
+            else:
+                x, y = rng.randint(0, 300), rng.randint(0, 180)
+            x, y = max(0, min(x, 319)), max(0, min(y, 199))
+            put.append((x, y, rows, cols))
+            sc.put16(sp + 2, x)
+            m[sp + 4], m[sp + 5] = y, 0x07
+            clip = w16(m, sp + 12)
+            if clip and rng.random() < 0.7:
+                sc.put16(sp + 12, 0)
+            elif clip:
+                m[clip:clip + 4] = bytes(sc.gen_clip_edges(sc.footprint(x, y, rows, cols)))
 
     def lone_move(self, rng, m, sp):
         """where to move sprite sp from its place in m"""
@@ -296,6 +320,8 @@ class Pair:
         though NEW writes fewer lines."""
         c, so, sn = self.cfg, self.old.syms, self.new.syms
         sprites = self.lone_sprites(rng, sc)
+        if rng.random() < 0.5:
+            self.touch(rng, sc, sprites[:rng.randint(2, 4)])
         ob, nb = cpco.with_code(sc.mem, self.old), cpco.with_code(sc.mem, self.new)
         why, depth, t_old, t_new, rounds = [], 0, 0, 0, 5
         for k in range(rounds):
