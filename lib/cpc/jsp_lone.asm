@@ -124,7 +124,7 @@ lo_box:
 	ld (ix+6),0
 	bit 3,(iy+5)
 	jr z,lo_box_size
-	ld (ix+6),1
+	inc (ix+6)
 	ld a,(iy+16)			; oldy
 	cp b
 	jr nc,lo_box_y
@@ -1275,19 +1275,21 @@ lg_each:
 	ld b,a
 	ld ix,_jsp_frame_sprites
 lg_each_box:
+	bit 2,(ix+6)
+	jr z,lg_each_next
 	push bc
 	push ix
 	ld l,(ix+4)
 	ld h,(ix+5)
 	push hl
 	pop iy
-	bit 2,(ix+6)
 lg_smc_each:
-	call nz,0			; patched
+	call 0				; patched
 	pop ix
+	pop bc
+lg_each_next:
 	ld de,16
 	add ix,de
-	pop bc
 	djnz lg_each_box
 	ret
 
