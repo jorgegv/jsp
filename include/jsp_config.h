@@ -44,6 +44,13 @@
     #error "JSP_MONO_PENS needs CPC_MODE1_MONO"
   #endif
 
+  // ---- JSP_MONO_SECOND_PEN: the pixels of a MASK2 sprite with mask 1 and graph 1
+  // are drawn in the pen jsp_mono_second_pen, one for all the sprites.  Define it
+  // for both, as JSP_MONO_PENS. ----
+  #if defined( JSP_MONO_SECOND_PEN ) && !defined( JSP_MONO_PENS )
+    #error "JSP_MONO_SECOND_PEN needs JSP_MONO_PENS"
+  #endif
+
   // ---- JSP_LONE_SPRITES: a moved sprite is drawn in one go, and so are those that
   // touch each other (lib/cpc/jsp_lone.asm).  Define it for both, as JSP_MONO_PENS. ----
   #if defined( JSP_LONE_SPRITES ) && ( !defined( CPC_MODE1_MONO ) || defined( JSP_CELL_MODEL_BYTE ) )

@@ -622,6 +622,8 @@ CPC_EXTRA_CFLAGS ?=
 
 # MODE=1_mono_pens: 1_mono with sprites in pen 1, 2 or 3 (JSP_MONO_PENS).
 CPC_CFLAGS	+= $(if $(filter 1_mono_pens,$(MODE)),-DJSP_MONO_PENS -Ca-DJSP_MONO_PENS)
+# SECOND=1: with JSP_MONO_SECOND_PEN (1_mono_pens).
+CPC_CFLAGS	+= $(if $(SECOND),-DJSP_MONO_SECOND_PEN -Ca-DJSP_MONO_SECOND_PEN)
 # LONE=1: with JSP_LONE_SPRITES (1_mono and 1_mono_pens, pixel cells).
 CPC_CFLAGS	+= $(if $(LONE),-DJSP_LONE_SPRITES -Ca-DJSP_LONE_SPRITES)
 
@@ -1043,7 +1045,7 @@ cpc-oracle-mutants:
 
 # CPC MONO sprites in pens 1-3 (JSP_MONO_PENS) under z88dk-ticks: every pixel vs a model in Python (PENS_OPTS=, e.g. --mutants)
 cpc-pens-check:
-	python3 -B tools/cpc-oracle/pens.py $(if $(LONE),--lone) $(PENS_OPTS)
+	python3 -B tools/cpc-oracle/pens.py $(if $(LONE),--lone) $(if $(SECOND),--second) $(PENS_OPTS)
 
 ## ============================================================================
 ## Sprite assets (generated from assets/*.png via the unified vendored

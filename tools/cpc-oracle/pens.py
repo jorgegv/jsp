@@ -10,7 +10,8 @@ from the definition and not from the assembly:
   - each sprite whose visible rectangle holds the cell, in registry order: a
     pixel set in its graph takes the sprite's pen; else, clear in its mask, it
     is pen 0; else it stays (LOAD1: the mask is 0 in the footprint's byte
-    columns).  The pen is color & 3, 0 meaning 1
+    columns).  The pen is color & 3, 0 meaning 1; with --second, that of a pixel
+    set in the graph and in the mask is jsp_mono_second_pen
   - the other cells of the screen do not change
 
 The scenarios are the oracle's (gen.py: random sprites, phases, overlaps, clip
@@ -19,15 +20,17 @@ in between; the harness checks (registers kept, no stray write) are diff.py's.
 
   pens.py --src lib/cpc [--out DIR] [--configs "1_mono:pixel ..."] [--n 40]
           [--seed 1] [--pens random|1] [--no-option] [--layouts 8] [--mutants]
-          [--lone]
+          [--lone] [--second]
 --lone: with JSP_LONE_SPRITES.  In the chains no sprite is marked as moved (the
 cell walk); after them, chains of jsp_move_sprite calls and redraws, where the
 moved sprites that touch nothing are drawn in strips (lib/cpc/jsp_lone.asm): the
 screen must be the model's with every cell drawn anew.
+--second: with JSP_MONO_SECOND_PEN.  The second pen changes in the chains, 0 to 3;
+in those of moves all the sprites are moved then, some to where they are.
 --pens 1: every color 0 or 1; with --no-option too, the model is checked
 against the library without JSP_MONO_PENS.  --mutants: plant each bug of
 MUTANTS in a copy of the sources instead (LONE_MUTANTS with --lone, by the moved
-sprites); every one must be caught.
+sprites; SECOND_MUTANTS, SECOND_LONE_MUTANTS with --second); every one must be caught.
 """
 import argparse
 import collections
@@ -115,6 +118,32 @@ LONE_MUTANTS = [
 LEFT = '\n'.join(['\tpush af', '\tex de,hl', '\txor (hl)', '\tand 0xF0', '\txor (hl)', '\tld (hl),a', '\tex de,hl', '\tpop af', ''])
 LONE_MUTANTS = [(n, f, a, b.replace('LEFT', LEFT)) for n, f, a, b in LONE_MUTANTS]
 
+# --second: the table of the instructions, what they are patched in, what they work on
+SECOND_MUTANTS = [
+    ('tab-0', 'jsp_mono_pens.inc', r'xor l(\t+; 0: )', r'or l\1'),
+    ('tab-1', 'jsp_mono_pens.inc', r'xor l(\n\tnop\t+; \(no)', r'nop\1'),
+    ('tab-4', 'jsp_mono_pens.inc', r'and c(\t+; 5: )', r'nop\1'),
+    ('tab-5', 'jsp_mono_pens.inc', r'or l(\n\tENDIF\n\n\tsection smc)', r'xor l\1'),
+    ('pens-0', 'jsp_frame.asm', r'inc a(\t+; 0: pen 1)', r'nop\1'),
+    ('kernels-kept', 'jsp_mono_pens.inc', r'\tcall nz,mp_patch\n', ''),
+    ('kernels-same', 'jsp_mono_pens.inc', r'(mp_patch:.*\n)\tld \(hl\),a\n', r'\1\tld (hl),7\n'),
+    ('load1-mask', 'jsp_mono_pens.inc', r'ld l,0x0F\n', r'ld l,0\n', 'pixel'),
+    ('sprite-m', 'jsp_mono_pens.inc', r'\tld \(mp_smc_c\+1\),a\n', ''),
+    ('sprite-ops', 'jsp_mono_pens.inc', r'ld \(mp_op1\),de', r'ld (mp_op1),hl')] + [
+    ('patch-%s-%d' % (k, p), 'jsp_mono_pens.inc', r'\tMP_PATCH (\d), mp_%s_op, mp_%s_op2\n' % (k, k),
+        r'\tpush %s\n\tld %s,0\n\tMP_PATCH \1, mp_%s_op, mp_%s_op2\n\tpop %s\n' % (r, r, k, k, r))
+        for k in ('re', 'ro', 'ne', 'no') for p, r in enumerate(('hl', 'de'))] + [
+    ('patch-line2', 'jsp_mono_pens.inc', r'\tld \(op2\),de\n', '')]
+SECOND_LONE_MUTANTS = [
+    ('patch-%s-%d' % (k, p), 'jsp_lone.asm', r'\tLO_PATCH (lp_%s, .*)\n' % k, r'\tpush %s\n\tld %s,0\n\tLO_PATCH \1\n\tpop %s\n' % (r, r, r))
+        for k, _ in KERNELS for p, r in enumerate(('hl', 'de'))] + [
+    ('patch-line2-' + k, 'jsp_lone.asm', r'(LO_PATCH lp_%s, .*), 2, ' % k, r'\1, 1, ') for k in ('e2', 'o2')] + [
+    ('pens-0', 'jsp_mono_pens.inc', r'(mp_pens:\n\tand 3\n\tjr nz,mp_pens_go\n)\tinc a\n', r'\1'),
+    ('second-kept', 'jsp_lone.asm', r'\tcp \(hl\)\n(\tjr z,lo_pens_done)', r'\txor (hl)\n\tand 3\n\tld a,(iy+10)\n\tcall mp_pens\n\tld hl,lo_pens\n\1'),
+    ('first-kept', 'jsp_lone.asm', r'\tcp \(hl\)\n(\tjr z,lo_pens_done)', r'\txor (hl)\n\tand 12\n\tld a,(iy+10)\n\tcall mp_pens\n\tld hl,lo_pens\n\1'),
+    ('group-0', 'jsp_lone.asm', r'\tld \(lg_ops\),hl\n', ''),
+    ('group-1', 'jsp_lone.asm', r'\tld \(lg_ops\+6\),de\n', '')]
+
 GROUPS = collections.Counter()      # redraws without the cell walk by the number of sprites in the group
 
 
@@ -147,6 +176,11 @@ class Model:
             out.append((r0, r1, c0, c1, b0, b1, x, y, rows, cols, w16(m, sp + 6), mask, max(1, m[sp + 10] & 3)))
         return out
 
+    def second(self, m):
+        """the second pen, or None"""
+        a = self.s.get('_jsp_mono_second_pen')
+        return m[a] if a else None
+
     def pixel(self, m, f, px, py, pen):
         """screen pixel (px, py) of pen `pen` after sprite f"""
         _, _, _, _, b0, b1, x, y, rows, cols, gfx, mask, own = f
@@ -163,6 +197,8 @@ class Model:
                 gm, gg = m[a & 0xFFFF] >> bit & 1, m[(a + 1) & 0xFFFF] >> bit & 1
             else:
                 gg = m[a & 0xFFFF] >> bit & 1
+        if gg and gm and self.second(m) is not None:
+            return self.second(m)
         return own if gg else pen if gm else 0
 
     def redraw(self, m):
@@ -203,7 +239,12 @@ class Model:
         return scr
 
 
+SECOND = '_jsp_mono_second_pen'
+
+
 def set_pens(rng, sc, m, mode):
+    if SECOND in sc.img.syms:
+        m[sc.img.syms[SECOND]] = rng.randint(0, 3)
     for sp in sc.sprites:
         m[sp + 10] = rng.randint(0, 1) if mode == '1' else rng.choice([0, 1, 2, 2, 3, 3]) | rng.randint(0, 63) << 2
 
@@ -295,10 +336,16 @@ def moved(pair, kind, seed, it, mode, rounds=6):
     after_move = no_walk = 0
     for k in range(rounds):
         moves = 0
+        turn = k and SECOND in s and not ring and not pair_d and rng.random() < 0.3
+        if turn:
+            m[s[SECOND]] = rng.randint(0, 3)
         for sp in sprites if k else []:
             together = k == 1 and pair_d
             inring = k == 1 and ring and ring[sprites.index(sp)]
             if inring and inring[2] == 16 or not (together or inring) and rng.random() < 0.25:
+                if turn:                                        # it stands still: drawn again for the second pen
+                    m = pair.run_move(img, m, sp, w16(m, sp + 2), m[sp + 4])
+                    moves += m[sp + 5] & 3 == 3
                 continue
             if rng.random() < 0.3 and mode != '1':
                 m[sp + 10] = rng.randint(0, 255)
@@ -332,11 +379,12 @@ def moved(pair, kind, seed, it, mode, rounds=6):
     return [], after_move, no_walk
 
 
-def build(out, name, src, cfg, layout, option):
+def build(out, name, src, cfg, layout, option, second):
     mode, cm = cfg.split(':')
     kr, kf, kc, pad = layout
     r = subprocess.run([os.path.join(here, 'build.sh'), out, name, src, mode, cm] + (['-DJSP_MONO_PENS'] if option else []) +
                        (['-DJSP_LONE_SPRITES'] if gen.NO_FLAGS else []) +
+                       (['-DJSP_MONO_SECOND_PEN'] if second else []) +
                        ['-DREG_ADDR=0x%04X' % (0x3100 - kr), '-DFS_ADDR=0x%04X' % (0x3200 - kf),
                         '-DCRA_ADDR=0x%04X' % (0x4300 - kc), '-DCODE_PAD=%d' % pad], capture_output=True, text=True)
     if r.returncode:
@@ -349,7 +397,7 @@ def check(a, src, cfg, tag, stop=False, run=scenario, kinds=KINDS, count=None):
     pairs = []
     for i in range(a.layouts):
         name = 'pens_%s_%s_%d' % (tag, cfg.replace(':', '_'), i)
-        build(a.out, name, src, cfg, ((7 * i) % 16 + 1, (5 * i) % 32 + 1, 1, (37 * i) % 256), not a.no_option)
+        build(a.out, name, src, cfg, ((7 * i) % 16 + 1, (5 * i) % 32 + 1, 1, (37 * i) % 256), not a.no_option, a.second)
         pairs.append(diff.Pair(a.out, name, name, cfg, a.seed))
     n = fails = cells = pens = 0
     first = ''
@@ -377,6 +425,7 @@ def main():
     ap.add_argument('--layouts', type=int, default=8)
     ap.add_argument('--mutants', action='store_true')
     ap.add_argument('--lone', action='store_true')
+    ap.add_argument('--second', action='store_true')
     a = ap.parse_args()
     if a.lone:                                                  # (pixel cells only)
         gen.NO_FLAGS, gen.SPRITE_SIZE = 0x08, 17
@@ -385,8 +434,9 @@ def main():
     t0, bad = time.time(), 0
     if a.mutants:
         a.layouts = 1
+        mutants = (SECOND_LONE_MUTANTS if a.lone else SECOND_MUTANTS) if a.second else LONE_MUTANTS if a.lone else MUTANTS
         lone = dict(run=moved, kinds=LONE_KINDS, count=4 * a.n) if a.lone else {}
-        for name, fname, rx, rep, *model in LONE_MUTANTS if a.lone else MUTANTS:
+        for name, fname, rx, rep, *model in mutants:
             src = os.path.join(a.out, 'src')
             shutil.rmtree(src, ignore_errors=True)
             shutil.copytree(a.src, src)
@@ -407,12 +457,12 @@ def main():
             n, fails, first, cells, pens = check(a, a.src, cfg, 'run')
             bad += fails
             print('PENS %-13s pens %s%s%s: %d chains of 3 redraws, %d mismatches; cells under 2+ sprites %d, with a pen 2/3 sprite %d%s' % (
-                cfg, a.pens, ' (option off)' if a.no_option else '', ' LONE' if a.lone else '', n, fails, cells, pens, '\n  ' + first if fails else ''))
+                cfg, a.pens, ' (option off)' if a.no_option else '', ' LONE' * a.lone + ' SECOND' * a.second, n, fails, cells, pens, '\n  ' + first if fails else ''))
             if a.lone:
                 n, fails, first, moves, alone = check(a, a.src, cfg, 'run', run=moved, kinds=LONE_KINDS, count=4 * a.n)
                 bad += fails or not (alone and GROUPS[2] and GROUPS[3])
-                print('PENS %-13s pens %s%s LONE: %d chains of 5 moves, %d mismatches; redraws after a move %d, without the cell walk %d (in groups of 2: %d, of 3: %d, of 4 or 5: %d)%s' % (
-                    cfg, a.pens, ' (option off)' if a.no_option else '', n, fails, moves, alone, GROUPS[2], GROUPS[3], GROUPS[4] + GROUPS[5], '\n  ' + first if fails else ''))
+                print('PENS %-13s pens %s%s LONE%s: %d chains of 5 moves, %d mismatches; redraws after a move %d, without the cell walk %d (in groups of 2: %d, of 3: %d, of 4 or 5: %d)%s' % (
+                    cfg, a.pens, ' (option off)' if a.no_option else '', ' SECOND' * a.second, n, fails, moves, alone, GROUPS[2], GROUPS[3], GROUPS[4] + GROUPS[5], '\n  ' + first if fails else ''))
             sys.stdout.flush()
     print('PENS: %s (%.0f s)' % ('FAIL' if bad else 'PASS', time.time() - t0))
     sys.exit(1 if bad else 0)

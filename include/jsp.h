@@ -176,6 +176,12 @@ void jsp_sprite_free( struct jsp_sprite_s *sp ) __z88dk_fastcall;
 // color are the pen the sprite is drawn in from the next redraw of its cells on
 // (0 means 1); color_mask is not used.
 void jsp_sprite_set_color( struct jsp_sprite_s *sp, uint8_t color, uint8_t color_mask );
+#ifdef JSP_MONO_SECOND_PEN
+// The pen, 0 to 3, of the pixels of all the MASK2 sprites with mask 1 and graph 1;
+// 1 at the start.  It counts from the next redraw of a sprite's cells on, as color:
+// after a change, move the sprites that show (to where they are is enough).
+extern uint8_t jsp_mono_second_pen;
+#endif
 // Write colour to attribute memory for the sprite's current cell positions
 // (ZX; a no-op on the CPC, which has no attribute RAM).
 void jsp_apply_sprite_color( struct jsp_sprite_s *sp );

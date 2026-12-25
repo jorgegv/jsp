@@ -41,6 +41,8 @@
 ;;   P0 = ( tile & Rm ) | Rg, then ^ Rg if the pen is 2;  P1 = Rg, 0 if it is 1
 ;; and a screen byte is a nibble of P0 and, below it, the same one of P1.  The
 ;; kernels are the same for the three pens: lo_sprite patches their LO_PEN.
+;; JSP_MONO_SECOND_PEN: a pixel with mask 1 and graph 1 is in the second pen; the
+;; rule of the planes and mp_ops are in lib/cpc/jsp_mono_pens.inc too.
 
 	IFDEF JSP_TARGET_CPC
 	IFDEF JSP_LONE_SPRITES
@@ -59,6 +61,20 @@
 
 	public lo_pass
 
+	IFDEF JSP_MONO_SECOND_PEN
+	extern mp_pens			; lib/cpc/jsp_mono_pens.inc
+	extern mp_ops
+;; HL, DE = the instructions of planes 0 and 1, to a kernel
+	MACRO LO_PATCH op, op2, lines, odd
+	ld (op),de
+	ld (op + 8 + 4 * odd),hl
+	IF lines = 2
+	ld (op2),de
+	ld (op2 + 8 + 4 * odd),hl
+	ENDIF
+	ENDM
+	defc LO_LINES_1 = 1
+	ELSE
 	IFDEF JSP_MONO_PENS
 ;; the two bytes at a kernel's LO_PEN, by pen (A = P0, B = Rg)
 	defc LO_PEN_1 = 0x06		; LD B,0
@@ -75,6 +91,7 @@
 	defc LO_LINES_1 = 1
 	ELSE
 	defc LO_LINES_1 = 2
+	ENDIF
 	ENDIF
 
 	section code_compiler
@@ -486,6 +503,25 @@ lo_sprite:
 	ld h,(iy+7)
 	ld (lo_this),hl			; the graphic of its column 0
 
+	IFDEF JSP_MONO_SECOND_PEN
+	;; the pens, patched in the kernels if they are not the last sprite's
+	ld a,(iy+10)			; color
+	call mp_pens
+	ld hl,lo_pens
+	cp (hl)
+	jr z,lo_pens_done
+	ld (hl),a
+	call mp_ops
+	LO_PATCH lp_n, lp_n2, LO_LINES_1, 0
+	LO_PATCH lp_e1, lp_e12, LO_LINES_1, 0
+	LO_PATCH lp_e2, lp_e22, 2, 0
+	LO_PATCH lp_h1, lp_h12, LO_LINES_1, 1
+	LO_PATCH lp_h2, lp_h22, LO_LINES_1, 1
+	LO_PATCH lp_o1, lp_o12, LO_LINES_1, 1
+	LO_PATCH lp_o2, lp_o22, 2, 1
+	LO_PATCH lp_o3, lp_o32, LO_LINES_1, 1
+lo_pens_done:
+	ELSE
 	IFDEF JSP_MONO_PENS
 	;; the pen, patched in the kernels if it is not the last sprite's
 	call lo_pen
@@ -501,6 +537,7 @@ lo_sprite:
 	LO_PATCH lp_o2, lp_o22, 2
 	LO_PATCH lp_o3, lp_o32, LO_LINES_1
 lo_pen_done:
+	ENDIF
 	ENDIF
 
 	;; the kernels and what they take, by s = xpos & 7
@@ -719,6 +756,7 @@ lo_address:
 	ret
 
 	IFDEF JSP_MONO_PENS
+	IFNDEF JSP_MONO_SECOND_PEN
 ;; ---- HL = the LO_PEN of sprite IY ----
 lo_pen:
 	ld a,(iy+10)			; color
@@ -731,8 +769,12 @@ lo_pen:
 	ld l,LO_PEN_1
 	ret
 	ENDIF
+	ENDIF
 
 	section smc_user
+	IFDEF JSP_MONO_SECOND_PEN
+lo_pens:	defb 0			; the pens in the kernels
+	ENDIF
 lo_smc_fill:
 	ld b,0				; patched
 lo_smc_page:
@@ -906,7 +948,11 @@ lk_turn:
 	IF kind = 1 || kind = 3 || kind = 6 || kind = 8
 	or b
 	ENDIF
+	IFDEF JSP_MONO_SECOND_PEN
+	ld c,a				; M
+	ELSE
 	LO_TILE odd
+	ENDIF
 	LO_FETCH kind, 2*n+1
 	IF kind = 3
 	and ixl
@@ -914,6 +960,29 @@ lk_turn:
 	IF kind = 6
 	and 0xF0
 	ENDIF
+	IFDEF JSP_MONO_SECOND_PEN
+	ld l,a				; Rg
+	IF n
+op2:
+	ELSE
+op:
+	ENDIF
+	defb 0, 0			; patched: plane 1
+	exx
+	ld b,a
+	ld a,(hl)			; the tile
+	inc hl
+	exx
+	IF odd
+	LO_SWAP
+	ENDIF
+	or l
+	defb 0, 0			; patched: plane 0
+	exx
+	ld c,a
+	LO_OUT_PENS odd, n
+	LO_STEP
+	ELSE
 	exx
 	IFDEF JSP_MONO_PENS
 	ld b,a
@@ -931,6 +1000,7 @@ op:
 	or c
 	LO_OUT odd, n
 	LO_STEP
+	ENDIF
 	ENDIF
 	IF lines = 1
 	dec e
@@ -1213,9 +1283,17 @@ lg_half:
 	ld (lg_c0),de
 	ld (lg_c1),de
 
+	IFDEF JSP_MONO_SECOND_PEN
+	ld a,(iy+10)			; color
+	call mp_pens
+	call mp_ops
+	ld (lg_ops),hl
+	ld (lg_ops+6),de
+	ELSE
 	IFDEF JSP_MONO_PENS
 	call lo_pen
 	ld (lg_p),hl
+	ENDIF
 	ENDIF
 
 	;; its first line in lg_buf, its lines
@@ -1231,7 +1309,12 @@ lg_half:
 	ld de,lg_buf
 	add hl,de
 	call lo_height
+	IFDEF JSP_MONO_SECOND_PEN
+	ex de,hl			; DE' -> lg_buf, H' = lines
+	ld h,a
+	ELSE
 	ld e,a
+	ENDIF
 	exx
 
 	;; the source columns: this (IY) and left (IX), lo_rowstride bytes each;
@@ -1326,6 +1409,20 @@ lg_line:
 	add ix,bc
 	add iy,de
 	exx
+	IFDEF JSP_MONO_SECOND_PEN
+	ld l,a				; L' = Rg
+	ld a,(de)
+	or l
+lg_ops:	defb 0, 0			; patched: plane 0
+	ld (de),a
+	inc de
+	ld a,(de)
+	or l
+	defb 0, 0			; patched: plane 1
+	ld (de),a
+	inc de
+	dec h
+	ELSE
 	ld b,a				; B' = Rg
 	IFDEF JSP_MONO_PENS
 	cpl				; (a pixel of the graph is the sprite's, whatever
@@ -1346,6 +1443,7 @@ lg_p:	defb LO_PEN_3, 0		; patched: LO_PEN
 	ld (hl),a
 	inc hl
 	dec e
+	ENDIF
 	exx
 	jp nz,lg_line
 	ret

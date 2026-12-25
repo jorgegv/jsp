@@ -30,6 +30,15 @@
 ;; An odd kernel works with the nibbles exchanged up to the screen bytes.
 ;; Precondition: sprites of fewer than 128 graphic columns.
 ;;
+;; JSP_MONO_SECOND_PEN: a pixel of a MASK2 sprite with mask 1 and graph 1 is
+;; drawn in the second pen, one for all the sprites (jsp_mono_second_pen).  In each
+;; plane, with A = the sprite's pen's bit and B = the second pen's,
+;;
+;;   P = ( P | g ), then  & M, | g  if A and B are 1    & M, ^ g  if only A
+;;                        & M       if only B is        ^ g, & M  if none
+;;
+;; and the two instructions are patched in the code (mp_ops): C = M, L = g.
+;;
 ;; Registers: the alternate BC, DE and HL are used (BC' = the tile, HL' = the
 ;; screen, DE' = the step to its next line).
 
@@ -52,6 +61,60 @@
 	defc MP_XOR_L = 0xAD		; opcodes to patch: XOR L ( ^ g ),
 	defc MP_LD_L_B = 0x68		; LD L,B ( B = 0 ), NOP
 	defc MP_NOP = 0
+
+	IFDEF JSP_MONO_SECOND_PEN
+	public mp_pens			; (lib/cpc/jsp_lone.asm)
+	public mp_ops
+	public _jsp_mono_second_pen
+
+	section data_compiler
+_jsp_mono_second_pen:
+	defb 1
+
+	section code_compiler
+;; ---- A = the pen A (0: 1) and, in bits 3-2, the second.  Uses L ----
+mp_pens:
+	and 3
+	jr nz,mp_pens_go
+	inc a
+mp_pens_go:
+	ld l,a
+	ld a,(_jsp_mono_second_pen)
+	add a,a
+	add a,a
+	or l
+	ret
+
+;; ---- the instructions for the pens A: HL = plane 0's, DE = plane 1's.  Keeps
+;; BC ----
+mp_ops:
+	push af
+	rrca
+	call mp_op
+	ex de,hl
+	pop af
+mp_op:					; bit 0: the sprite's pen's bit, 2: the second's
+	and 5
+	ld hl,mp_optab
+	add a,l
+	ld l,a
+	adc a,h
+	sub l
+	ld h,a
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a
+	ret
+mp_optab:
+	xor l				; 0: XOR L, AND C
+	and c				; 1: AND C, XOR L
+	xor l
+	nop				; (no entry)
+	nop				; 4: NOP, AND C
+	and c				; 5: AND C, OR L
+	or l
+	ENDIF
 
 	section smc_user
 
@@ -107,7 +170,11 @@
 	xor lo				; the second
 	ENDIF
 	IF step
+	IFDEF JSP_MONO_SECOND_PEN
+	ld bc,step
+	ELSE
 	ld c,step
+	ENDIF
 	add ix,bc
 	ENDIF
 	exx
@@ -118,6 +185,7 @@
 ;; ---- a cell under one MASK2 sprite, straight to the screen.  In: A = the
 ;; opcode of the pen, DE = this, IX = left, H = rotation page, BC' = the tile,
 ;; HL', DE' ----
+	IFNDEF JSP_MONO_SECOND_PEN
 	MACRO MP_KERNEL rot, odd, loop, op, op2
 	REPTI n, 0, 1, 2, 3
 	IF n = 0
@@ -167,6 +235,60 @@ op2:
 	jp mp_done
 	ENDM
 
+	ELSE
+;; ---- the same with the second pen.  The instructions of the pens are patched
+;; before (mp_patch), so A is not used ----
+	MACRO MP_KERNEL rot, odd, loop, op, op2
+	ld iyl,8 / MP_LINES
+loop:
+	REPTI n, 0, 1, 2, 3
+	IF n < MP_LINES
+	MP_FETCH rot, odd, 2*n		; M
+	ld c,a
+	MP_FETCH rot, odd, 2*n+1	; g
+	ld l,a
+	IF n = 0
+op:
+	ENDIF
+	IF n = 1
+op2:
+	ENDIF
+	defb 0, 0			; patched: plane 1
+	ld b,a				; P1
+	exx
+	ld a,(bc)			; the tile
+	inc bc
+	exx
+	IF odd && MP_PIXEL
+	NIB_SWAP
+	ENDIF
+	or l
+	defb 0, 0			; patched: plane 0
+	ld c,a				; P0
+	IF odd
+	MP_OUT b, c, 0xF0, ( n = MP_LINES - 1 ) * 2 * MP_LINES
+	ELSE
+	MP_OUT c, b, 0x0F, ( n = MP_LINES - 1 ) * 2 * MP_LINES
+	ENDIF
+	exx
+	ENDIF
+	ENDR
+	dec iyl
+	jp nz,loop
+	jp mp_done_exx
+	ENDM
+
+;; ---- HL, DE = the instructions of planes 0 and 1, to a kernel ----
+	MACRO MP_PATCH odd, op, op2
+	ld (op),de
+	ld (op + 8 + 4 * odd * MP_PIXEL),hl
+	IF MP_LINES > 1
+	ld (op2),de
+	ld (op2 + 8 + 4 * odd * MP_PIXEL),hl
+	ENDIF
+	ENDM
+	ENDIF
+
 ;; ====================================================================
 ;; dc_single: a cell only one sprite covers.  In: HL -> the entry's ncols
 ;; (+5), B = col, C = the dirty bits not yet looked at
@@ -185,6 +307,14 @@ dc_single:
 	rra				; carry: odd columns, j and col, differ
 	call c,mp_tile_swap
 	ENDIF
+	IFDEF JSP_MONO_SECOND_PEN
+	ld a,(ix+4)
+	call mp_pens
+	ld hl,mp_last
+	cp (hl)
+	call nz,mp_patch
+	call mp_cols
+	ELSE
 	call mp_cols
 	ld a,c
 	rra
@@ -195,6 +325,7 @@ dc_single:
 	jr nz,mp_go			; pen 3
 	ld a,MP_LD_L_B			; pen 1
 mp_go:
+	ENDIF
 	bit 6,c
 	jp z,mp_nr
 	bit 5,c
@@ -211,6 +342,18 @@ mp_nr:
 	public mp_no
 mp_no:
 	MP_KERNEL 0, 1, mp_no_line, mp_no_op, mp_no_op2
+
+	IFDEF JSP_MONO_SECOND_PEN
+mp_last:	defb 0			; the pens in the kernels
+mp_patch:				; A = other pens, HL -> mp_last
+	ld (hl),a
+	call mp_ops
+	MP_PATCH 0, mp_re_op, mp_re_op2
+	MP_PATCH 1, mp_ro_op, mp_ro_op2
+	MP_PATCH 0, mp_ne_op, mp_ne_op2
+	MP_PATCH 1, mp_no_op, mp_no_op2
+	ret
+	ENDIF
 
 mp_load1:				; LOAD1: as a cell of one entry
 	push ix
@@ -295,6 +438,9 @@ mp_show_line:
 	exx
 mp_done:				; (the alternate set is in)
 	exx
+	IFDEF JSP_MONO_SECOND_PEN
+mp_done_exx:
+	ENDIF
 	pop bc				; the loop's B and C
 	inc b				; next cell
 	ld a,c
@@ -324,6 +470,39 @@ mp_sprite_m:
 	ld (mp_smc_m+1),a
 	ENDIF
 	call mp_cols
+	IFDEF JSP_MONO_SECOND_PEN
+	push hl
+	push de
+	ld a,c
+	call mp_pens
+	call mp_ops
+	ld (mp_op0),hl
+	ld (mp_op1),de
+	pop de
+	pop hl
+	ld iy,mp_p0
+	ld b,8
+mp_sprite_line:
+	bit 7,c
+mp_smc_m:
+	ld a,0				; patched (pixel cell): LOAD1's M
+	call nz,mp_fetch
+	ld (mp_smc_c+1),a
+	call mp_fetch
+	ld l,a
+	push bc
+mp_smc_c:
+	ld c,0				; patched: M
+	ld a,(iy+0)
+	or l
+mp_op0:	defb 0, 0			; patched: plane 0
+	ld (iy+0),a
+	ld a,(iy+8)
+	or l
+mp_op1:	defb 0, 0			; patched: plane 1
+	ld (iy+8),a
+	pop bc
+	ELSE
 	ld a,c
 	rra
 	ld a,MP_NOP
@@ -359,6 +538,7 @@ mp_op0:	nop				; patched: XOR L, NOP
 	or (iy+8)
 mp_op1:	nop				; patched: XOR L, NOP
 	ld (iy+8),a
+	ENDIF
 	inc iy
 	djnz mp_sprite_line
 	ret
