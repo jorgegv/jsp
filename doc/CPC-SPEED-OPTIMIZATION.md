@@ -2832,8 +2832,8 @@ NOPs per step, as in the table above (`LONE=1` turns the option on):
 | 4 MASK2                 |  37,789 | 24,512 |  -35 % |
 | 4 MASK2, pair           |  42,965 | 31,845 |  -26 % |
 | 5 MASK2                 |  46,789 | 32,093 |  -31 % |
-| 5, MASK2 and LOAD1      |  39,620 | 39,101 |   -1 % |
-| 4 LOAD1                 |  28,986 | 34,681 |  +20 % |
+| 5, MASK2 and LOAD1      |  39,620 | 39,666 |    0 % |
+| 4 LOAD1                 |  28,986 | 34,815 |  +20 % |
 | Full screen (T-states)  | 813,562 | 987,431 | +21 % |
 | `lib/cpc`, bytes        |   5,087 |  6,596 | +1,509 |
 
@@ -2866,7 +2866,7 @@ the kernels of the cells, for size.  `MODE=1_mono_pens`, `-DBENCH_PENS`:
 | 4 MASK2                 |  40,706 | 27,539 |  -32 % |
 | 4 MASK2, pair           |  46,980 | 35,935 |  -24 % |
 | 5 MASK2                 |  50,603 | 36,082 |  -29 % |
-| 4 LOAD1                 |  62,856 | 66,180 |   +5 % |
+| 4 LOAD1                 |  62,856 | 66,316 |   +6 % |
 | Full screen (T-states)  | 813,562 | 987,431 | +21 % |
 | `lib/cpc`, bytes        |   3,065 |  5,249 | +2,184 |
 
