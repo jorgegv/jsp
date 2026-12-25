@@ -18,9 +18,10 @@
 ;;
 ;; The sprites whose boxes touch another one, moved or not, are the group; all of
 ;; them together, if there are several knots.  Its strips are composited in a
-;; buffer (lg_group).  Each of its sprites has to be as a lone one but for the
-;; touching; two of them in the same column must touch, or a strip would have a
-;; gap that is not theirs to draw; and a strip is LG_LINES lines at most.
+;; buffer (lg_group); a strip that no moved sprite is or was in is right as it is.
+;; Each of its sprites has to be as a lone one but for the touching; two of them in
+;; the same column must touch, or a strip would have a gap that is not theirs to
+;; draw; and a strip is LG_LINES lines at most.
 ;;
 ;; For any other moved sprite, and for all the group's if one fails, jsp_sprite_flush
 ;; marks the old and the new footprint, as jsp_move_sprite() does without the
@@ -1038,14 +1039,18 @@ lg_group:
 	rra
 	jp c,lg_undo
 lg_strip:
-	ld hl,0x00FF
-	ld (lg_rows),hl
+	xor a
+	ld (lg_rows+1),a
+	ld hl,0xFF00
+	ld (lg_moved),hl		; (and lg_rows)
 	ld hl,lg_extent
 	call lg_each
+	ld a,(lg_moved)
+	rra
+	jr nc,lg_next			; no box here, or none that moved: it is right
 	ld hl,(lg_rows)
 	ld a,h
 	sub l
-	jr c,lg_next			; no box here
 	cp LG_LINES
 	jp nc,lg_undo			; (the walk draws the first strips again)
 	inc a
@@ -1105,11 +1110,11 @@ lg_out:
 	dec iyl
 	jr nz,lg_out
 lg_next:
-	ld hl,(lg_cols)
-	inc l
-	ld (lg_cols),hl
-	ld a,h
-	cp l
+	ld hl,lg_cols+1
+	ld a,(hl)
+	dec hl
+	inc (hl)
+	cp (hl)
 	jp nc,lg_strip
 	ld hl,lg_drawn
 	jp lg_each
@@ -1125,13 +1130,15 @@ lg_check:
 	and 3
 	call z,lo_test			; (the moved ones have been tested)
 	ld hl,lg_flags
+	ld a,(ix+2)
+	ld c,(ix+3)
+lg_add:					; (HL) = its flags too; the next byte = min( , A ),
+	ld b,a				; the one after = max( , C )
 	ld a,(ix+6)
 	or (hl)
 	ld (hl),a
-	inc hl				; lg_cols
-	ld a,(ix+2)
-	ld c,(ix+3)
-lg_minmax:				; (HL) = min( (HL), A ), the next byte = max( , C )
+	inc hl
+	ld a,b
 	cp (hl)
 	jr nc,lg_minmax_2
 	ld (hl),a
@@ -1143,14 +1150,14 @@ lg_minmax_2:
 	ld (hl),a
 	ret
 
-;; the lines of the strip
+;; the strip: the flags of its boxes, its lines
 lg_extent:
 	call lg_holds
 	ret c
-	ld hl,lg_rows
+	ld hl,lg_moved
 	ld a,(ix+0)
 	ld c,(ix+1)
-	jr lg_minmax
+	jr lg_add
 
 ;; CY: the box has not the strip's column, C
 lg_holds:
@@ -1345,7 +1352,8 @@ lg_p:	defb LO_PEN_3, 0		; patched: LO_PEN
 
 	section bss_compiler
 lg_buf:		ds LG_LINES * LG_PLANES
-lg_rows:	ds 2			; the strip's first and last line
+lg_moved:	ds 1			; the flags of the strip's boxes, together
+lg_rows:	ds 2			; its first and last line
 lg_turn:				; 2, 1: the group's first turn of lo_pairs, second;
 lg_flags:	ds 1			; then the flags of the group's boxes, together
 lg_cols:	ds 2			; its first cell column (then the strip's), last one

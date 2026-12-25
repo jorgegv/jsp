@@ -98,8 +98,9 @@ LONE_MUTANTS = [
     ('group-test', 'jsp_lone.asm', r'\tcall z,lo_test(\t+; \(the moved)', r'\1'),
     ('group-undo', 'jsp_lone.asm', r'\tjp c,lg_undo\n', ''),
     ('group-limit', 'jsp_lone.asm', r'cp LG_LINES\n', r'cp 200\n'),
-    ('group-extent', 'jsp_lone.asm', r'(ld hl,lg_rows\n\tld a,\(ix\+0\)\n\tld c,\(ix\+)1', r'\g<1>0'),
-    ('group-cols', 'jsp_lone.asm', r'(ld a,\(ix\+2\)\n\tld c,\(ix\+)3(\)\nlg_minmax)', r'\g<1>2\2'),
+    ('group-extent', 'jsp_lone.asm', r'(ld hl,lg_moved\n\tld a,\(ix\+0\)\n\tld c,\(ix\+)1', r'\g<1>0'),
+    ('group-cols', 'jsp_lone.asm', r'(ld a,\(ix\+2\)\n\tld c,\(ix\+)3(\)\nlg_add)', r'\g<1>2\2'),
+    ('group-still', 'jsp_lone.asm', r'\tor \(hl\)\n(\tld \(hl\),a\n\tinc hl\n\tld a,b\n)', r'\1'),
     ('group-order', 'jsp_lone.asm', r'(?s)ld ix,_jsp_frame_sprites\nlg_each_box:(.*?)ld de,16\n', 'ld l,a\n\tld h,0\n' + 4 * '\tadd hl,hl\n' +
         r'\tld de,_jsp_frame_sprites - 16\n\tadd hl,de\n\tpush hl\n\tpop ix\nlg_each_box:\1ld de,-16\n'),
     # its strips
