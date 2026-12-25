@@ -124,7 +124,6 @@ SECOND_MUTANTS = [
     ('tab-1', 'jsp_mono_pens.inc', r'xor l(\n\tnop\t+; \(no)', r'nop\1'),
     ('tab-4', 'jsp_mono_pens.inc', r'and c(\t+; 5: )', r'nop\1'),
     ('tab-5', 'jsp_mono_pens.inc', r'or l(\n\tENDIF\n\n\tsection smc)', r'xor l\1'),
-    ('pens-0', 'jsp_frame.asm', r'inc a(\t+; 0: pen 1)', r'nop\1'),
     ('kernels-kept', 'jsp_mono_pens.inc', r'\tcall nz,mp_patch\n', ''),
     ('kernels-same', 'jsp_mono_pens.inc', r'(mp_patch:.*\n)\tld \(hl\),a\n', r'\1\tld (hl),7\n'),
     ('load1-mask', 'jsp_mono_pens.inc', r'ld l,0x0F\n', r'ld l,0\n', 'pixel'),
@@ -139,8 +138,8 @@ SECOND_LONE_MUTANTS = [
         for k, _ in KERNELS for p, r in enumerate(('hl', 'de'))] + [
     ('patch-line2-' + k, 'jsp_lone.asm', r'(LO_PATCH lp_%s, .*), 2, ' % k, r'\1, 1, ') for k in ('e2', 'o2')] + [
     ('pens-0', 'jsp_mono_pens.inc', r'(mp_pens:\n\tand 3\n\tjr nz,mp_pens_go\n)\tinc a\n', r'\1'),
-    ('second-kept', 'jsp_lone.asm', r'\tcp \(hl\)\n(\tjr z,lo_pens_done)', r'\txor (hl)\n\tand 3\n\tld a,(iy+10)\n\tcall mp_pens\n\tld hl,lo_pens\n\1'),
-    ('first-kept', 'jsp_lone.asm', r'\tcp \(hl\)\n(\tjr z,lo_pens_done)', r'\txor (hl)\n\tand 12\n\tld a,(iy+10)\n\tcall mp_pens\n\tld hl,lo_pens\n\1'),
+    ('second-kept', 'jsp_lone.asm', r'\tcp \(hl\)\n(\tjr z,lo_pens_done)', r'\tld c,a\n\txor (hl)\n\tand 3\n\tld a,c\n\1'),
+    ('first-kept', 'jsp_lone.asm', r'\tcp \(hl\)\n(\tjr z,lo_pens_done)', r'\tld c,a\n\txor (hl)\n\tand 12\n\tld a,c\n\1'),
     ('group-0', 'jsp_lone.asm', r'\tld \(lg_ops\),hl\n', ''),
     ('group-1', 'jsp_lone.asm', r'\tld \(lg_ops\+6\),de\n', '')]
 
