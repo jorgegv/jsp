@@ -2824,18 +2824,18 @@ NOPs per step, as in the table above (`LONE=1` turns the option on):
 
 | Sprites                 | without | with   |        |
 |-------------------------|--------:|-------:|-------:|
-| 2 MASK2                 |  18,156 | 11,725 |  -35 % |
-| 3 MASK2                 |  28,334 | 18,130 |  -36 % |
-| 3 MASK2, pair           |  33,541 | 25,328 |  -24 % |
-| 4 MASK2                 |  37,789 | 24,595 |  -35 % |
-| 4 MASK2, pair           |  42,965 | 32,313 |  -25 % |
-| 5 MASK2                 |  46,789 | 32,400 |  -31 % |
+| 2 MASK2                 |  18,156 | 11,726 |  -35 % |
+| 3 MASK2                 |  28,334 | 18,107 |  -36 % |
+| 3 MASK2, pair           |  33,541 | 25,042 |  -25 % |
+| 4 MASK2                 |  37,789 | 24,493 |  -35 % |
+| 4 MASK2, pair           |  42,965 | 31,719 |  -26 % |
+| 5 MASK2                 |  46,789 | 32,051 |  -31 % |
 | 5, MASK2 and LOAD1      |  39,620 | 39,101 |   -1 % |
 | 4 LOAD1                 |  28,986 | 34,681 |  +20 % |
 | Full screen (T-states)  | 813,562 | 987,431 | +21 % |
-| `lib/cpc`, bytes        |   5,087 |  6,586 | +1,499 |
+| `lib/cpc`, bytes        |   5,087 |  6,587 | +1,500 |
 
-- The group is 514 bytes of code (545 with `JSP_MONO_PENS`) and 69 bytes of
+- The group is 515 bytes of code (546 with `JSP_MONO_PENS`) and 69 bytes of
   variables (133), the buffer in them.  Before it, the pairs took 33,026 and
   39,630 NOPs: a sprite that touched another one was left to the walk.
 - To make room, the kernels of the cells and of the background tiles are looped
@@ -2857,15 +2857,15 @@ the kernels of the cells, for size.  `MODE=1_mono_pens`, `-DBENCH_PENS`:
 
 | Sprites                 | without | with   |        |
 |-------------------------|--------:|-------:|-------:|
-| 2 MASK2                 |  19,731 | 13,194 |  -33 % |
-| 3 MASK2                 |  30,533 | 20,359 |  -33 % |
-| 3 MASK2, pair           |  36,876 | 28,721 |  -22 % |
-| 4 MASK2                 |  40,706 | 27,622 |  -32 % |
-| 4 MASK2, pair           |  46,980 | 36,403 |  -23 % |
-| 5 MASK2                 |  50,603 | 36,389 |  -28 % |
+| 2 MASK2                 |  19,731 | 13,195 |  -33 % |
+| 3 MASK2                 |  30,533 | 20,336 |  -33 % |
+| 3 MASK2, pair           |  36,876 | 28,435 |  -23 % |
+| 4 MASK2                 |  40,706 | 27,520 |  -32 % |
+| 4 MASK2, pair           |  46,980 | 35,808 |  -24 % |
+| 5 MASK2                 |  50,603 | 36,040 |  -29 % |
 | 4 LOAD1                 |  62,856 | 66,180 |   +5 % |
 | Full screen (T-states)  | 813,562 | 987,431 | +21 % |
-| `lib/cpc`, bytes        |   3,065 |  5,239 | +2,174 |
+| `lib/cpc`, bytes        |   3,065 |  5,240 | +2,175 |
 
 Checks: `make cpc-stress CONFIGS=1_mono:pixel LONE=1` (and `1_mono_pens:pixel`;
 `cpc-stress-layouts` too), against trails of their own, as fewer lines are
