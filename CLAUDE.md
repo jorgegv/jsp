@@ -84,7 +84,7 @@ make cpc-run-test TEST=demo          # Mode 2 sprite demo (bounces continuously)
 ```
 
 `TEST` ∈ `sprite artifact clip scrtile shift bg foreground btt-redraw demo`; for
-`sprite`/`artifact`/`clip`/`scrtile`/`shift`, `MODE` selects the variant (sprite: `2 1 1_mono 0
+`sprite`/`artifact`/`clip`/`scrtile`/`shift`, `MODE` selects the variant (sprite: `2 1 1_mono 1_mono_pens 0
 2_fast 0_fast 1_fast 1_imask 0_imask`; the others: a subset). `JSP_CELL_MODEL=byte`
 selects the byte-cell model (default `pixel`). `SHOT=0` skips the screenshot
 (build only). Further CPC targets (all listed by `make help`):
@@ -98,7 +98,8 @@ selects the byte-cell model (default `pixel`). `SHOT=0` skips the screenshot
   (`jsp_clear_rect` / `jsp_tile_put` vs the former per-cell C), `cpc-bench-enter`
   (T-states of a full-screen enter), `cpc-oracle` (redraw
   and deferred ops vs an older `lib/cpc`), `cpc-oracle-mutants` (the oracle
-  catches every planted bug), `cpc-bench-profile` (T-state profile of the
+  catches every planted bug), `cpc-pens-check` (MONO sprites in pens 1 to 3
+  vs a model of the pixels; `PENS_OPTS=--mutants`: planted bugs), `cpc-bench-profile` (T-state profile of the
   benchmark), `cpc-bench-all` (the benchmark in every configuration);
 - `cpc-perf-matrix` (wall-clock redraw timing in cap32), `cpc-cell-model-archive`
   (rebuild the byte/pixel `.dsk` archive).
@@ -195,6 +196,8 @@ the startup on (`CRT_ENABLE_EIDI=1`: the stack is in the firmware's RAM). See th
 - `lib/cpc/jsp_covered.asm` — CPC sprite loop of a dirty byte: single-sprite dispatch, and cells covered by several sprites (scratch + top sprite)
 - `lib/cpc/jsp_draw_direct.asm` — CPC direct-to-screen kernels (`dc_single`, `dc_top` / `dc_single_bg`); not MONO
 - `lib/cpc/jsp_draw_mono.asm` — `CPC_MODE1_MONO` direct kernels (1bpp expanded as they draw) and `mc_col` (scratch compositing)
+- `lib/cpc/jsp_mono_pens.inc` — with `JSP_MONO_PENS`, the MONO kernels for sprites in pens 1 to 3
+- `lib/cpc/jsp_lone.asm` — with `JSP_LONE_SPRITES`, a moved MONO sprite that nothing else touches, drawn in one go
 - `lib/cpc/jsp_sprite_defer.asm` — CPC deferred draw/move/park and DTT rectangle marking
 - `lib/cpc/jsp_cpc_geom.inc` — per-mode CPC geometry constants (pixels per byte, cell width), shared by the CPC asm
 - `lib/cpc/jsp_rowcolindex.asm` — CPC cell / DTT index helpers

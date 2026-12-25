@@ -63,6 +63,8 @@
 ;; not preserved); the alternate set is not.  Stack: the loop's B and C, the
 ;; rotation page and the left column in DC_R0; the pixel model also saves IX
 ;; and DE around the cell's first byte column.
+;;
+;; With JSP_MONO_PENS all of this is replaced by lib/cpc/jsp_mono_pens.inc.
 
 	IFDEF JSP_TARGET_CPC
 	IFDEF CPC_MODE1_MONO
@@ -75,6 +77,15 @@
 	extern rd_byte_done
 	extern rd_spr_bits		; lib/cpc/jsp_covered.asm
 	extern cc_scratch
+
+;; the rotation tables of a MONO build are the 1bpp ones (the oracle,
+;; tools/cpc-oracle/cpco.py, gives this library those)
+	public JSP_MONO_ROTTBL_1BPP
+	defc JSP_MONO_ROTTBL_1BPP = 1
+
+	IFDEF JSP_MONO_PENS
+	INCLUDE "jsp_mono_pens.inc"	; sprites in pens 1-3: its own kernels
+	ELSE
 
 	public dc_single
 	IF JSP_GEOM_COLBYTES > 1
@@ -90,11 +101,6 @@
 
 	defc DC_NOROT = _jsp_rottbl/256 - 2	; the page of an x-aligned sprite
 
-;; the rotation tables of a MONO build are the 1bpp ones (the oracle,
-;; tools/cpc-oracle/cpco.py, gives this library those)
-	public JSP_MONO_ROTTBL_1BPP
-	defc JSP_MONO_ROTTBL_1BPP = 1
-
 	section code_compiler
 
 ;; ---- the next pixel line of the byte column: + 0x800 ----
@@ -105,9 +111,24 @@
 	ENDM
 
 ;; ---- the end of a kernel ----
+;; JSP_LONE_SPRITES: few cells come here, so the kernels draw the 8 lines in two
+;; turns of 4 to be shorter.  IX goes on by step, IY by 4 (step 0: neither).
 ;; One byte column per cell: the cell is done, back to the row's sprite loop.
 ;; Pixel model: back to the column loop of the cell.
-	MACRO DK_END
+	MACRO DK_END top, step
+	IFDEF JSP_LONE_SPRITES
+	bit 5,b				; line 4: the second turn
+	ret z
+	IF step
+	push de
+	ld de,step
+	add ix,de
+	ld e,4
+	add iy,de
+	pop de
+	ENDIF
+	jp top
+	ELSE
 	IF JSP_GEOM_COLBYTES > 1
 	ret
 	ELSE
@@ -117,6 +138,7 @@
 	or a
 	jp nz,rd_spr_bits		; dirty cells left in this byte
 	jp rd_byte_done
+	ENDIF
 	ENDIF
 	ENDM
 
@@ -139,10 +161,23 @@
 ;; The kernels: 8 lines unrolled, BC = the screen line 0 of the byte column
 ;; ====================================================================
 
+	IFDEF JSP_LONE_SPRITES
+	defc DK_LINES = 4		; lines a turn
+	defc DK_LAST  = 4		; the line that does not step on: none
+	defc DK_SPAN  = 0x40		; how far a kernel leaves B
+	ELSE
+	defc DK_LINES = 8
+	defc DK_LAST  = 7
+	defc DK_SPAN  = 0x38
+	ENDIF
+
 ;; ---- MASK2, rotated, ps = 0.  In: DE = this column, IX = the column on
 ;; its left (both (mask, graph) pairs), H = rotation page, IY = background ----
 	MACRO KM_M2_R0 pb
+	LOCAL dk_top
+dk_top:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7
+	IF n < DK_LINES
 	ld a,(de)
 	inc de
 	ld l,a
@@ -162,24 +197,28 @@
 	dec h
 	ex de,hl			; (the rotation page waits in D)
 	ld e,(hl)
-	IF n < 7
+	IF n < DK_LAST
 	inc hl
 	ENDIF
 	ex de,hl
 	or (hl)				; | IN( graph )
 	and 0xF0
 	ld (bc),a
-	IF n < 7
+	IF n < DK_LAST
 	DK_STEP
 	ENDIF
+	ENDIF
 	ENDR
-	DK_END
+	DK_END dk_top, 8
 	ENDM
 
 ;; ---- MASK2, rotated, ps = 1.  In: IX = this column, H = rotation page,
 ;; IY = background ----
 	MACRO KM_M2_R1 pb
+	LOCAL dk_top
+dk_top:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7
+	IF n < DK_LINES
 	ld a,(iy+n)
 	IF pb = 0
 	NIB_SWAP			; the high nibble of G to the low one
@@ -190,16 +229,20 @@
 	or (hl)				; | IN( graph )
 	NIB_UP
 	ld (bc),a
-	IF n < 7
+	IF n < DK_LAST
 	DK_STEP
 	ENDIF
+	ENDIF
 	ENDR
-	DK_END
+	DK_END dk_top, 8
 	ENDM
 
 ;; ---- MASK2, no rotation.  In: IX = this column, IY = background ----
 	MACRO KM_M2_N ps, pb
+	LOCAL dk_top
+dk_top:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7
+	IF n < DK_LINES
 	ld a,(iy+n)
 	IF ps = 0 && pb = 1
 	NIB_UP				; the low nibble of G to the high one
@@ -215,11 +258,12 @@
 	and 0xF0
 	ENDIF
 	ld (bc),a
-	IF n < 7
+	IF n < DK_LAST
 	DK_STEP
 	ENDIF
+	ENDIF
 	ENDR
-	DK_END
+	DK_END dk_top, 8
 	ENDM
 
 	public km_m2_r0_0
@@ -244,8 +288,9 @@ km_m2_n1_1:	KM_M2_N 1, 1
 	public km_l1_r0
 km_l1_r0:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7
+	IF n < DK_LINES
 	ld a,(de)
-	IF n < 7
+	IF n < DK_LAST
 	inc de
 	ENDIF
 	ld l,a
@@ -256,31 +301,37 @@ km_l1_r0:
 	dec h
 	and 0xF0
 	ld (bc),a
-	IF n < 7
+	IF n < DK_LAST
 	DK_STEP
 	ENDIF
+	ENDIF
 	ENDR
-	DK_END
+	DK_END km_l1_r0, 4
 
 ;; ---- LOAD1, rotated, ps = 1.  In: IX = this column, H = rotation page ----
 	public km_l1_r1
 km_l1_r1:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7
+	IF n < DK_LINES
 	ld l,(ix+n)
 	ld a,(hl)			; IN( graph )
 	NIB_UP
 	ld (bc),a
-	IF n < 7
+	IF n < DK_LAST
 	DK_STEP
 	ENDIF
+	ENDIF
 	ENDR
-	DK_END
+	DK_END km_l1_r1, 4
 
 ;; ---- LOAD1, no rotation.  In: HL = this column ----
 	MACRO KM_L1_N ps
+	LOCAL dk_top
+dk_top:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7
+	IF n < DK_LINES
 	ld a,(hl)
-	IF n < 7
+	IF n < DK_LAST
 	inc hl
 	ENDIF
 	IF ps
@@ -289,11 +340,12 @@ km_l1_r1:
 	and 0xF0
 	ENDIF
 	ld (bc),a
-	IF n < 7
+	IF n < DK_LAST
 	DK_STEP
 	ENDIF
+	ENDIF
 	ENDR
-	DK_END
+	DK_END dk_top, 0
 	ENDM
 
 	public km_l1_n0
@@ -544,7 +596,7 @@ dc_top:
 ;; ---- the next byte column of the cell: line 0 of byte column B0 + 1 ----
 	MACRO DCB_NEXT
 	ld a,b
-	sub 0x38
+	sub DK_SPAN
 	ld b,a				; back to line 0
 	inc c				; byte column B0 + 1 (a cell never straddles a
 					; 256-byte page of the screen)
@@ -591,7 +643,13 @@ dc_single:
 	ld d,0				; slot 0: pb = 0
 	push ix
 	push de
+	IFDEF JSP_LONE_SPRITES
+	push iy
+	ENDIF
 	call dc_col			; sprite column j0 into byte column B0
+	IFDEF JSP_LONE_SPRITES
+	pop iy				; (its kernels move it)
+	ENDIF
 	pop de
 	pop ix
 	DCB_NEXT
@@ -663,6 +721,28 @@ dcsb_c0:
 
 ;; ---- dcb_bg_hi / dcb_bg_lo: a byte column that shows the background: the
 ;; high / low nibble of IY's 8 bytes to the screen at BC.  Keeps IX, IY ----
+	IFDEF JSP_LONE_SPRITES		; looped, to be shorter
+	MACRO DCB_BG hi
+	LOCAL db_line
+	push iy
+	pop hl
+db_line:
+	ld a,(hl)
+	inc hl
+	IF hi
+	and 0xF0
+	ELSE
+	NIB_UP
+	ENDIF
+	ld (bc),a
+	DK_STEP
+	and 0x38
+	jr nz,db_line
+	ret
+	ENDM
+dcb_bg_hi:	DCB_BG 1
+dcb_bg_lo:	DCB_BG 0
+	ELSE
 dcb_bg_hi:
 	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7
 	ld a,(iy+n)
@@ -683,6 +763,7 @@ dcb_bg_lo:
 	ENDIF
 	ENDR
 	ret
+	ENDIF				; JSP_LONE_SPRITES
 	ENDIF				; JSP_GEOM_COLBYTES
 
 
@@ -814,6 +895,8 @@ mc_col_dummy:
 	ret nz
 	ld hl,mono_dummy_l1
 	ret
+
+	ENDIF				; JSP_MONO_PENS
 
 	section code_compiler
 ;; the dummy columns of a border (read only)

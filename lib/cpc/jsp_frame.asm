@@ -33,7 +33,8 @@
 ;;   +6 next(w)             (the row list's link, set by the redraw)
 ;;   +8 kind                bit 7: MASK2 / IMASK (else LOAD1); bit 6: rotated
 ;;                          (xrot != 0; MONO: and 2 * cols < 256, so the
-;;                          column j == w is a transparent spill column)
+;;                          column j == w is a transparent spill column).
+;;                          JSP_MONO_PENS: bits 1-0: the pen, 1 .. 3
 ;;   +9 rowgraph(w)         gv + row * cs: set by the redraw for its row
 ;;   +11 dj / c0            byte-cell model and Mode 2 pixel (one byte column
 ;;                          per cell): cmin - c0, so the sprite column of a
@@ -182,6 +183,17 @@ rb_sprite:				; (the alternate set is the current one here)
 	ld e,0x80			; E' = kind
 rb_kind0:
 	exx
+	IFDEF JSP_MONO_PENS
+	ld a,(iy+10)			; color: the sprite's pen
+	and 0x03
+	jr nz,rb_pen
+	inc a				; 0: pen 1
+rb_pen:
+	exx
+	or e
+	ld e,a
+	exx
+	ENDIF
 
 	;; ---- rows: B = first, C = last ----
 	ld a,(iy+4)			; ypos

@@ -367,12 +367,17 @@ static void txt_out( void ) {
 // main() fills it with PRNG bytes first.
 /////////////////////////////////////////////////////////////////////////
 
+#ifdef JSP_LONE_SPRITES         // a longer program, and MONO's data block starts at 0xB0B3
+#define ARENA_START 0x7300
+#define ARENA_END   0xA700
+#else
 #define ARENA_START 0x6700      // the program ends below (tools/cpc-stress.sh checks it, layouts included); a
                                 // whole page up from 0x6200 in C4, three more in C5 (MONO's kernels), one
                                 // more in C6 (1_mono pixel + its largest layout pad reached 0x6601), so the
                                 // take()n pieces keep their page offsets and the PRNG bytes: the same
                                 // scenario, the same trails
 #define ARENA_END   0x9B00      // the stack is above: it starts at the JSP data block, 0xA066 or higher (REGISTER_SP)
+#endif
 #define MAX_GAPS    32
 static uint8_t  *arena_p;
 static uint8_t  *gap_p[ MAX_GAPS ];

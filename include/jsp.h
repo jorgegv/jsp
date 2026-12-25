@@ -84,6 +84,10 @@ struct jsp_sprite_s {
         unsigned int initialized:1;  // bit 0 - slot is in use
         unsigned int active:1;       // bit 1 - sprite is composited each redraw
         unsigned int registered:1;   // bit 2 - sprite is present in the redraw registry
+#ifdef JSP_LONE_SPRITES
+        unsigned int moved:1;        // bit 3 - moved since it was drawn, at ( oldx, oldy )
+        unsigned int solid:1;        // bit 4 - not MASK2 at the last redraw
+#endif
     } flags;		// ofs: ZX +4 / CPC +5
 
     // pointer to pixel data - can be changed at any moment (animation, etc.)
@@ -102,6 +106,12 @@ struct jsp_sprite_s {
     // clip rectangle (cell coords); NULL = no clipping.  Sprite cells outside
     // this rect are not composited (per-cell clipping, matches SP1).
     struct jsp_rect *clip;	// ofs: ZX +11 / CPC +12
+
+#ifdef JSP_LONE_SPRITES
+    // the position the sprite was last drawn at, while flags.moved is set
+    jsp_xcoord_t oldx;	// ofs: +14
+    uint8_t      oldy;	// ofs: +16
+#endif
 };
 
 void jsp_init_sprite( struct jsp_sprite_s *sp ) __z88dk_fastcall;
@@ -161,7 +171,10 @@ void jsp_sprite_pool_init( struct jsp_sprite_s *pool, uint8_t pool_size );
 struct jsp_sprite_s *jsp_sprite_alloc( uint8_t rows, uint8_t cols );
 void jsp_sprite_free( struct jsp_sprite_s *sp ) __z88dk_fastcall;
 
-// Set the colour applied to all sprite cells each frame.
+// Set the colour applied to all sprite cells each frame.  On the CPC it does
+// nothing, except in CPC_MODE1_MONO built with JSP_MONO_PENS: the low 2 bits of
+// color are the pen the sprite is drawn in from the next redraw of its cells on
+// (0 means 1); color_mask is not used.
 void jsp_sprite_set_color( struct jsp_sprite_s *sp, uint8_t color, uint8_t color_mask );
 // Write colour to attribute memory for the sprite's current cell positions
 // (ZX; a no-op on the CPC, which has no attribute RAM).
@@ -243,6 +256,10 @@ extern uint8_t              jsp_sprite_registry_count;
 void jsp_register_sprite( struct jsp_sprite_s *sp ) __z88dk_fastcall;
 void jsp_unregister_sprite( struct jsp_sprite_s *sp ) __z88dk_fastcall;
 void jsp_registry_reset( void );
+#ifdef JSP_LONE_SPRITES
+// mark the cells of a move that jsp_redraw has not drawn yet
+void jsp_sprite_flush( struct jsp_sprite_s *sp ) __z88dk_fastcall;
+#endif
 
 #ifdef JSP_TARGET_ZX
 
@@ -302,6 +319,9 @@ struct jsp_sprite_frame {
     uint16_t rowstride;         // ofs +14    (rows + 1) * cs  (8-line column pad)
 };
 
+// With JSP_LONE_SPRITES these do not say what the last jsp_redraw() drew: it keeps
+// its own boxes in the table, and does not fill it when every sprite was lone.
+// The sprites do: each was drawn at ( oldx, oldy ) if flags.moved, else at ( xpos, ypos ).
 extern struct jsp_sprite_frame jsp_frame_sprites[ JSP_SPRITE_REGISTRY_SIZE ];
 extern uint8_t                 jsp_frame_count;
 

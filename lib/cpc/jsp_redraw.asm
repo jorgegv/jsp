@@ -89,6 +89,9 @@
 	extern _jsp_ftt
 	extern _jsp_btt
 	extern _jsp_frame_sprites
+	IFDEF JSP_LONE_SPRITES
+	extern lo_pass			; lib/cpc/jsp_lone.asm
+	ENDIF
 	extern rd_spr_bits		; sprite loop of a dirty byte (lib/cpc/jsp_covered.asm)
 
 	public _jsp_redraw
@@ -135,6 +138,13 @@
 ; void jsp_redraw( void );
 _jsp_redraw:
 	ld (rd_saved_ix),ix		; the pixel-cell sprite loop uses IX
+	IFDEF JSP_LONE_SPRITES
+	call lo_pass			; the sprites nothing else touches
+	jr nz,rd_begin
+	ld ix,(rd_saved_ix)		; no cell for the walk
+	ret
+rd_begin:
+	ENDIF
 	call _jsp_redraw_begin		; fill frame data, set _jsp_frame_count
 
 	;; A row without sprites runs the background loop for every dirty cell
@@ -577,6 +587,26 @@ rd_bg_cell:
 
 	IFDEF CPC_MODE1_MONO
 	;; unrolled (X5): the line step is + 0x800 (ld a,h / add a,8 / ld h,a)
+	IFDEF JSP_LONE_SPRITES
+rd_bg_line:				; looped, to be shorter
+	ld a,(de)
+	and 0xF0
+	ld (hl),a
+	inc l
+	ld a,(de)
+	inc de
+	add a,a
+	add a,a
+	add a,a
+	add a,a
+	ld (hl),a
+	dec l
+	ld a,h
+	add a,8
+	ld h,a				; next pixel line: + 0x800
+	and 0x38
+	jr nz,rd_bg_line
+	ELSE
 	IFDEF JSP_CELL_MODEL_PIXEL
 	REPTI n, 0, 1, 2, 3, 4, 5, 6, 7	; 2 byte columns: the tile's two halves
 	ld a,(de)
@@ -628,6 +658,7 @@ rd_bg_mono_odd:
 	ENDIF
 	ENDR
 	ENDIF
+	ENDIF				; JSP_LONE_SPRITES
 	ELSE
 	;; unrolled (X4): 8 lines per byte column; in the pixel model the line
 	;; step is ADD HL,BC with BC = 0x800, and line 7 goes back to line 0

@@ -4,7 +4,7 @@
 # Builds tests/cpc/test_cpc_stress.c with the CPC library for one configuration
 # (mode token x cell model), runs it under z88dk-ticks and compares its trail
 # (one "T <step> <hash>" line per step) with the committed baseline
-# tests/refs/cpc/stress/<mode>_<cell model>.trail.  Prints one line:
+# tests/refs/cpc/stress/<mode>_<cell model>[_lone].trail.  Prints one line:
 #   STRESS <mode> <cell model>: PASS (<n> steps, hash <h>)
 #   STRESS <mode> <cell model>: FAIL - first differing step <k> | <why>
 # and exits 1 on a failure.
@@ -41,8 +41,11 @@ assets="$*"
 TICKS="${TICKS:-z88dk-ticks}"
 ORG=0x1200
 PERIOD=1999             # T-states between interrupts (a prime: they fall everywhere)
+ARENA=0x6700            # ARENA_START of tests/cpc/test_cpc_stress.c
+lone=                   # JSP_LONE_SPRITES (LONE=1): a baseline of its own, as fewer lines are written
+case "$CPC_CFLAGS" in *JSP_LONE_SPRITES*) ARENA=0x7300; lone=_lone ;; esac
 COUNTER=6000000000      # bound for a run that never reaches its end (a whole run: 2.1e9-2.9e9 T)
-tag="${mode}_${cm}"
+tag="${mode}_${cm}$lone"
 dir="build/ticks/stress${do_layouts:+-layouts}_$tag"
 ref="tests/refs/cpc/stress/$tag.trail"
 mkdir -p "$dir"
@@ -84,7 +87,7 @@ link() {
         || { echo "STRESS $mode $cm: FAIL - link at $1"; exit 1; }
     local tail
     tail=$(sed -n 's/^__tail *= *\$\([0-9A-Fa-f]*\).*/\1/p' "$2.map")
-    [ $(( 0x$tail )) -le $(( 0x6700 )) ] || { echo "STRESS $mode $cm: FAIL - the program (to 0x$tail) overlaps the arena (0x6700)"; exit 1; }
+    [ $(( 0x$tail )) -le $(( ARENA )) ] || { echo "STRESS $mode $cm: FAIL - the program (to 0x$tail) overlaps the arena ($ARENA)"; exit 1; }
 }
 
 # run <org> <out base> <period> : the trail goes to <out base>.trail

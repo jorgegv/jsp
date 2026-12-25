@@ -18,6 +18,9 @@ import random
 
 from cpco import (Config, STRUCT_LO, STRUCT_HI, DATA_LO, DATA_HI, w16)
 
+NO_FLAGS = 0        # sprite flags never set (JSP_LONE_SPRITES: bit 3, moved)
+SPRITE_SIZE = 14    # struct jsp_sprite_s (JSP_LONE_SPRITES: 17)
+
 KINDS = ['default', 'alldirty', 'sparse', 'nosprites', 'regfull', 'clipall', 'fg',
          'piled', 'aligned', 'edges', 'tall', 'wide', 'onecol', 'samerow', 'types',
          'clipdegen', 'huge']
@@ -243,6 +246,7 @@ class Scenario:
             t = self.tmask if mask else self.tload
         flags = 0x07 if r.random() < k.active else r.choice([0x04, 0x05, 0x06])
         flags |= r.randint(0, 31) << 3 if r.random() < 0.2 else 0
+        flags &= ~NO_FLAGS
         clip = 0
         if r.random() < k.clip:
             clip = self.alloc_struct(4)
@@ -251,7 +255,7 @@ class Scenario:
             else:
                 rect = self.gen_clip()
             self.mem[clip:clip + 4] = bytes(rect)
-        sp = self.alloc_struct(14)
+        sp = self.alloc_struct(SPRITE_SIZE)
         m = self.mem
         m[sp + 0], m[sp + 1] = rows & 0xFF, cols & 0xFF
         self.put16(sp + 2, x)

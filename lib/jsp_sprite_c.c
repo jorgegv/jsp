@@ -16,8 +16,12 @@ uint8_t              jsp_sprite_registry_count;
 
 void jsp_registry_reset( void ) {
     uint8_t i;
-    for ( i = 0; i < jsp_sprite_registry_count; i++ )
+    for ( i = 0; i < jsp_sprite_registry_count; i++ ) {
+#ifdef JSP_LONE_SPRITES
+        jsp_sprite_flush( jsp_sprite_registry[ i ] );
+#endif
         jsp_sprite_registry[ i ]->flags.registered = 0;
+    }
     jsp_sprite_registry_count = 0;
 }
 
@@ -34,6 +38,9 @@ void jsp_unregister_sprite( struct jsp_sprite_s *sp ) __z88dk_fastcall {
     uint8_t i, j;
     if ( !sp->flags.registered )
         return;
+#ifdef JSP_LONE_SPRITES
+    jsp_sprite_flush( sp );
+#endif
     for ( i = 0; i < jsp_sprite_registry_count; i++ ) {
         if ( jsp_sprite_registry[ i ] == sp ) {
             for ( j = i; j + 1 < jsp_sprite_registry_count; j++ )
@@ -137,6 +144,10 @@ uint8_t jsp_move_sprite_frame( struct jsp_sprite_s *sp, uint8_t *frame,
 ///////////////////////////////////////////////////////////
 
 void jsp_sprite_set_clip( struct jsp_sprite_s *sp, struct jsp_rect *clip ) {
+#ifdef JSP_LONE_SPRITES
+    if ( clip != sp->clip )
+        jsp_sprite_flush( sp );     // marked as it was clipped when it moved
+#endif
     sp->clip = clip;
 }
 

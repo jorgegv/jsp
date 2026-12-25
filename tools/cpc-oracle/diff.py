@@ -100,6 +100,12 @@ class Pair:
                         break
                 break
 
+        if op == 'redraw' and 'lo_pass' in s:       # JSP_LONE_SPRITES: flags.moved, solid: bits 3, 4
+            for x in range(cpco.STRUCT_LO, cpco.STRUCT_HI):
+                if (after[x] ^ before[x]) & ~0x18:
+                    why.append('%s: stray write at %04X (%02X -> %02X)' % (img.name, x, before[x], after[x]))
+                    break
+
     def stack_depth(self, before, after):
         for a in range(cpco.STACK_LO, STACK_TOP):
             if after[a] != before[a]:
@@ -131,6 +137,8 @@ class Pair:
     def scenario(self, op, kind, seed, it, ints):
         rng = random.Random('%d/%d/%s/%s/%s' % (seed, it, kind, op, self.cfg.token))
         sc = gen.make(self.cfg, self.old, self.base, rng.getrandbits(32), kind)
+        if op == 'lone':
+            return self.scenario_lone(rng, sc)
         mem = sc.mem
         so = self.old.syms
         ob, nb = cpco.with_code(mem, self.old), cpco.with_code(mem, self.new)
@@ -240,6 +248,76 @@ class Pair:
                 m[self.cfg.ftt_addr + i] = v
             if shorten:
                 m[sc.regcount] = m[sc.regcount] // 2
+
+    def lone_sprites(self, rng, sc):
+        """a few small sprites, with the blank lines above and below that the
+        format asks for, their graphics apart, and every cell dirty"""
+        c, m = self.cfg, sc.mem
+        sprites = sc.sprites[:5]
+        m[sc.regcount] = len(sprites)
+        p = cpco.DATA_LO + rng.randint(0, 255)
+        for sp in sprites:
+            rows, cols, mask = rng.randint(1, 4), rng.randint(1, 5), rng.random() < 0.85
+            m[sp], m[sp + 1], m[sp + 5] = rows, cols, 0x07 if rng.random() < 0.9 else 0x05
+            sc.put16(sp + 8, sc.tmask if mask else sc.tload)
+            clip = w16(m, sp + 12)
+            if clip and rng.random() < 0.5:
+                m[clip:clip + 4] = bytes(sc.gen_clip_edges(sc.footprint(w16(m, sp + 2), m[sp + 4], rows, cols)))
+            blank, line = (b'\xFF\x00', 2) if mask else (b'\x00', 1)
+            m[p:p + 8 * line] = blank * 8
+            p += 8 * line
+            sc.put16(sp + 6, p)
+            for _ in range(cols):
+                m[p:p + 8 * rows * line] = rng.randbytes(8 * rows * line)
+                p += 8 * rows * line
+                m[p:p + 8 * line] = blank * 8
+                p += 8 * line
+        for i in range(c.dtt_bytes):
+            m[c.dtt_addr + i] = sc.valid_mask(i)
+        return sprites
+
+    def lone_move(self, rng, m, sp):
+        """where to move sprite sp from its place in m"""
+        d = rng.choice([1, 4, 4, 4, 15, 40])
+        x, y = w16(m, sp + 2) + rng.randint(-d, d), m[sp + 4] + rng.randint(-d, d)
+        if rng.random() < 0.05:
+            x, y = rng.randint(0, self.cfg.width), rng.randint(0, 200)
+        return max(0, min(x, 0xFFFF)), max(0, min(y, 255))
+
+    def run_move(self, img, m, sp, x, y):
+        s = img.syms
+        m[s['arg_sp']], m[s['arg_sp'] + 1] = sp & 0xFF, sp >> 8
+        m[s['arg_x']], m[s['arg_x'] + 1], m[s['arg_y']] = x & 0xFF, x >> 8, y
+        return cpco.run(m, s['entry_move'], s['entry_halt'], self.tmp, img.name)[0]
+
+    def scenario_lone(self, rng, sc):
+        """JSP_LONE_SPRITES: sprites moved by jsp_move_sprite, then a redraw, in
+        both libraries, from a screen wholly drawn: the screens must be equal,
+        though NEW writes fewer lines."""
+        c, so, sn = self.cfg, self.old.syms, self.new.syms
+        sprites = self.lone_sprites(rng, sc)
+        ob, nb = cpco.with_code(sc.mem, self.old), cpco.with_code(sc.mem, self.new)
+        why, depth, t_old, t_new, rounds = [], 0, 0, 0, 5
+        for k in range(rounds):
+            for sp in sprites if k else []:
+                if rng.random() < 0.25:
+                    continue
+                x, y = self.lone_move(rng, ob, sp)
+                ob, nb = self.run_move(self.old, ob, sp, x, y), self.run_move(self.new, nb, sp, x, y)
+            if rng.random() < 0.1:
+                i = rng.randrange(c.dtt_bytes)
+                ob[c.dtt_addr + i] = nb[c.dtt_addr + i] = sc.valid_mask(i)
+            self.set_regs(rng, (ob, nb))
+            oa, to = cpco.run(ob, so['entry_redraw'], so['entry_halt'], self.tmp, 'old')
+            na, tn = cpco.run(nb, sn['entry_redraw'], sn['entry_halt'], self.tmp, 'new')
+            self.compare('redraw', ob, oa, nb, na, why)
+            depth = max(depth, self.stack_depth(nb, na), self.stack_depth(ob, oa))
+            t_old, t_new = t_old + to, t_new + tn
+            if why:
+                why.insert(0, 'round %d' % k)
+                break
+            ob, nb = oa, na
+        return why, depth, t_old / rounds, t_new / rounds
 
     def setup_defer(self, rng, sc, mems):
         """arguments of one deferred operation, written into both images"""

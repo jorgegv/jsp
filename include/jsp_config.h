@@ -37,6 +37,19 @@
     #error "JSP CPC build: define exactly ONE CPC mode (CPC_MODE0, CPC_MODE1, CPC_MODE2, CPC_MODE1_MONO, CPC_MODE0_FAST, CPC_MODE1_FAST, CPC_MODE2_FAST, CPC_MODE0_IMASK or CPC_MODE1_IMASK)"
   #endif
 
+  // ---- JSP_MONO_PENS: MONO sprites in pen 1, 2 or 3 (jsp_sprite_set_color),
+  // the 1bpp graphics unchanged; tiles stay in pen 1.  Define it for the C
+  // compiler and the assembler (-DJSP_MONO_PENS -Ca-DJSP_MONO_PENS). ----
+  #if defined( JSP_MONO_PENS ) && !defined( CPC_MODE1_MONO )
+    #error "JSP_MONO_PENS needs CPC_MODE1_MONO"
+  #endif
+
+  // ---- JSP_LONE_SPRITES: a moved sprite that nothing else touches is drawn in
+  // one go (lib/cpc/jsp_lone.asm).  Define it for both, as JSP_MONO_PENS. ----
+  #if defined( JSP_LONE_SPRITES ) && ( !defined( CPC_MODE1_MONO ) || defined( JSP_CELL_MODEL_BYTE ) )
+    #error "JSP_LONE_SPRITES needs CPC_MODE1_MONO and pixel cells"
+  #endif
+
   // ---- CPC cell model: byte-cell (Model A) vs pixel-cell (Model B) ----
   // Select with -DJSP_CELL_MODEL_BYTE or -DJSP_CELL_MODEL_PIXEL.  The DEFAULT is
   // PIXEL-cell: the measured-faster model for Modes 0/1 (Mode 2 is identical in

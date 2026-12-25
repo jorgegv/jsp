@@ -313,8 +313,12 @@ the pixel.  The **FAST** modes (`CPC_MODE2_FAST`, `CPC_MODE1_FAST`,
 granularity): they have no rotation tables and assemble only the x-aligned
 kernels.  `CPC_MODE1_MONO` draws 1bpp sprites and tiles (the Mode-2 format)
 on a Mode-1 screen as pens 0 and 1, with its own kernels
-(`lib/cpc/jsp_draw_mono.asm`) that expand the 1bpp bytes as they draw.  In
-the **IMASK** modes (`CPC_MODE1_IMASK`, `CPC_MODE0_IMASK`) the transparent
+(`lib/cpc/jsp_draw_mono.asm`) that expand the 1bpp bytes as they draw.  With
+`JSP_MONO_PENS` each sprite is drawn in pen 1, 2 or 3, the low 2 bits of its
+`jsp_sprite_set_color()` (0 means 1), over tiles that stay in pen 1
+(`lib/cpc/jsp_mono_pens.inc`): `jsp_redraw_begin()` puts the pen in the frame
+entry, and a sprite over another one takes the pixels it sets, in both bits of
+the pen.  In the **IMASK** modes (`CPC_MODE1_IMASK`, `CPC_MODE0_IMASK`) the transparent
 sprite type is IMASK instead of MASK2 (`jsp_*_imask`, `JSP_TYPE_IMASK`):
 graphic bytes only, pen 0 transparent, the mask of each byte read from the
 256-byte table `jsp_imask_tbl` (`doc/CPC-IMASK-DESIGN.md`).
@@ -422,7 +426,7 @@ compile time in `lib/jsp_data.c`: the DTT lies in one 256-byte page, the
 FTT has the DTT's low byte, and the rotation tables are 256-aligned.
 
 **Build / verify.**  `make cpc-run-test TEST=sprite
-MODE=<2|1|1_mono|0|2_fast|1_fast|0_fast|1_imask|0_imask>` builds one
+MODE=<2|1|1_mono|1_mono_pens|0|2_fast|1_fast|0_fast|1_imask|0_imask>` builds one
 configuration and screenshots it in cap32 (`JSP_CELL_MODEL=byte` for the
 byte-cell model); `make cpc-tests` builds every sprite configuration and runs
 the host unit tests and the screenshot regressions.  The redraw is measured
@@ -430,6 +434,7 @@ and checked headless under `z88dk-ticks`: `cpc-bench-profile` (T-state
 profile of the benchmark) and `cpc-bench-all` (every configuration),
 `cpc-stress` / `cpc-stress-layouts` (a PRNG scenario that hashes the screen
 after every redraw, against committed trails, also at other link layouts),
-and `cpc-oracle` / `cpc-oracle-mutants` (the redraw and the deferred
+`cpc-pens-check` (`JSP_MONO_PENS` against a model of the pixels), and
+`cpc-oracle` / `cpc-oracle-mutants` (the redraw and the deferred
 operations against an older revision of `lib/cpc`).  `cpc-perf-matrix` is
 wall-clock timing in cap32.
