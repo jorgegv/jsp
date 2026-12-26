@@ -24,7 +24,8 @@ in between; the harness checks (registers kept, no stray write) are diff.py's.
 --lone: with JSP_LONE_SPRITES.  In the chains no sprite is marked as moved (the
 cell walk); after them, chains of jsp_move_sprite calls and redraws, where the
 moved sprites that touch nothing are drawn in strips (lib/cpc/jsp_lone.asm): the
-screen must be the model's with every cell drawn anew.
+screen must be the model's with every cell drawn anew.  Every other redraw of these
+runs with interrupts.
 --second: with JSP_MONO_SECOND_PEN.  The second pen is 1 at the start; it changes in the chains, 0 to 3;
 in those of moves all the sprites are moved then, some to where they are.
 --pens 1: every color 0 or 1; with --no-option too, the model is checked
@@ -141,6 +142,7 @@ SECOND_LONE_MUTANTS = [
     ('pens-0', 'jsp_mono_pens.inc', r'(mp_pens:\n\tand 3\n\tjr nz,mp_pens_go\n)\tinc a\n', r'\1'),
     ('second-kept', 'jsp_lone.asm', r'\tcp \(hl\)\n(\tjr z,lo_pens_done)', r'\tld c,a\n\txor (hl)\n\tand 3\n\tld a,c\n\1'),
     ('first-kept', 'jsp_lone.asm', r'\tcp \(hl\)\n(\tjr z,lo_pens_done)', r'\tld c,a\n\txor (hl)\n\tand 12\n\tld a,c\n\1'),
+    ('group-af2', 'jsp_lone.asm', r'lg_ops:', "\\tex af,af'\\n\\tex af,af'\\nlg_ops:"),
     ('group-0', 'jsp_lone.asm', r'\tld \(lg_ops\),hl\n', ''),
     ('group-1', 'jsp_lone.asm', r'\tld \(lg_ops\+6\),de\n', '')]
 
@@ -359,9 +361,11 @@ def moved(pair, kind, seed, it, mode, rounds=6):
             whole[c.dtt_addr + i] = sc.valid_mask(i)
         want = model.redraw(whole)
         pair.set_regs(rng, (m,))
-        after, _ = cpco.run(m, s['entry_redraw'], s['entry_halt'], pair.tmp, 'moved', counter=60000000)
+        ints = k & 1                                            # every other redraw with interrupts
+        after, _ = cpco.run(m, s['entry_redraw_ei' if ints else 'entry_redraw'], s['entry_halt'], pair.tmp, 'moved',
+                            counter=60000000, intr=rng.randint(260, 1200) if ints else 0)
         why = []
-        pair.check_image(img, 'redraw', m, after, why)
+        pair.check_image(img, 'redraw', m, after, why, ints)
         got = after[SCREEN:]
         if got != want:
             a = next(i for i in range(0x4000) if got[i] != want[i])
