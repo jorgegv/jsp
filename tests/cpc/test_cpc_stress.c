@@ -273,6 +273,11 @@ static void stress_isr( void ) __naked {
     push hl
     ld hl,(_isr_count)
     inc hl
+    ld a,h
+    or l
+    jr nz,isr_counted
+    inc hl              ; never 0 again: it wraps around, and 0 at the end is "NO INTERRUPTS"
+isr_counted:
     ld (_isr_count),hl
     ld hl,0xD27B        ; garbage
     push hl

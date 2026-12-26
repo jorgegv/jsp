@@ -82,8 +82,8 @@ MUTANTS = [
 KERNELS = [('n', 0), ('e1', 1), ('e2', 2), ('h1', 3), ('h2', 5), ('o1', 6), ('o2', 7), ('o3', 8)]
 LONE_KINDS = ['default', 'clipall', 'clipdegen', 'edges', 'fg']
 LONE_MUTANTS = [
-    # a kernel that ignores the pen
-    ('pen-' + k, 'jsp_lone.asm', r'\tLO_PATCH lp_%s, .*\n' % k, '') for k, _ in KERNELS] + [
+    # a kernel that ignores the pen (the LO_PATCH without the argument of JSP_MONO_SECOND_PEN's)
+    ('pen-' + k, 'jsp_lone.asm', r'\tLO_PATCH lp_%s, \w+, \w+\n' % k, '') for k, _ in KERNELS] + [
     # the second of its two lines
     ('pen-line2-' + k, 'jsp_lone.asm', r'(LO_PATCH lp_%s, .*), 2\n' % k, r'\1, 1\n') for k in ('e2', 'o2')] + [
     # a kernel that never sets plane 2
