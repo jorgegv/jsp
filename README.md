@@ -370,6 +370,8 @@ See [doc/CPC-USAGE.md](doc/CPC-USAGE.md) §7 for invocation examples.
 - [doc/CPC-ASSETS-FORMAT.md](doc/CPC-ASSETS-FORMAT.md) — exact per-mode byte formats.
 - [doc/CPC-TILE-SIZE-DESIGN.md](doc/CPC-TILE-SIZE-DESIGN.md) — cell/tile-size design notes.
 - [doc/CPC-IMASK-DESIGN.md](doc/CPC-IMASK-DESIGN.md) — the implicit-mask (`_IMASK`) modes.
+- [doc/CPC-MONO-PENS.md](doc/CPC-MONO-PENS.md) — how MONO sprites get two and three
+  colours, bit by bit.
 - [doc/CPC-SPEED-OPTIMIZATION.md](doc/CPC-SPEED-OPTIMIZATION.md) — how the CPC
   speed is measured, and the measurements.
 - The CPC section of [doc/ENGINE.md](doc/ENGINE.md) — memory map and colour divergence.

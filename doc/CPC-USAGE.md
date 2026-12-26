@@ -95,7 +95,7 @@ every active sprite with the place where it is, and then `jsp_redraw()`.
 Art made for MASK2 with both bits 1 in some pixels, which are drawn in the sprite's
 pen without the option, changes colour with it: look for them before you turn it on.
 It costs about 100 bytes and 1 to 5 % of the time of a redraw. Figures:
-`CPC-SPEED-OPTIMIZATION.md`, "A second pen".
+`CPC-SPEED-OPTIMIZATION.md`, "A second pen". How it works: `CPC-MONO-PENS.md`.
 
 **Lone MONO sprites.** Add `-DJSP_LONE_SPRITES -Ca-DJSP_LONE_SPRITES` to
 `CPC_MODE1_MONO` with pixel cells to draw a moving MASK2 sprite in one go: about a
