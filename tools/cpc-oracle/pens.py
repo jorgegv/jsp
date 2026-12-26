@@ -25,7 +25,7 @@ in between; the harness checks (registers kept, no stray write) are diff.py's.
 cell walk); after them, chains of jsp_move_sprite calls and redraws, where the
 moved sprites that touch nothing are drawn in strips (lib/cpc/jsp_lone.asm): the
 screen must be the model's with every cell drawn anew.
---second: with JSP_MONO_SECOND_PEN.  The second pen changes in the chains, 0 to 3;
+--second: with JSP_MONO_SECOND_PEN.  The second pen is 1 at the start; it changes in the chains, 0 to 3;
 in those of moves all the sprites are moved then, some to where they are.
 --pens 1: every color 0 or 1; with --no-option too, the model is checked
 against the library without JSP_MONO_PENS.  --mutants: plant each bug of
@@ -120,6 +120,7 @@ LONE_MUTANTS = [(n, f, a, b.replace('LEFT', LEFT)) for n, f, a, b in LONE_MUTANT
 
 # --second: the table of the instructions, what they are patched in, what they work on
 SECOND_MUTANTS = [
+    ('start', 'jsp_mono_pens.inc', r'(_jsp_mono_second_pen:\n\tdefb )1', r'\g<1>2'),
     ('tab-0', 'jsp_mono_pens.inc', r'xor l(\t+; 0: )', r'or l\1'),
     ('tab-1', 'jsp_mono_pens.inc', r'xor l(\n\tnop\t+; \(no)', r'nop\1'),
     ('tab-4', 'jsp_mono_pens.inc', r'and c(\t+; 5: )', r'nop\1'),
@@ -398,6 +399,9 @@ def check(a, src, cfg, tag, stop=False, run=scenario, kinds=KINDS, count=None):
         name = 'pens_%s_%s_%d' % (tag, cfg.replace(':', '_'), i)
         build(a.out, name, src, cfg, ((7 * i) % 16 + 1, (5 * i) % 32 + 1, 1, (37 * i) % 256), not a.no_option, a.second)
         pairs.append(diff.Pair(a.out, name, name, cfg, a.seed))
+    img = pairs[0].new
+    if a.second and img.code[img.syms[SECOND] - cpco.ORG] != 1:
+        return 0, 1, 'the second pen is not 1 at the start', 0, 0
     n = fails = cells = pens = 0
     first = ''
     for it in range(count or a.n):

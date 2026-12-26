@@ -2813,9 +2813,11 @@ pixel in the second pen, which makes no difference to the time:
 
 Checks: `make cpc-pens-check SECOND=1` (and `LONE=1`; `PENS_OPTS=--mutants`), every
 pixel against the model, which changes the second pen, 0 to 3, between the redraws.
-`cpc-stress SECOND=1` fails at its first step, and has to: its random MASK2 art has
-pixels with both bits 1. With those cleared, its trails are the same with the option
-and without it.
+`make cpc-stress CONFIGS="1_mono_pens:pixel 1_mono_pens:byte" SECOND=1` (and
+`1_mono_pens:pixel` with `LONE=1`): the kernels of the option with interrupts, all but
+that of the groups of lone sprites, which the scenario never runs.  There it clears the
+mask bit of the pixels of its random art with both bits 1, so they are in the sprite's
+pen, as without the option, and the trail has to be the same.
 
 ### Lone MONO sprites (`JSP_LONE_SPRITES`)
 

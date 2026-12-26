@@ -508,6 +508,9 @@ static void gen_gfx( void ) {
                 for ( gg_k = gg_lines; gg_k; gg_k-- ) {
                     *gg_p++ = rnd8();   // mask: 1 = transparent
                     *gg_p++ = rnd8();   // graph
+#ifdef JSP_MONO_SECOND_PEN              // both bits 1: the sprite's pen without the option, so the same trail
+                    gg_p[ -2 ] &= ~gg_p[ -1 ];
+#endif
                 }
                 for ( gg_k = 8; gg_k; gg_k-- ) {
                     *gg_p++ = 0xFF;
