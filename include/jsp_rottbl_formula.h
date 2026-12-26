@@ -43,7 +43,10 @@
 // pixels of each nibble stay in-byte; the i rightmost pixels spill as carry.
 //
 //   in-byte mask  = the (4-i) high bits of each nibble  = ((0x0F<<i)&0x0F)*0x11
-//   carry   mask  = the i      low  bits of each nibble = ((0x0F>>(4-i))&0x0F)*0x11
+//   carry   mask  = the i      low  bits of each nibble = 0xFF ^ in-byte mask
+//                   (not written as 0x0F>>(4-i): the sdcc 4.6.0 of z88dk 2.5 loses
+//                   the count of that shift, sdcc bug #4307, and the whole carry
+//                   table is 0; jsp #37)
 //   in    = (val & in-mask) >> i        ; pixels move i slots right, within byte
 //   carry = (val & carry-mask) << (4-i) ; spilled pixels land in the left slots
 //
@@ -51,7 +54,7 @@
 // carry=(v&0x33)<<2; i=3 in=(v&0x88)>>3 carry=(v&0x77)<<1.  Verified bit-exact
 // against an independent pixel-array shift by make cpc-run-test TEST=shift MODE=1.
 #define JSP_ROTTBL_IN(val,i)    ( ( (val) & ( ( ( 0x0F << (i) ) & 0x0F ) * 0x11 ) ) >> (i) )
-#define JSP_ROTTBL_CARRY(val,i) ( ( (val) & ( ( ( 0x0F >> ( 4 - (i) ) ) & 0x0F ) * 0x11 ) ) << ( 4 - (i) ) )
+#define JSP_ROTTBL_CARRY(val,i) ( ( (val) & ( 0xFF ^ ( ( ( 0x0F << (i) ) & 0x0F ) * 0x11 ) ) ) << ( 4 - (i) ) )
 
 #else
 
